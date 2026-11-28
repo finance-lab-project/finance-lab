@@ -1,6 +1,6 @@
 # Private budget pilot
 
-Both devices use the Spring form at <https://finance-lab-project.com/> on the existing Yandex Cloud VM after the [v0.1.0 cutover](https://github.com/finance-lab-project/finance-lab/issues/24). The single login is `pilot-owner`. Its name is also the stable key for budget reads and writes. The operator chooses the password and can replace its bcrypt hash independently of the SQLite file.
+Both devices use the Spring form at <https://finance-lab-project.com/> on the existing Yandex Cloud VM after the [v0.1.0 cutover](https://github.com/finance-lab-project/finance-lab/issues/24). The default login is `pilot-owner`. On first startup with stable owner identity support, Finance Lab moves the existing pilot data to a fixed owner ID in a single SQLite transaction. The pilot username (`BUDGET_PILOT_USERNAME`) and bcrypt password hash can then be changed independently of that ID.
 
 | Setting | Pilot value |
 | --- | --- |
@@ -49,4 +49,4 @@ Run the following check through the permanent HTTPS route during #24 while the r
 
 ## Restore sign-in after a password change or loss
 
-Confirm the service's active database path and that the expected file exists and is nonempty. Run the same password-generation block with the replacement password, then `systemctl restart finance-budget`. The restart loads the new hash and ends existing in-memory sessions. From a fresh browser check that the old password, when available, is rejected and the replacement opens the previously saved month. Keep the same service, database path and `pilot-owner` identity. Follow the [SQLite backup and restore procedure](sqlite-backup.md) for database recovery.
+Confirm the service's active database path and that the expected file exists and is nonempty. Run the same password-generation block with the replacement password, then `systemctl restart finance-budget`. The restart loads the new hash and ends existing in-memory sessions. From a fresh browser check that the old password, when available, is rejected and the replacement opens the previously saved month. Keep the same service and database path. Follow the [SQLite backup and restore procedure](sqlite-backup.md) for database recovery.
