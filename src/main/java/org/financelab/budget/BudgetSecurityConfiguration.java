@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -26,7 +27,10 @@ class BudgetSecurityConfiguration {
     SecurityFilterChain budgetAccess(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(access -> access
                         .requestMatchers("/budget.css", "/month.js", "/error").permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers(HttpMethod.GET, "/", "/demo").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/", "/demo").permitAll()
+                        .requestMatchers("/demo", "/demo/**").denyAll()
+                        .anyRequest().hasRole("OWNER"))
                 .formLogin(login -> login.loginPage("/login")
                         .defaultSuccessUrl("/", true).permitAll())
                 .logout(logout -> logout.logoutSuccessUrl("/login"))
