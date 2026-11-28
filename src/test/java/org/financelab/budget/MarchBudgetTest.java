@@ -88,23 +88,8 @@ class MarchBudgetTest {
     @Test
     void migratesLegacyPilotDataAtomicallyAndKeepsItAcrossUsernameChanges() throws Exception {
         var source = new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite"));
-        new ResourceDatabasePopulator(new ClassPathResource("sql/init/schema.sql"),
-                new ByteArrayResource("""
-                        INSERT INTO category_month VALUES ('pilot-owner', '2027-02', 'food', 24000, 20000, 4);
-                        INSERT INTO category_month VALUES ('owner-a', '2027-02', 'food', 100, 50, 1);
-                        INSERT INTO month_actuals VALUES ('pilot-owner', '2027-02', 90000, 19000, 7);
-                        INSERT INTO month_figure_recording VALUES ('pilot-owner', '2027-02', 1, 1);
-                        INSERT INTO planning_settings VALUES ('pilot-owner', '2027-01', 90000, '2/5', 3);
-                        INSERT INTO planning_category VALUES
-                            ('pilot-owner', '2027-01', 'food', 'Продукты', 'essential', 1, 'amount', '24000', 24000);
-                        INSERT INTO investment_account VALUES (42, 'pilot-owner', 'Вклад');
-                        INSERT INTO savings_product VALUES (42, 'DEPOSIT');
-                        INSERT INTO investment_month VALUES (42, '2027-02', 250000, 1200);
-                        INSERT INTO fire_goal VALUES ('pilot-owner', 'capital', 1000000), ('pilot-owner', 'income', 5000);
-                        INSERT INTO fire_account VALUES (42);
-                        INSERT INTO cash_reconciliation VALUES ('pilot-owner', '2027-02-26', 100000, '0');
-                        INSERT INTO cash_movement VALUES ('pilot-owner', '2027-02', '2027-02-27', '-1500');
-                        """.getBytes(StandardCharsets.UTF_8))).execute(source);
+        new ResourceDatabasePopulator(new ClassPathResource("sql/pilot-v0.4.0.sql"))
+                .execute(source);
         var jdbc = JdbcClient.create(source);
         var tables = List.of("category_month", "month_actuals", "month_figure_recording", "planning_settings",
                 "planning_category", "investment_account", "savings_product", "investment_month", "fire_goal",
