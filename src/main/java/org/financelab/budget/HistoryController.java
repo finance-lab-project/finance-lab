@@ -88,7 +88,7 @@ class HistoryController {
 
     private void requirePast(YearMonth month) {
         if (month.getYear() < 1 || !month.isBefore(period.currentInMoscow())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Выберите завершённый месяц.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, InterfaceLanguage.text("ui.select-a-completed-month"));
         }
     }
 
@@ -100,7 +100,7 @@ class HistoryController {
         model.addAttribute("history", saved);
         model.addAttribute("period", month);
         model.addAttribute("current", period.currentInMoscow());
-        model.addAttribute("months", BudgetPeriod.MONTHS);
+        model.addAttribute("months", BudgetPeriod.months());
         return "history";
     }
 
@@ -126,7 +126,7 @@ class HistoryController {
 
             long plan = !row.recorded() && planMissing ? 0 : MonthActuals.amount(planKey, draft, errors);
             long actual = !row.actualRecorded() && actualMissing ? 0 : MonthActuals.amount(actualKey, draft, errors);
-            if (plan < 0) errors.put(planKey, "Плановая сумма не может быть отрицательной.");
+            if (plan < 0) errors.put(planKey, InterfaceLanguage.text("validation.negative-plan-amount"));
             categories.add(new HistoricalEdit(row.code(), plan, actual, !actualMissing));
         }
         return categories;

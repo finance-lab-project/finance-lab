@@ -42,7 +42,7 @@ class MonthController {
     @GetMapping("/months")
     String select(@RequestParam int year, @RequestParam int month) {
         if (year < 1 || year > 9999 || month < 1 || month > 12) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Укажите месяц и год.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, InterfaceLanguage.text("ui.enter-a-month-and-year"));
         }
         return "redirect:/months/" + YearMonth.of(year, month);
     }
@@ -63,10 +63,10 @@ class MonthController {
         try {
             date = LocalDate.parse(fields.getOrDefault("referenceDate", ""));
             if (date.getYear() < 1 || !month.equals(YearMonth.from(date)) || date.isAfter(period.todayInMoscow())) {
-                errors.put("referenceDate", "Укажите прошедшую или сегодняшнюю дату в выбранном месяце.");
+                errors.put("referenceDate", InterfaceLanguage.text("validation.reconciliation-date-range"));
             }
         } catch (DateTimeParseException invalid) {
-            errors.put("referenceDate", "Укажите дату сверки.");
+            errors.put("referenceDate", InterfaceLanguage.text("ui.enter-a-reconciliation-date"));
         }
         if (!errors.isEmpty()) {
             response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
@@ -85,7 +85,7 @@ class MonthController {
             String linked = switch (unit) {
                 case "amount" -> PlanCalculator.displayedPercent(Rubles.parse(value), planningIncome);
                 case "percent" -> Rubles.number(MonthActuals.fromPercent(value, planningIncome));
-                default -> throw new IllegalArgumentException("Выберите рубли или проценты.");
+                default -> throw new IllegalArgumentException(InterfaceLanguage.text("ui.select-rubles-or-percent"));
             };
             return ResponseEntity.ok(linked);
         } catch (IllegalArgumentException invalid) {
@@ -154,7 +154,7 @@ class MonthController {
         model.addAttribute("period", month);
         YearMonth current = period.currentInMoscow();
         model.addAttribute("historyPeriod", month.isBefore(current) ? month : current.minusMonths(1));
-        model.addAttribute("months", BudgetPeriod.MONTHS);
+        model.addAttribute("months", BudgetPeriod.months());
         model.addAttribute("title", BudgetPeriod.title(month));
         if (budget.terms() != null) model.addAttribute("allocation", budget.allocation());
         return "month";

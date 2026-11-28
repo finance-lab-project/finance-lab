@@ -111,3 +111,8 @@ CREATE TABLE IF NOT EXISTS cash_movement (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS cash_movement_lookup ON cash_movement (owner, period, effective_date);
+
+CREATE TABLE IF NOT EXISTS account_preferences (
+    owner TEXT PRIMARY KEY,
+    language TEXT NOT NULL CHECK (language IN ('ru', 'en'))
+) STRICT;

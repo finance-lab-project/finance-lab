@@ -29,12 +29,12 @@ public class Rubles {
         String value = Objects.requireNonNullElse(draft, "")
                 .replace('\u00a0', ' ').replace('\u202f', ' ').strip().replace('−', '-');
         if (!WHOLE_AMOUNT.matcher(value).matches()) {
-            throw new IllegalArgumentException("Введите сумму в целых рублях, без копеек.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("validation.whole-rubles"));
         }
         try {
             return new BigDecimal(value.replace(" ", "").replace(',', '.')).longValueExact();
         } catch (ArithmeticException e) {
-            throw new IllegalArgumentException("Сумма слишком велика. Уменьшите её и попробуйте снова.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("validation.amount-too-large"));
         }
     }
 

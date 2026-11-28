@@ -100,7 +100,7 @@ class MonthStore {
     private void trackMovement(String owner, YearMonth month, LocalDate correction, BigInteger change) {
         LocalDate referenceDate = reconciliationDate(owner);
         if (correction != null && (referenceDate == null || !correction.isBefore(referenceDate))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Дата сверки изменилась.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, InterfaceLanguage.text("ui.the-reconciliation-date-has-changed"));
         }
         if (change.signum() == 0) return;
 

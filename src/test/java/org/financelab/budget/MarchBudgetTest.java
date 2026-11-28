@@ -1,5 +1,7 @@
 package org.financelab.budget;
 
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -30,8 +32,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.LinkedMultiValueMap;
@@ -48,6 +53,94 @@ class MarchBudgetTest {
     private static final String MARCH = "/months/2027-03";
     private static final String EDIT = MARCH + "?edit=true";
     @TempDir Path directory;
+
+    @Test
+    void switchesGuestAndAccountLanguageWithoutChangingTheScreenOrStoredRubles() throws Exception {
+        try (var app = startCashTest("2027-03")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                    .addFilters(app.getBean("springSecurityFilterChain", Filter.class)).build();
+            var guest = mvc.perform(get("/login?error")).andExpect(status().isOk()).andReturn();
+            Document russianLogin = page(guest);
+            assertThat(russianLogin.expectFirst("html").attr("lang")).isEqualTo("ru");
+            var guestSwitch = switchLanguage(mvc, guest, "en");
+            assertThat(guestSwitch.getHeader("Location")).isEqualTo("/login?error");
+            assertThat(guestSwitch.getHeader("Set-Cookie")).contains("budget-language=en", "Max-Age=31536000");
+            var languageCookie = new Cookie("budget-language", "en");
+            Document englishLogin = page(mvc.perform(get("/login?error").cookie(languageCookie))
+                    .andExpect(status().isOk()).andReturn());
+            assertThat(englishLogin.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(englishLogin.text()).contains("Sign in to your budget", "Incorrect username or password.");
+
+            var owner = languageTestLogin(mvc, "owner-a");
+            Document editor = page(mvc.perform(get(EDIT).session(owner)).andExpect(status().isOk()).andReturn());
+            var fields = new LinkedMultiValueMap<String, String>();
+            monthFields(editor).forEach(fields::set);
+            fields.set("income", "12345");
+            mvc.perform(post(MARCH).session(owner).params(fields)).andExpect(status().isFound());
+            var month = page(mvc.perform(get(MARCH).session(owner)).andExpect(status().isOk()).andReturn());
+            var reconciliation = month.expectFirst("#cash-reconciliation-form");
+            mvc.perform(post(reconciliation.attr("action")).session(owner)
+                    .param("_csrf", reconciliation.expectFirst("input[name=_csrf]").val())
+                    .param("referenceDate", "2027-03-15").param("cardBalance", "50000"))
+                    .andExpect(status().isFound());
+            var edit = mvc.perform(get(EDIT).session(owner)).andExpect(status().isOk()).andReturn();
+            String amount = page(edit).expectFirst("#actual-income").wholeText();
+
+            assertThat(switchLanguage(mvc, edit, "en").getHeader("Location")).isEqualTo(EDIT);
+            Document englishEdit = page(mvc.perform(get(EDIT).session(owner)).andExpect(status().isOk()).andReturn());
+            assertThat(englishEdit.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(englishEdit.expectFirst("h1").text()).isEqualTo("March 2027");
+            assertThat(englishEdit.expectFirst("#actual-income").wholeText()).isEqualTo(amount);
+            assertThat(amount).isEqualTo("12 345 ₽");
+            assertThat(englishEdit.expectFirst("#month-form input[name=income]").val())
+                    .isEqualTo(page(edit).expectFirst("#month-form input[name=income]").val());
+            assertThat(englishEdit.text()).contains("Monthly income, ₽", "No plan yet.");
+            Document englishMonth = page(mvc.perform(get(MARCH).session(owner)).andExpect(status().isOk()).andReturn());
+            assertThat(englishMonth.expectFirst("#cash-reference-date").text()).isEqualTo("March 15, 2027");
+            assertThat(englishMonth.expectFirst("input[name=referenceDate]").attr("max")).isEqualTo("2027-03-31");
+            monthFields(englishEdit).forEach(fields::set);
+            fields.set("income", "12.5");
+            var invalid = mvc.perform(post(MARCH).session(owner).params(fields)).andExpect(status().is(422)).andReturn();
+            assertThat(page(invalid).text()).contains("Enter a whole-ruble amount without kopecks.");
+
+            var returningOwner = languageTestLogin(mvc, "owner-a");
+            var settings = mvc.perform(get("/settings").session(returningOwner)).andExpect(status().isOk()).andReturn();
+            assertThat(page(settings).expectFirst("select[name=language] option[selected]").val()).isEqualTo("en");
+            for (String path : List.of("/years/2027", "/history/2027-02", "/investments/2027-03", "/fire")) {
+                var screen = mvc.perform(get(path).session(returningOwner)).andExpect(status().isOk()).andReturn();
+                assertThat(page(screen).expectFirst("html").attr("lang")).isEqualTo("en");
+            }
+            var other = mvc.perform(get(EDIT).session(languageTestLogin(mvc, "owner-b")))
+                    .andExpect(status().isOk()).andReturn();
+            assertThat(page(other).expectFirst("html").attr("lang")).isEqualTo("ru");
+
+            assertThat(switchLanguage(mvc, settings, "ru").getHeader("Location")).isEqualTo("/settings");
+            Document restored = page(mvc.perform(get(EDIT).session(returningOwner)).andExpect(status().isOk()).andReturn());
+            assertThat(restored.expectFirst("h1").text()).isEqualTo("Март 2027");
+            assertThat(restored.expectFirst("#actual-income").wholeText()).isEqualTo(amount);
+        }
+    }
+
+    private static Document page(MvcResult result) throws Exception {
+        return Jsoup.parse(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private static MockHttpSession languageTestLogin(MockMvc mvc, String owner) throws Exception {
+        var login = mvc.perform(get("/login")).andExpect(status().isOk()).andReturn();
+        var authenticated = mvc.perform(post("/login").session((MockHttpSession) login.getRequest().getSession(false))
+                .param("username", owner).param("password", "fixture-" + owner).param("_csrf", csrf(page(login))))
+                .andExpect(status().isFound()).andReturn();
+        return (MockHttpSession) authenticated.getRequest().getSession(false);
+    }
+
+    private static MockHttpServletResponse switchLanguage(
+            MockMvc mvc, MvcResult current, String language) throws Exception {
+        Element picker = page(current).expectFirst(".language-picker");
+        return mvc.perform(post(picker.attr("action")).session((MockHttpSession) current.getRequest().getSession(false))
+                .param("language", language).param("screen", picker.expectFirst("input[name=screen]").val())
+                .param("_csrf", picker.expectFirst("input[name=_csrf]").val()))
+                .andExpect(status().isSeeOther()).andReturn().getResponse();
+    }
 
     @Test
     void pilotReopensTheSameMonthFromAnotherSessionAndAfterCredentialRotation() throws Exception {

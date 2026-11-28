@@ -1,3 +1,5 @@
+const messages = document.currentScript.dataset;
+
 const form = document.querySelector("#plan-form");
 const rows = form.querySelector("#plan-rows");
 const save = form.querySelector('[type="submit"]');
@@ -45,7 +47,7 @@ function display(editing) {
     for (const [i, row] of draft.rows.entries()) {
         const card = rows.children[i];
         const fields = view.fields[i];
-        card.querySelector("legend").textContent = row.name || "Новая категория";
+        card.querySelector("legend").textContent = row.name || messages.newCategory;
         rowFields(card, row.group);
         const zeroPool = row.group === "discretionary" && view.pool === "0";
         for (const input of card.querySelectorAll("input[data-field]")) {
@@ -62,7 +64,7 @@ function display(editing) {
     }
     const shortfall = form.querySelector("#preview-shortfall");
     shortfall.hidden = view.shortfall === "0";
-    shortfall.textContent = "На необходимые расходы не хватает " + rubles.format(BigInt(view.shortfall)) + " ₽.";
+    shortfall.textContent = messages.shortfall.replace("{0}", rubles.format(BigInt(view.shortfall)) + " ₽");
 }
 
 async function post(url, body) {
@@ -70,10 +72,10 @@ async function post(url, body) {
         "Content-Type": "application/json", [form.dataset.csrfHeader]: form.elements._csrf.value
     }, body: JSON.stringify(body)});
     if (response.redirected || response.status === 403) {
-        throw new Error("Сеанс завершён. Войдите в бюджет в другой вкладке. Черновик остался на экране.");
+        throw new Error(messages.settingsSessionEnded);
     }
     if (!response.ok && response.status !== 422 && response.status !== 409) {
-        throw new Error("Сервер не подтвердил запрос. Проверьте соединение и повторите попытку.");
+        throw new Error(messages.requestUnconfirmed);
     }
     return response;
 }
@@ -99,7 +101,7 @@ async function processQueue() {
             }
         } catch (error) {
             queue.unshift(job);
-            showError(error instanceof TypeError ? "Нет связи с сервером. Черновик сохранён на экране. Повторите попытку." : error.message);
+            showError(error instanceof TypeError ? messages.connectionLost : error.message);
             save.disabled = false;
             return false;
         }
@@ -192,7 +194,7 @@ form.addEventListener("submit", async event => {
         }
         showError((await response.json()).error);
     } catch (error) {
-        showError(error instanceof TypeError ? "Нет подтверждения от сервера. Проверьте соединение и нажмите «Сохранить» ещё раз." : error.message);
+        showError(error instanceof TypeError ? messages.saveUnconfirmed : error.message);
     } finally {
         form.inert = false;
         blocked = false;
