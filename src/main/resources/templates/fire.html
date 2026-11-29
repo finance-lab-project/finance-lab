@@ -14,7 +14,7 @@
 </header>
 <div class="layout">
     <aside>
-        <nav th:replace="~{product-navigation :: sections('fire', @{/months/{p}(p=${period})})}"></nav>
+        <nav th:replace="~{product-navigation :: sections('fire', @{/months/{p}(p=${observationMonth ?: period})})}"></nav>
     </aside>
     <main id="fire">
         <h1>FIRE</h1>

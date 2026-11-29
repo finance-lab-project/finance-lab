@@ -342,6 +342,16 @@ class MarchBudgetTest {
     void productNavigationShowsPeerLinksAndMarksTheCurrentSectionOnDeepLinks() throws Exception {
         try (var app = start()) {
             var owner = signedIn(app, "owner-a");
+            assertThat(owner.get("/fire").html().expectFirst("nav.product-nav a").attr("href")).isEqualTo(MARCH);
+            var observation = YearMonth.of(2027, 2);
+            var investments = app.getBean(InvestmentStore.class);
+            assertThat(investments.addAccount("owner-a", "FIRE navigation")).isTrue();
+            var fire = app.getBean(FireStore.class);
+            long accountId = fire.accounts("owner-a").stream()
+                    .filter(account -> account.name().equals("FIRE navigation")).findFirst().orElseThrow().id();
+            assertThat(investments.saveMonth("owner-a", accountId, observation,
+                    new InvestmentStore.Figures(1000, 0))).isTrue();
+            fire.saveAccounts("owner-a", List.of(accountId));
             var budgetPages = List.of(MARCH, "/years/2027", "/settings", "/history/2027-02");
             var budgetLabels = List.of("Месяц", "Итоги", "Настройки", "Ввод истории");
             var budgetLinkTargets = List.of(
@@ -376,6 +386,27 @@ class MarchBudgetTest {
                     assertThat(html.select(".budget-nav")).isEmpty();
                 }
                 assertThat(sections.get(2).attr("href")).isEqualTo("/fire");
+                if (path.equals("/fire")) {
+                    String displayedMonth = html.expectFirst("#observation-month time").attr("datetime");
+                    assertThat(displayedMonth).isEqualTo(observation.toString());
+                    String budgetTarget = sections.get(0).attr("href");
+                    assertThat(budgetTarget).isEqualTo("/months/" + displayedMonth);
+                    var budget = owner.get(budgetTarget);
+                    assertThat(budget.status()).isEqualTo(200);
+                    assertThat(budget.html().select("nav.product-nav [aria-current=location]").eachText())
+                            .containsExactly("Бюджет");
+
+                    String investmentTarget = sections.get(1).attr("href");
+                    assertThat(investmentTarget).isEqualTo("/investments");
+                    var redirect = owner.get(investmentTarget);
+                    assertThat(redirect.status()).isEqualTo(302);
+                    String investmentPath = URI.create(redirect.location()).getPath();
+                    assertThat(investmentPath).isEqualTo("/investments/2027-03");
+                    var investmentPage = owner.get(investmentPath);
+                    assertThat(investmentPage.status()).isEqualTo(200);
+                    assertThat(investmentPage.html().select("nav.product-nav [aria-current=page]").eachText())
+                            .containsExactly("Инвестиции");
+                }
             }
         }
     }
@@ -2518,7 +2549,7 @@ class MarchBudgetTest {
         return fields;
     }
 
-    record Page(int status, Document html) { }
+    record Page(int status, Document html, String location) { }
 
     static class Browser {
         private final URI base;
@@ -2585,7 +2616,8 @@ class MarchBudgetTest {
 
         private Page request(HttpRequest request) throws IOException, InterruptedException {
             var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            return new Page(response.statusCode(), Jsoup.parse(response.body()));
+            return new Page(response.statusCode(), Jsoup.parse(response.body()),
+                    response.headers().firstValue("Location").orElse(""));
         }
     }
 }

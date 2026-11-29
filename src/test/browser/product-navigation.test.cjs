@@ -14,6 +14,64 @@ async function assertCurrentHighlight(links, currentIndex) {
 }
 
 for (const mobile of [false, true]) {
+    test('keyboard navigation from FIRE on ' + (mobile ? 'phone' : 'desktop'), async t => {
+        const page = await demoPage(t, mobile);
+        await signIn(page);
+
+        const observationMonth = '2027-02';
+        const accountName = 'FIRE navigation ' + (mobile ? 'phone' : 'desktop');
+        await page.goto('/investments/' + observationMonth);
+        const addAccount = page.locator('#add-investment-account');
+        await addAccount.locator('[name="name"]').fill(accountName);
+        await addAccount.locator('button[type="submit"]').click();
+        const account = page.locator('.investment-account').filter({ hasText: accountName });
+        await account.locator('[name="closingValue"]').fill('1000');
+        await account.locator('[name="creditedIncome"]').fill('0');
+        await account.locator('button[type="submit"]').click();
+        await account.getByRole('status').waitFor();
+
+        await page.goto('/fire');
+        const selection = page.locator('#fire-accounts-form');
+        await selection.getByRole('checkbox', { name: accountName, exact: true }).check();
+        await selection.locator('button[type="submit"]').click();
+        await page.locator('#observation-month time').waitFor();
+        const displayedMonth = await page.locator('#observation-month time').getAttribute('datetime');
+        assert.equal(displayedMonth, observationMonth);
+
+        const links = page.locator('nav.product-nav a');
+        for (const [index, destination, current] of [
+            [0, '/months/' + displayedMonth, 'location'],
+            [1, '/investments/2027-03', 'page'],
+        ]) {
+            await page.goto('/fire');
+            assert.equal(await links.nth(2).getAttribute('aria-current'), 'page');
+            await assertCurrentHighlight(links, 2);
+            await page.keyboard.press('Tab');
+            assert.ok(await page.getByRole('button', { name: 'Выйти' }).evaluate(
+                button => button === document.activeElement));
+            for (let stop = 0; stop <= index; stop++) {
+                await page.keyboard.press('Tab');
+                assert.ok(await links.nth(stop).evaluate(a => a === document.activeElement &&
+                    a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none' &&
+                    parseFloat(getComputedStyle(a).outlineWidth) > 0),
+                `Expected visible keyboard focus on ${await links.nth(stop).innerText()}`);
+            }
+            if (index === 0) {
+                assert.equal(await links.nth(0).getAttribute('href'), destination);
+            }
+            await Promise.all([
+                page.waitForURL(url => url.pathname === destination),
+                page.keyboard.press('Enter'),
+            ]);
+            assert.equal(await links.nth(index).getAttribute('aria-current'), current);
+            assert.equal(await page.locator('nav.product-nav [aria-current]').count(), 1);
+            await assertCurrentHighlight(links, index);
+            if (index === 0) {
+                assert.equal(await page.locator('nav.budget-nav [aria-current="page"]').innerText(), 'Месяц');
+            }
+        }
+    });
+
     test('peer navigation by keyboard on ' + (mobile ? 'phone' : 'desktop'), async t => {
         const page = await demoPage(t, mobile);
         await signIn(page);
