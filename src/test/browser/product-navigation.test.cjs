@@ -21,6 +21,25 @@ for (const mobile of [false, true]) {
 
         await page.goto('/investments/2027-03');
         assert.equal(await links.nth(1).getAttribute('aria-current'), 'page');
+        const treatments = await links.evaluateAll(anchors => {
+            const baseProperties = [
+                'display', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'color',
+                'backgroundColor', 'border', 'borderRadius', 'padding', 'textDecoration',
+                'alignItems', 'justifyContent', 'textAlign', 'opacity',
+            ];
+            return anchors.map(anchor => {
+                const { width, height } = anchor.getBoundingClientRect();
+                const current = anchor.getAttribute('aria-current');
+                // Measure the shared styling without the current-area highlight.
+                anchor.removeAttribute('aria-current');
+                const style = getComputedStyle(anchor);
+                const baseStyle = baseProperties.map(property => style[property]);
+                if (current !== null) anchor.setAttribute('aria-current', current);
+                return { width: Math.round(width), height: Math.round(height), baseStyle };
+            });
+        });
+        assert.deepEqual(treatments, Array(3).fill(treatments[0]),
+            'Budget, Investments and FIRE should have equal visual prominence');
         for (const link of await links.all()) {
             assert.ok(await link.isVisible());
             assert.ok(await link.evaluate(a => {

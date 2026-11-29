@@ -332,6 +332,11 @@ class MarchBudgetTest {
             var owner = signedIn(app, "owner-a");
             var budgetPages = List.of(MARCH, "/years/2027", "/settings", "/history/2027-02");
             var budgetLabels = List.of("Месяц", "Итоги", "Настройки", "Ввод истории");
+            var budgetLinkTargets = List.of(
+                    List.of("/years/2027", "/settings", "/history/2027-02"),
+                    List.of(MARCH, "/settings", "/history"),
+                    List.of(MARCH, "/years/2027", "/history"),
+                    List.of("/", "/years/2027", "/settings"));
             var paths = List.of(MARCH, "/years/2027", "/settings", "/history/2027-02",
                     "/investments/2027-02", "/fire");
             for (String path : paths) {
@@ -349,6 +354,9 @@ class MarchBudgetTest {
                     assertThat(html.select(".budget-nav > *").eachText()).containsExactlyElementsOf(budgetLabels);
                     assertThat(html.select(".budget-nav [aria-current=page]").eachText())
                             .containsExactly(budgetLabels.get(budgetPage));
+                    assertThat(html.select(".budget-nav > a[href]:not([aria-current])").eachAttr("href"))
+                            .as("Inactive Budget links on %s", path)
+                            .containsExactlyElementsOf(budgetLinkTargets.get(budgetPage));
                     assertThat(sections.get(1).attr("href")).isEqualTo("/investments");
                 } else {
                     assertThat(currentSection.attr("aria-current")).isEqualTo("page");
