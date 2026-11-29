@@ -7,7 +7,8 @@ const month = '/months/2027-03';
 const investments = '/investments/2027-03';
 const initialPassword = 'Synthetic-initial-password';
 const newPassword = 'Synthetic-recovered-password';
-const amount = async locator => Number((await locator.innerText()).replace(/[\s₽]/gu, ''));
+const rubleAmount = value => Number(value.replace(/[\s₽]/gu, ''));
+const amount = async locator => rubleAmount(await locator.innerText());
 
 async function register(page, username) {
     await page.goto('/login');
@@ -133,7 +134,7 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
     assert.equal(await first.locator('.investment-account').count(), 1);
     assert.match(await first.locator('.investment-account').innerText(), /Synthetic account A/);
     const closingValue = await first.locator('.investment-account [name="closingValue"]').inputValue();
-    assert.equal(Number(closingValue.replace(/\s/gu, '')), 12500);
+    assert.equal(rubleAmount(closingValue), 12500);
     await first.goto('/fire');
     assert.equal(await amount(first.locator('#capital-target')), 53001);
 
