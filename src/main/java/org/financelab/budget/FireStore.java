@@ -1,6 +1,7 @@
 package org.financelab.budget;
 
 import java.math.BigInteger;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -12,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 class FireStore {
     record Account(long id, String name, boolean selected, @Nullable YearMonth month, @Nullable Long balance,
                    @Nullable String openingDate) {}
-    record AccountIncome(YearMonth month, String name, @Nullable BigInteger credited) {}
+    record AccountIncome(YearMonth month, String name, @Nullable BigInteger credited, boolean complete) {}
 
     private final JdbcClient jdbc;
     private final InvestmentLedger ledger;
@@ -65,18 +66,26 @@ class FireStore {
                     UNION ALL
                     SELECT strftime('%Y-%m', period || '-01', '+1 month') FROM months WHERE period < :last
                 )
-                SELECT months.period, a.name, a.id, m.credited_income
+                SELECT months.period, a.name, a.id, m.credited_income, o.position_date
                   FROM months CROSS JOIN investment_account a
                   JOIN fire_account f ON f.account_id = a.id
                   LEFT JOIN investment_month m ON m.account_id = a.id AND m.period = months.period
+                  LEFT JOIN investment_opening o ON o.account_id = a.id
                  WHERE a.owner = :owner
                  ORDER BY months.period, a.id
                 """).param("owner", owner).param("first", first.toString()).param("last", last.toString())
                 .query((rs, index) -> {
                     var month = YearMonth.parse(rs.getString("period"));
-                    return new AccountIncome(month, rs.getString("name"), rs.getObject("credited_income") == null
-                            ? ledgerIncome.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month))
-                            : BigInteger.valueOf(rs.getLong("credited_income")));
+                    String name = rs.getString("name");
+                    if (rs.getObject("credited_income") != null) {
+                        return new AccountIncome(month, name, BigInteger.valueOf(rs.getLong("credited_income")), true);
+                    }
+                    var credited = ledgerIncome.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month));
+                    String openingDate = rs.getString("position_date");
+                    // Ledger income starts after the opening date, so the opening month needs a snapshot.
+                    boolean complete = credited != null && (openingDate == null
+                            || !YearMonth.from(LocalDate.parse(openingDate)).equals(month));
+                    return new AccountIncome(month, name, credited, complete);
                 }).list();
         // Older snapshots still establish that the account was observed before this window.
         var oldest = jdbc.sql("""

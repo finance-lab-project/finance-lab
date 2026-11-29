@@ -70,7 +70,7 @@
                 </dl>
                 <p th:if="${incomeAverage == null}" class="hint" id="income-empty">Нет завершённых месяцев с полными данными по выбранным счетам.</p>
                 <div id="income-gaps" th:if="${incomeGaps != null and !incomeGaps.isEmpty()}">
-                    <p>Период неполный. Нет данных о доходе по счетам:</p>
+                    <p>Период неполный. Нет полных данных о доходе по счетам:</p>
                     <ul>
                         <li th:each="gap : ${incomeGaps}">
                             <a th:href="@{/investments/{p}(p=${gap.month()})}" th:text="${gap.title()}"></a>

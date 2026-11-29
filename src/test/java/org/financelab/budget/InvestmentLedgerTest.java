@@ -1,5 +1,6 @@
 package org.financelab.budget;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -232,8 +234,43 @@ class InvestmentLedgerTest {
             assertThat(fire.accounts("owner-a")).containsExactly(
                     new FireStore.Account(42, legacy.name(), true, march, 250_000L, "2027-03-01"));
             assertThat(fire.incomeHistory("owner-a", march)).containsExactly(
-                    new FireStore.AccountIncome(february, legacy.name(), BigInteger.valueOf(1200)),
-                    new FireStore.AccountIncome(march, legacy.name(), BigInteger.valueOf(1200)));
+                    new FireStore.AccountIncome(february, legacy.name(), BigInteger.valueOf(1200), true),
+                    new FireStore.AccountIncome(march, legacy.name(), BigInteger.valueOf(1200), false));
+        }
+    }
+
+    @Test
+    void partialOpeningMonthContributesToCreditedIncomeUntilSnapshotCompletesTheMonth() throws Exception {
+        try (var app = start()) {
+            var accounts = app.getBean(InvestmentStore.class);
+            accounts.addAccount("owner-a", "Synthetic brokerage");
+            long id = accounts.read("owner-a", YearMonth.of(2027, 2)).getFirst().id();
+            var fire = app.getBean(FireStore.class);
+            fire.saveAccounts("owner-a", List.of(id));
+            fire.saveGoal("owner-a", "income", 1000);
+            var mvc = mvc(app);
+            String path = "/investments/2027-02/accounts/" + id + "/ledger";
+            mvc.perform(post(path + "/opening").principal(() -> "owner-a")
+                    .param("openingDate", "2027-02-15").param("openingValue", "52000"))
+                    .andExpect(status().isFound());
+            mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-02-16")
+                    .param("type", "COUPON").param("currency", "RUB").param("amount", "300"))
+                    .andExpect(status().isFound());
+
+            var controller = new FireController(fire, new BudgetPeriod("2027-03"));
+            var partial = new ExtendedModelMap();
+            controller.fire(() -> "owner-a", partial);
+            assertThat(partial.get("incomeTotal")).isEqualTo(BigInteger.valueOf(300));
+            assertThat(partial).doesNotContainKeys("incomeAverage", "incomePercentage");
+
+            mvc.perform(post("/investments/2027-02/accounts/" + id).principal(() -> "owner-a")
+                    .param("closingValue", "53000").param("creditedIncome", "325"))
+                    .andExpect(status().isFound());
+            var complete = new ExtendedModelMap();
+            controller.fire(() -> "owner-a", complete);
+            assertThat(complete.get("incomeTotal")).isEqualTo(BigInteger.valueOf(325));
+            assertThat(complete.get("incomeAverage")).isEqualTo(BigDecimal.valueOf(325));
+            assertThat(complete.get("incomePercentage")).isEqualTo("32,5");
         }
     }
 

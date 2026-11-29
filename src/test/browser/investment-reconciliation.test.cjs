@@ -23,9 +23,15 @@ test('ledger transition counts a reinvested coupon once and excludes both legs o
         await entries.nth(count).waitFor();
     };
 
-    await page.goto('/months/2027-02');
-    const budgetIncome = await money('#actual-income');
-    const contributions = await money('#actual-contributions');
+    const budgetIncome = '123456₽';
+    const contributions = '7500₽';
+    await page.goto('/months/2027-02?edit=true');
+    await page.locator('#month-form [name="income"]').fill('123456');
+    await page.locator('#month-form [name="contributions"]').fill('7500');
+    await page.locator('button[form="month-form"]').click();
+    await page.locator('#save-success').waitFor();
+    assert.equal(await money('#actual-income'), budgetIncome);
+    assert.equal(await money('#actual-contributions'), contributions);
 
     const name = 'Synthetic transition ' + randomUUID();
     const destinationName = 'Synthetic transfer destination ' + randomUUID();
@@ -39,24 +45,25 @@ test('ledger transition counts a reinvested coupon once and excludes both legs o
     await fill(page.locator('#add-investment-account'), { name: destinationName });
     const destination = page.locator('.investment-account').filter({ hasText: destinationName });
     await account.locator('[data-investment-ledger]').click();
-    await fill(page.locator('#opening-form'), { openingDate: '2027-02-01', openingValue: '52000' });
+    await fill(page.locator('#opening-form'), { openingDate: '2027-02-15', openingValue: '52000' });
     await page.waitForURL('**/ledger#opening-position');
-    const transfer = { date: '2027-02-04', amount: '9000' };
+    const transfer = { date: '2027-02-18', amount: '9000' };
     await addEntry('COUPON', { date: '2027-01-31', amount: '700' });
-    await addEntry('COUPON', { date: '2027-02-02', amount: '300' });
-    await addEntry('BUY', { date: '2027-02-02', instrument: 'TEST-A', units: '1', unitPrice: '300' });
+    await addEntry('COUPON', { date: '2027-02-16', amount: '300' });
+    await addEntry('BUY', { date: '2027-02-16', instrument: 'TEST-A', units: '1', unitPrice: '300' });
     await addEntry('TRANSFER_OUT', transfer);
     await page.reload();
-    assert.equal(await page.locator('#opening-form [name="openingDate"]').inputValue(), '2027-02-01');
+    assert.equal(await page.locator('#opening-form [name="openingDate"]').inputValue(), '2027-02-15');
 
     await page.goto('/investments/2027-02');
     await destination.locator('[data-investment-ledger]').click();
     await addEntry('TRANSFER_IN', transfer);
     // Give the receiving account known income while keeping both accounts on ledger-derived totals.
-    await addEntry('INTEREST', { date: '2027-02-05', amount: '40' });
+    await addEntry('INTEREST', { date: '2027-02-19', amount: '40' });
 
     await page.goto('/investments/2027-02');
     assert.equal(await money('#portfolio-income'), '340₽');
+    assert.equal(await money('#budget-contributions'), contributions);
     assert.match(await account.locator('[data-ledger-income]').innerText(), /·\s*300\s*₽$/);
     assert.match(await destination.locator('[data-ledger-income]').innerText(), /·\s*40\s*₽$/);
     await page.goto('/investments/2027-01');
@@ -73,7 +80,11 @@ test('ledger transition counts a reinvested coupon once and excludes both legs o
     await selection.getByRole('checkbox', { name: destinationName, exact: true }).check();
     await selection.locator('button[type="submit"]').click();
     await page.locator('#fire > [role="status"]').waitFor();
+    await fill(page.locator('#income-goal-form'), { amount: '1000' });
+    await page.locator('#fire > [role="status"]').waitFor();
     assert.equal(await money('#income-total'), '1040₽');
+    assert.equal(await page.locator('#income-average, #income-percentage').count(), 0);
+    await page.locator('#income-gaps a[href="/investments/2027-02"]').waitFor();
 
     await page.goto('/investments/2027-02');
     await fill(destination, { closingValue: '10000', creditedIncome: '40' });
@@ -86,10 +97,13 @@ test('ledger transition counts a reinvested coupon once and excludes both legs o
     await page.reload();
     assert.equal(await money('#portfolio-value'), '63000₽');
     assert.equal(await money('#portfolio-income'), '365₽');
+    assert.equal(await money('#budget-contributions'), contributions);
 
     await page.goto('/fire');
     assert.equal(await money('#fire-capital'), '63000₽');
     assert.equal(await money('#income-total'), '1065₽');
+    assert.equal(await money('#income-average'), '365₽');
+    assert.equal(await money('#income-percentage'), '36,5%');
 
     await page.goto('/months/2027-02');
     assert.equal(await money('#actual-income'), budgetIncome);

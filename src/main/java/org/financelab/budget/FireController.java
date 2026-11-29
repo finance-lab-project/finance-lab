@@ -84,11 +84,11 @@ class FireController {
         int completeMonths = 0;
         for (var month : months.entrySet()) {
             var missing = month.getValue().stream()
-                    .filter(account -> account.credited() == null).map(AccountIncome::name).toList();
+                    .filter(account -> !account.complete()).map(AccountIncome::name).toList();
             BigInteger total = month.getValue().stream().map(AccountIncome::credited)
                     .filter(amount -> amount != null).reduce(BigInteger.ZERO, BigInteger::add);
             credited = credited.add(total);
-            hasPayoutData |= missing.size() < month.getValue().size();
+            hasPayoutData |= month.getValue().stream().anyMatch(account -> account.credited() != null);
             if (missing.isEmpty()) {
                 completeTotal = completeTotal.add(total);
                 completeMonths++;
