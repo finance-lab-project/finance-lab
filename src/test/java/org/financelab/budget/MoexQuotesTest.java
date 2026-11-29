@@ -3,6 +3,7 @@ package org.financelab.budget;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -33,19 +34,34 @@ class MoexQuotesTest {
         server.createContext("/iss/history/engines/stock/markets/shares/boards/TQBR/securities/TEST.json",
                 exchange -> {
                     calls.incrementAndGet();
+                    var query = List.of(exchange.getRequestURI().getQuery().split("&"));
                     int version = revision.get();
-                    if (version == 3) {
+                    if (!query.contains("iss.only=history,history.cursor")) {
+                        reply(exchange, 400, "");
+                        return;
+                    }
+                    if (version == 3 && query.contains("start=2")) {
                         reply(exchange, 503, "");
                         return;
                     }
-                    String newer = switch (version) {
-                        case 1 -> ",[\"2026-11-05\",125]";
-                        case 2 -> ",[\"2026-11-05\",125],[\"2026-11-06\",130]";
-                        default -> "";
-                    };
+                    if (version >= 2 && query.contains("start=2")) {
+                        reply(exchange, 200, """
+                                {"history":{"columns":["TRADEDATE","CLOSE"],
+                                "data":[["2026-11-06",130],["2026-11-07",135]]},
+                                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[2,4,2]]}}
+                                """);
+                        return;
+                    }
+                    if (!query.contains("start=0")) {
+                        reply(exchange, 400, "");
+                        return;
+                    }
+                    String newer = version == 0 ? "" : ",[\"2026-11-05\",125]";
+                    int total = version == 0 ? 1 : version == 1 ? 2 : 4;
                     reply(exchange, 200, """
-                            {"history":{"columns":["TRADEDATE","CLOSE"],"data":[["2026-11-03",120]%s]}}
-                            """.formatted(newer));
+                            {"history":{"columns":["TRADEDATE","CLOSE"],"data":[["2026-11-03",120]%s]},
+                            "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,%d,2]]}}
+                            """.formatted(newer, total));
                 });
         server.createContext("/iss/securities.json", exchange -> replyCounted(calls, exchange, """
                 {"securities":{"columns":["secid","isin"],"data":[
@@ -58,7 +74,8 @@ class MoexQuotesTest {
         server.createContext("/iss/history/engines/stock/markets/bonds/boards/TQOB/securities/TESTB.json",
                 exchange -> replyCounted(calls, exchange, """
                         {"history":{"columns":["TRADEDATE","CLOSE","FACEVALUE","FACEUNIT","ACCRUEDINT","CURRENCYID"],
-                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR"]]}}
+                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR"]]},
+                        "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
                         """));
         server.start();
         try {
@@ -80,7 +97,11 @@ class MoexQuotesTest {
             revision.set(2);
             assertQuote(valuations.asOf(holding, LocalDate.parse("2026-11-06")).getFirst(),
                     "2026-11-06", 0, "260");
-            assertEquals(10, calls.get());
+            assertEquals(13, calls.get());
+
+            var stale = valuations.asOf(holding, LocalDate.parse("2026-11-28")).getFirst();
+            assertQuote(stale, "2026-11-07", 21, "270");
+            assertTrue(stale.stale());
 
             var bond = valuations.asOf(List.of(trade("XX0000000025")), LocalDate.parse("2026-11-06")).getFirst();
             assertEquals("TQOB", bond.board());
@@ -90,7 +111,7 @@ class MoexQuotesTest {
             assertEquals("10.5", bond.accrued());
             assertEquals("1902.5", bond.cleanValue());
             assertEquals("1923.5", bond.value());
-            assertEquals(13, calls.get());
+            assertEquals(19, calls.get());
 
             environment.setActiveProfiles("demo");
             var demo = new MarketValuations(false, environment, provider);
@@ -99,7 +120,7 @@ class MoexQuotesTest {
             assertNull(positions.get(0).tradeDate());
             assertEquals("Синтетические данные (формат MOEX)", positions.get(1).source());
             assertEquals("240", positions.get(1).value());
-            assertEquals(13, calls.get());
+            assertEquals(19, calls.get());
         } finally {
             server.stop(0);
         }

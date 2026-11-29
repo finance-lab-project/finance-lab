@@ -75,23 +75,38 @@ class MoexQuotes {
             if (end.isAfter(date)) end = date;
             // Anchor the window to available history so suspended instruments can still be valued.
             String path = "history/engines/stock/markets/" + market + "/boards/" + board
-                    + "/securities/" + ticker + ".json?iss.only=history&from=" + end.minusDays(30)
+                    + "/securities/" + ticker + ".json?iss.only=history,history.cursor&from=" + end.minusDays(30)
                     + "&till=" + date;
             MarketValuations.Quote latest = null;
-            for (var trade : rows(path, "history")) {
-                BigDecimal price = decimal(trade, "CLOSE");
-                if (price == null) continue;
-                LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
-                if (tradeDate.isAfter(date) || (latest != null && !tradeDate.isAfter(latest.tradeDate()))) continue;
-                boolean bond = market.equals("bonds");
-                BigDecimal nominal = bond ? decimal(trade, "FACEVALUE") : null;
-                String currency = currency(field(trade, "CURRENCYID"));
-                if (currency.isEmpty()) currency = currency(field(listing, "currencyid"));
-                if (!currency.matches("[A-Z]{3}")) throw new IOException("Missing ISS quote currency");
-                // The valuation uses one currency for nominal and accrued interest.
-                if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
-                latest = new MarketValuations.Quote(instrument, tradeDate, board, currency, price, nominal,
-                        bond ? decimal(trade, "ACCRUEDINT") : null);
+            long start = 0;
+            while (true) {
+                var page = fetch(path + "&start=" + start);
+                for (var trade : rows(page, "history")) {
+                    BigDecimal price = decimal(trade, "CLOSE");
+                    if (price == null) continue;
+                    LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
+                    if (tradeDate.isAfter(date) || (latest != null && !tradeDate.isAfter(latest.tradeDate()))) continue;
+                    boolean bond = market.equals("bonds");
+                    BigDecimal nominal = bond ? decimal(trade, "FACEVALUE") : null;
+                    String currency = currency(field(trade, "CURRENCYID"));
+                    if (currency.isEmpty()) currency = currency(field(listing, "currencyid"));
+                    if (!currency.matches("[A-Z]{3}")) throw new IOException("Missing ISS quote currency");
+                    // The valuation uses one currency for nominal and accrued interest.
+                    if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
+                    latest = new MarketValuations.Quote(instrument, tradeDate, board, currency, price, nominal,
+                            bond ? decimal(trade, "ACCRUEDINT") : null);
+                }
+                var cursor = rows(page, "history.cursor");
+                if (cursor.size() != 1) throw new IOException("Invalid ISS history cursor");
+                var position = cursor.getFirst();
+                long index = Long.parseLong(field(position, "INDEX"));
+                long total = Long.parseLong(field(position, "TOTAL"));
+                long pageSize = Long.parseLong(field(position, "PAGESIZE"));
+                if (index != start || total < 0 || pageSize <= 0) {
+                    throw new IOException("Invalid ISS history cursor");
+                }
+                if (pageSize >= total - start) break;
+                start += pageSize;
             }
             return latest;
         }
@@ -99,10 +114,18 @@ class MoexQuotes {
     }
 
     private List<Map<String, JsonNode>> rows(String path, String table) throws IOException, InterruptedException {
+        return rows(fetch(path), table);
+    }
+
+    private JsonNode fetch(String path) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(base.resolve(path + "&iss.meta=off")).timeout(TIMEOUT).build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) throw new IOException("ISS returned HTTP " + response.statusCode());
-        var block = json.readTree(response.body()).path(table);
+        return json.readTree(response.body());
+    }
+
+    private static List<Map<String, JsonNode>> rows(JsonNode page, String table) throws IOException {
+        var block = page.path(table);
         var columns = block.path("columns");
         var data = block.path("data");
         if (!columns.isArray() || !data.isArray()) throw new IOException("Missing ISS table " + table);

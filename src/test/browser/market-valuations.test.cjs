@@ -79,6 +79,7 @@ test('manual and scheduled refresh render advancing dated quotes from the valuat
         { price: '120', tradeDate: '2026-11-03', ageDays: 3, value: '240' },
         { price: '125', tradeDate: '2026-11-05', ageDays: 1, value: '250' },
         { price: '130', tradeDate: '2026-11-06', ageDays: 0, value: '260' },
+        { price: '130', tradeDate: '2026-11-06', ageDays: 22, value: '260', stale: true },
     ];
     let revision = 0;
     let requests = 0;
@@ -117,4 +118,10 @@ test('manual and scheduled refresh render advancing dated quotes from the valuat
     await page.clock.fastForward(60_000);
     await assertQuote(quotes[2]);
     assert.equal(requests, 3);
+
+    await panel.locator('[data-interval]').selectOption('0');
+    revision = 3;
+    await panel.getByRole('button', { name: 'Обновить котировки' }).click();
+    await row.filter({ hasText: 'Котировка устарела' }).waitFor();
+    await assertQuote(quotes[3]);
 });
