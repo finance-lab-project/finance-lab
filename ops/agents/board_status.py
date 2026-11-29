@@ -7,6 +7,7 @@ import sys
 PROJECT = "11"
 MARKER = "<!-- finance-lab:sprint-controller-status -->"
 COLUMNS = {
+    "done": "Done",
     "working": "In Progress",
     "review": "In Progress",
     "ci": "In Progress",
@@ -17,8 +18,11 @@ COLUMNS = {
     "owner": "Blocked",
     "sign-in": "Blocked",
     "blocked": "Blocked",
+    "conflict": "Blocked",
 }
 UNBLOCKER = {
+    "done": "Sprint controller",
+    "conflict": "Sprint branch maintainer",
     "verification": "Infrastructure executor",
     "working": "Product worker", "review": "Independent reviewer and sprint controller",
     "ci": "GitHub Actions", "waiting": "Sprint controller", "queued": "Sprint controller",
@@ -32,6 +36,9 @@ def transition(state, stage, reason, action, persist, pr_url=None, issue=None):
     old = state.get("progress", {})
     if all(old.get(key) == value for key, value in values.items()):
         return
+    if old:
+        history = state.setdefault("history", [])
+        history.append({k: v for k, v in old.items() if k != "delivered"})
     state["progress"] = dict(values, actor="Finance Lab sprint controller",
                              at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                              delivered=[])
@@ -41,7 +48,7 @@ def transition(state, stage, reason, action, persist, pr_url=None, issue=None):
 def publish_comment(gh, repo, owner, number, event):
     path = f"repos/{repo}/issues/{number}/comments"
     pages = json.loads(gh("api", "--paginate", "--slurp", path))
-    body = (f"{MARKER}\n**Sprint status · {event['stage']}**\n\n{event['reason']}\n\n"
+    body = (f"{MARKER}\n<!-- finance-lab:executor=product -->\n**Sprint status · {event['stage']}**\n\n{event['reason']}\n\n"
             f"Next action: {event['next_action']}\n\n"
             f"Responsible: {event.get('unblocker') or UNBLOCKER[event['stage']]}\n\n"
             f"{event['actor']} · {event['at']}")

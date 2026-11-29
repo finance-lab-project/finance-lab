@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Настройки плана · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/money.js}"></script>
     <script defer th:src="@{/settings.js}"></script>
 </head>
 <body>
@@ -13,14 +14,14 @@
     <form th:action="@{/logout}" method="post"><button class="text-button">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab">
-        <strong>Бюджет</strong>
-        <a class="nav-link" th:href="@{/months/{p}(p=${period})}">Месяц</a>
-        <a class="nav-link" th:href="@{/years/{y}(y=${reportYear})}">Итоги</a>
-        <span class="selected" aria-current="page">Настройки</span>
-        <a class="nav-link" th:href="@{/history}">Ввод истории</a>
-        <a class="nav-link" th:href="@{/investments}">Инвестиции</a>
-        <a class="nav-link" th:href="@{/fire}">FIRE</a>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('budget', @{/months/{p}(p=${period})})}"></nav>
+        <nav class="budget-nav" aria-label="Страницы бюджета">
+            <a class="nav-link" th:href="@{/months/{p}(p=${period})}">Месяц</a>
+            <a class="nav-link" th:href="@{/years/{y}(y=${reportYear})}">Итоги</a>
+            <span class="selected" aria-current="page">Настройки</span>
+            <a class="nav-link" th:href="@{/history}">Ввод истории</a>
+        </nav>
     </aside>
     <main id="settings">
         <form id="plan-form" th:action="@{/settings}" method="post"
@@ -39,14 +40,14 @@
             <section aria-labelledby="income-heading">
                 <h2 id="income-heading">Доход для плана</h2>
                 <label class="setting-field">Подготовленный доход за месяц, ₽
-                    <input id="income" type="text" inputmode="decimal" required autocomplete="off">
+                    <input data-money id="income" type="text" inputmode="decimal" required autocomplete="off">
                 </label>
             </section>
             <section aria-labelledby="investment-heading">
                 <h2 id="investment-heading">Инвестиции</h2>
                 <div class="field-grid">
                     <label>Цель, % от дохода<input id="target-percent" type="text" inputmode="decimal" autocomplete="off"></label>
-                    <label>Цель, ₽<input id="target-amount" type="text" inputmode="decimal" autocomplete="off"></label>
+                    <label>Цель, ₽<input data-money id="target-amount" type="text" inputmode="decimal" autocomplete="off"></label>
                 </div>
             </section>
             <section aria-labelledby="categories-heading">
@@ -75,10 +76,10 @@
                         <option value="essential">Необходимые расходы</option>
                         <option value="discretionary">Свободные расходы</option>
                     </select></label>
-                    <label>План на месяц, ₽<input data-field="amount" type="text" inputmode="decimal"></label>
+                    <label>План на месяц, ₽<input data-money data-field="amount" type="text" inputmode="decimal"></label>
                     <label>От всего дохода, %<input data-field="incomePercent" type="text" inputmode="decimal"></label>
                     <label data-group="essential">Расходы за прошлый год, ₽
-                        <input data-field="annual" type="text" inputmode="decimal" placeholder="Необязательно">
+                        <input data-money data-field="annual" type="text" inputmode="decimal" placeholder="Необязательно">
                     </label>
                     <label data-group="discretionary">Доля свободного бюджета, %
                         <input data-field="poolPercent" type="text" inputmode="decimal">
@@ -89,5 +90,6 @@
         </template>
     </main>
 </div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>
