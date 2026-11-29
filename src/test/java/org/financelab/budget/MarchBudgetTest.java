@@ -571,7 +571,9 @@ class MarchBudgetTest {
             assertThat(owner.save(rejected.html(), Map.of("income", "30\u00a0000\u00a0₽",
                     "contributions", "0\u00a0₽")).status()).isEqualTo(302);
             assertThat(owner.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("30 000 ₽");
-            assertThat(owner.save(edit, Map.of("income", "1\u00a00003 00\u00a0₽")).status()).isEqualTo(422);
+            var malformed = owner.save(owner.get(EDIT).html(), Map.of("income", "1\u00a00003 00\u00a0₽"));
+            assertThat(malformed.status()).isEqualTo(422);
+            assertThat(malformed.html().expectFirst("#error-income").text()).contains("целых рублях");
 
             String past = "/history/2026-11";
             Document history = owner.get(past).html();
