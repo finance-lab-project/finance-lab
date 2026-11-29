@@ -1,7 +1,9 @@
 package org.financelab.budget;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.SessionTrackingMode;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.math.BigInteger;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -12,22 +14,29 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
@@ -43,6 +52,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 
@@ -57,6 +67,314 @@ class MarchBudgetTest {
     private static final String MARCH = "/months/2027-03";
     private static final String EDIT = MARCH + "?edit=true";
     @TempDir Path directory;
+
+    @Test
+    void openingBufferCanExceedTheRangeOfASingleSavedAmount() throws Exception {
+        try (var app = start(true)) {
+            var jdbc = app.getBean(JdbcClient.class);
+            for (String month : List.of("2027-01", "2027-02")) {
+                jdbc.sql("""
+                        INSERT INTO category_month (owner, period, category, plan, actual)
+                        VALUES ('owner-a', ?, 'food', ?, 0)
+                        ON CONFLICT (owner, period, category) DO UPDATE SET plan = excluded.plan, actual = 0
+                        """).param(month).param(Long.MAX_VALUE).update();
+            }
+            var owner = signedIn(app, "owner-a");
+            var march = owner.get(MARCH);
+            assertThat(march.status()).isEqualTo(200);
+            // Both opening buffers include the demo's 2,000-ruble food deficit from 2026.
+            String expected = "18 446 744 073 709 549 614 ₽";
+            assertThat(march.html().expectFirst("#row-food .buffer").text()).isEqualTo(expected);
+            var year = owner.get("/years/2027");
+            assertThat(year.status()).isEqualTo(200);
+            assertThat(year.html().expectFirst("#row-food .buffer").text()).isEqualTo(expected);
+        }
+    }
+
+    @Test
+    void reopensAfterSavingHistoricalActualsWhoseSumExceedsLongRange() throws Exception {
+        List<String> periods = List.of("2026-01", "2026-02");
+        String planningValue = """
+                SELECT value FROM planning_category
+                 WHERE owner = ? AND since = '2027-01' AND category = 'food'
+                """;
+        try (var app = start()) {
+            var owner = signedIn(app, "owner-a");
+            for (String period : periods) {
+                var history = owner.get("/history/" + period).html();
+                assertThat(owner.saveHistory(history, Map.of("amount-food", Long.toString(Long.MAX_VALUE))).status())
+                        .isEqualTo(302);
+            }
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql(planningValue).param("owner-a").query(String.class).single())
+                    .isEqualTo("288000");
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual)
+                    SELECT 'legacy-owner', period, category, plan, actual FROM category_month
+                     WHERE owner = 'owner-a' AND category = 'food' AND period <= '2027-01'
+                    """).update();
+        }
+        try (var reopened = start()) {
+            var jdbc = reopened.getBean(JdbcClient.class);
+            assertThat(jdbc.sql(planningValue).param("owner-a").query(String.class).single())
+                    .isEqualTo("288000");
+            assertThat(jdbc.sql(planningValue).param("legacy-owner").query(String.class).single())
+                    .isEqualTo("18446744073709791614");
+            var preview = settingsPreview(reopened, "legacy-owner");
+            assertThat(preview.fields()).singleElement().satisfies(food -> {
+                assertThat(food.annual()).isEqualTo("18446744073709791614");
+                assertThat(food.amount()).isEqualTo("1537228672809149301");
+            });
+            var owner = signedIn(reopened, "owner-a");
+            for (String period : periods) {
+                var month = owner.get("/months/" + period);
+                assertThat(month.status()).isEqualTo(200);
+                assertThat(month.html().expectFirst("#row-food .actual").text())
+                        .isEqualTo("9 223 372 036 854 775 807 ₽");
+            }
+        }
+    }
+
+    @Test
+    void legacySettingsKeepJanuaryPlanWithoutHistoryAndRespectRecordedZero() throws Exception {
+        try (var app = start()) {
+            var jdbc = app.getBean(JdbcClient.class);
+            for (String owner : List.of("absent", "zero")) {
+                jdbc.sql("INSERT INTO category_month VALUES (?, '2027-01', 'food', 7000, 0, 0)").param(owner).update();
+                int revision = owner.equals("zero") ? 1 : 0;
+                jdbc.sql("INSERT INTO category_month VALUES (?, '2026-12', 'food', 7000, 0, ?)").params(owner, revision).update();
+            }
+        }
+        try (var reopened = start()) {
+            var absent = settingsPreview(reopened, "absent").fields().getFirst();
+            assertThat(absent.amount()).isEqualTo("7000");
+            assertThat(absent.annual()).isEmpty();
+            var zero = settingsPreview(reopened, "zero").fields().getFirst();
+            assertThat(zero.amount()).isEqualTo("0");
+            assertThat(zero.annual()).isEqualTo("0");
+        }
+    }
+
+    private static PlanCalculator.Preview settingsPreview(ConfigurableApplicationContext app, String owner) throws Exception {
+        var response = mockMvc(app).perform(get("/settings").principal(() -> owner)
+                        .requestAttr("_csrf", new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "fixture")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var form = Jsoup.parse(response.getContentAsString(StandardCharsets.UTF_8)).expectFirst("#plan-form");
+        return JSON.readValue(form.attr("data-initial"), PlanCalculator.Preview.class);
+    }
+
+    @Test
+    void sessionsUseCookiesAndLogoutRequiresCsrf() throws Exception {
+        try (var app = startPilot("synthetic-session-password")) {
+            var web = (WebApplicationContext) app;
+            assertThat(web.getServletContext().getEffectiveSessionTrackingModes())
+                    .containsExactly(SessionTrackingMode.COOKIE);
+
+            var browser = new Browser(app);
+            browser.login("pilot-owner", "synthetic-session-password");
+            var month = browser.get(MARCH);
+            assertThat(month.status()).isEqualTo(200);
+            assertThat(browser.post("/logout", Map.of()).status()).isEqualTo(403);
+            assertThat(browser.get(MARCH).status()).isEqualTo(200);
+            var logout = month.html().expectFirst("form[action=\"/logout\"]");
+            assertThat(browser.postForm(logout, Map.of()).status()).isEqualTo(302);
+            assertThat(browser.get(MARCH).status()).isEqualTo(302);
+        }
+    }
+
+    @Test
+    void measuresSyntheticScreenTraffic() throws Exception {
+        Map<String, String> screens = new LinkedHashMap<>();
+        screens.put("/months/{month}", MARCH);
+        screens.put("/history/{month}", "/history/2027-02"); // History only serves completed months.
+        screens.put("/investments/{month}", "/investments/2027-03");
+        screens.put("/years/{year}", "/years/2027");
+        screens.put("/settings", "/settings");
+        screens.put("/fire", "/fire");
+
+        try (var app = start()) {
+            var visitor = signedIn(app, "owner-a");
+            var probe = new Browser(app);
+            for (var screen : screens.entrySet()) {
+                assertThat(visitor.measure("GET", screen.getValue(), 200, null).error())
+                        .as("Warm-up GET %s (expected HTTP 200)", screen.getKey()).isFalse();
+            }
+            assertThat(probe.measure("HEAD", "/", 302, "/login").error())
+                    .as("Warm-up HEAD / (expected HTTP 302)").isFalse();
+
+            Map<String, List<RequestSample>> samples = new LinkedHashMap<>();
+            screens.keySet().forEach(route -> samples.put("GET " + route, new ArrayList<>()));
+            String probeRoute = "HEAD /";
+            samples.put(probeRoute, new ArrayList<>());
+            int journeys = 20;
+            int completedJourneys = 0;
+            var process = ProcessHandle.current();
+            var memory = ManagementFactory.getMemoryMXBean();
+            long heapBefore = memory.getHeapMemoryUsage().getUsed();
+            long maxSampledHeap = heapBefore;
+            var cpuBefore = process.info().totalCpuDuration();
+            Instant start = Instant.now();
+            for (int journey = 0; journey < journeys; journey++) {
+                boolean complete = true;
+                for (var screen : screens.entrySet()) {
+                    var sample = visitor.measure("GET", screen.getValue(), 200, null);
+                    samples.get("GET " + screen.getKey()).add(sample);
+                    complete &= !sample.error();
+                }
+                if (complete) {
+                    completedJourneys++;
+                }
+                samples.get(probeRoute).add(probe.measure("HEAD", "/", 302, "/login"));
+                maxSampledHeap = Math.max(maxSampledHeap, memory.getHeapMemoryUsage().getUsed());
+            }
+            Instant end = Instant.now();
+            var cpuAfter = process.info().totalCpuDuration();
+            String cpuMillis = cpuBefore.flatMap(before -> cpuAfter.map(after -> after.minus(before)))
+                    .map(duration -> Long.toString(duration.toMillis())).orElse("unavailable");
+            int screenRequests = screens.keySet().stream().mapToInt(route -> samples.get("GET " + route).size()).sum();
+            int probes = samples.get(probeRoute).size();
+            String report = String.format(Locale.ROOT, "Synthetic workload release=%s start=%s end=%s journeys=%d completed=%d "
+                            + "httpRequests=%d screenRequests=%d healthProbes=%d realVisits=0 processCpuMs=%s "
+                            + "initialHeapBytes=%d maxSampledHeapBytes=%d%n",
+                    System.getProperty("budget.measurement.release", "local-source"), start, end, journeys,
+                    completedJourneys, screenRequests + probes, screenRequests, probes, cpuMillis,
+                    heapBefore, maxSampledHeap);
+            System.out.print(report);
+
+
+            for (var route : samples.entrySet()) {
+                var requests = route.getValue();
+                var summary = RouteSummary.from(requests);
+                System.out.printf(Locale.ROOT, "%s requests=%d errors=%d p50Ms=%.3f p95Ms=%.3f%n",
+                        route.getKey(), requests.size(), summary.errors(), summary.p50Millis(), summary.p95Millis());
+            }
+            assertThat(completedJourneys).isEqualTo(20);
+            assertThat(report).contains("httpRequests=140 screenRequests=120 healthProbes=20 realVisits=0 ");
+            assertThat(samples.values()).allSatisfy(requests -> assertThat(requests).hasSize(journeys));
+            assertThat(samples).allSatisfy((route, requests) ->
+                    assertThat(requests).as(route).noneMatch(RequestSample::error));
+        }
+    }
+
+    @Test
+    void reportsNearestRankPercentilesIncludingFailedAttempts() {
+        var samples = new ArrayList<RequestSample>();
+        for (int millis = 20; millis > 0; millis--) {
+            samples.add(new RequestSample(Duration.ofMillis(millis).toNanos(), millis == 19));
+        }
+        assertThat(RouteSummary.from(samples)).isEqualTo(new RouteSummary(1, 10.0, 19.0));
+    }
+
+    @Test
+    void classifiesUnexpectedStatusesAndRedirectDestinationsAsErrors() throws Exception {
+        try (var app = start()) {
+            var client = new Browser(app);
+            assertThat(client.measure("HEAD", "/", 200, null).error()).isTrue();
+            assertThat(client.measure("HEAD", "/", 302, "/fire").error()).isTrue();
+            assertThat(client.measure("HEAD", "/", 302, "/login").error()).isFalse();
+        }
+    }
+
+    private record RouteSummary(long errors, double p50Millis, double p95Millis) {
+        static RouteSummary from(List<RequestSample> requests) {
+            long[] sorted = requests.stream().mapToLong(RequestSample::nanos).sorted().toArray();
+            long errors = requests.stream().filter(RequestSample::error).count();
+            return new RouteSummary(errors, percentileMillis(sorted, 0.50), percentileMillis(sorted, 0.95));
+        }
+    }
+
+    private static double percentileMillis(long[] sortedNanos, double fraction) {
+        return sortedNanos[(int) Math.ceil(fraction * sortedNanos.length) - 1] / 1_000_000.0;
+    }
+
+    private record RequestSample(long nanos, boolean error) {}
+
+    @Test
+    void privacyPolicyIsAvailableBeforeSignInAndFromSignedInPages() throws Exception {
+        String password = "synthetic-privacy-test-password";
+        try (var app = startPilot(password)) {
+            var browser = new Browser(app);
+            var publicPolicy = browser.get("/privacy");
+            assertThat(publicPolicy.status()).isEqualTo(200);
+            assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
+                    "Вход и сессия", "Данные бюджета", "Журналы приложения", "Аналитика");
+            assertThat(publicPolicy.html().select("form, script")).isEmpty();
+            assertThat(publicPolicy.html().selectFirst("main").text()).contains(
+                    "Yandex Cloud Object Storage",
+                    "подтвердить при запуске пилота",
+                    "фактическими расходами",
+                    "в защищённом журнале вне сервера пилота",
+                    "Сообщения об ошибках могут содержать сведения о запросе.");
+
+            var login = browser.get("/login");
+            assertThat(login.status()).isEqualTo(200);
+            assertThat(login.html().select("main p:has(a[href=/privacy]) + form[action=/login]")).hasSize(1);
+            assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
+            assertThat(browser.get(MARCH).status()).isEqualTo(302);
+
+            browser.login("pilot-owner", password);
+            for (String path : List.of(MARCH, EDIT, "/settings", "/history/2027-02", "/years/2027", "/investments/2027-03", "/fire")) {
+                var page = browser.get(path);
+                assertThat(page.status()).as(path).isEqualTo(200);
+                assertThat(page.html().select("footer a[href=/privacy]")).as(path).hasSize(1);
+            }
+            var accounts = app.getBean(InvestmentStore.class);
+            accounts.addAccount(PilotIdentity.ID, "Synthetic brokerage");
+            long id = accounts.read(PilotIdentity.ID, YearMonth.of(2027, 3)).getFirst().id();
+            var ledger = browser.get("/investments/2027-03/accounts/" + id + "/ledger");
+            assertThat(ledger.status()).isEqualTo(200);
+            assertThat(ledger.html().select("footer a[href=/privacy]")).hasSize(1);
+            var signedInPolicy = browser.get("/privacy");
+            assertThat(signedInPolicy.status()).isEqualTo(200);
+            assertThat(signedInPolicy.html().selectFirst("main").text())
+                    .isEqualTo(publicPolicy.html().selectFirst("main").text());
+        }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void rejectedFormValuesStayOutOfApplicationLogs(CapturedOutput output) throws Exception {
+        String password = "synthetic-privacy-test-password";
+        String marker = "synthetic-private-planning-income";
+        try (var app = startPilot(password)) {
+            var browser = new Browser(app);
+            browser.login("pilot-owner", password);
+            var page = browser.get(EDIT);
+            var response = browser.post("/months/linked-value", Map.of(
+                    "unit", "percent", "value", "10", "planningIncome", marker, "_csrf", csrf(page.html())));
+
+            assertThat(output.getAll().contains(marker)).as("application logs contain the rejected value").isFalse();
+            assertThat(response.status()).isEqualTo(400);
+            assertThat(response.html().body().text()).isEqualTo("Укажите корректный плановый доход.");
+            var token = csrf(page.html());
+            String invalidAccount = "synthetic-invalid-account-id";
+            String invalidKind = "synthetic-invalid-product-type";
+            var accounts = browser.post("/fire/accounts", Map.of("accountIds", invalidAccount, "_csrf", token));
+            var investment = browser.post("/investments/2027-03/accounts", Map.of(
+                    "kind", invalidKind, "name", "Synthetic account", "_csrf", token));
+            for (var rejected : List.of(accounts, investment)) {
+                assertThat(rejected.status()).isEqualTo(400);
+                assertThat(rejected.html().body().text()).isEqualTo("Проверьте значение поля.");
+            }
+            assertThat(output.getAll()).doesNotContain(invalidAccount, invalidKind);
+        }
+    }
+
+    @Test
+    void linkedValuesAcceptValidAmountAndPercentInputs() throws Exception {
+        try (var app = start()) {
+            var owner = signedIn(app, "owner-a");
+            var token = csrf(owner.get(EDIT).html());
+            var amount = owner.post("/months/linked-value", Map.of("unit", "amount", "value", "125",
+                    "planningIncome", "500", "_csrf", token));
+            assertThat(amount.status()).isEqualTo(200);
+            assertThat(amount.html().body().text()).isEqualTo("25");
+            var percent = owner.post("/months/linked-value", Map.of("unit", "percent", "value", "20",
+                    "planningIncome", "500", "_csrf", token));
+            assertThat(percent.status()).isEqualTo(200);
+            assertThat(percent.html().body().text()).isEqualTo("100");
+        }
+    }
 
     @Test
     void pilotReopensTheSameMonthFromAnotherSessionAndAfterCredentialRotation() throws Exception {
@@ -1023,7 +1341,7 @@ class MarchBudgetTest {
                 assertThat(row.buffer()).isEqualTo(BigInteger.valueOf(-200));
             });
             assertThat(store.read("owner-a", december.minusMonths(1)).categories()).singleElement()
-                    .satisfies(row -> assertThat(row.buffer()).isEqualTo(-200L));
+                    .satisfies(row -> assertThat(row.buffer()).isEqualTo(BigInteger.valueOf(-200)));
 
             assertThat(owner.saveHistory(owner.get(october).html(), Map.of("plan-food", "0")).status())
                     .isEqualTo(302);
@@ -1067,7 +1385,7 @@ class MarchBudgetTest {
             assertThat(store.read("owner-a", current).categories()).filteredOn(r -> r.code().equals("travel")).singleElement()
                     .satisfies(travel -> {
                         assertThat(travel.plan()).isEqualTo(35000L);
-                        assertThat(travel.buffer()).isEqualTo(correctionMonth == 1 ? 11000L : 40200L);
+                        assertThat(travel.buffer()).isEqualTo(BigInteger.valueOf(correctionMonth == 1 ? 11000 : 40200));
                     });
             assertThat(jdbc.sql("""
                     SELECT plan, actual FROM category_month WHERE owner = 'owner-a'
@@ -1138,7 +1456,7 @@ class MarchBudgetTest {
                 var food = restarted.getBean(MonthStore.class).read("owner-a", january).categories().getFirst();
                 assertThat(food.name()).isEqualTo("Groceries");
                 assertThat(food.plan()).isEqualTo(35000);
-                assertThat(food.buffer()).isEqualTo(11000);
+                assertThat(food.buffer()).isEqualTo(BigInteger.valueOf(11000));
                 assertThat(food.actualRecorded()).isFalse();
             }
         }
@@ -1367,7 +1685,7 @@ class MarchBudgetTest {
             assertThat(afterSave.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
             assertThat(afterSave.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
             assertThat(store.read("owner-a", february).categories()).singleElement()
-                    .satisfies(leisure -> assertThat(leisure.buffer()).isEqualTo(11000));
+                    .satisfies(leisure -> assertThat(leisure.buffer()).isEqualTo(BigInteger.valueOf(11000)));
 
             settings = plans.read("owner-a", january);
             var draft = settings.draft();
@@ -1437,7 +1755,7 @@ class MarchBudgetTest {
                     .singleElement().satisfies(leisure -> {
                         assertThat(leisure.plan()).isEqualTo(35000);
                         assertThat(leisure.actualRecorded()).isFalse();
-                        assertThat(leisure.buffer()).isEqualTo(11000);
+                        assertThat(leisure.buffer()).isEqualTo(BigInteger.valueOf(11000));
                     });
             var report = store.readYear("owner-a", 2028, february);
             assertThat(report.categories()).filteredOn(row -> row.code().equals("leisure")).singleElement()
@@ -1596,7 +1914,7 @@ class MarchBudgetTest {
                 assertThat(food.plan()).isEqualTo(35000);
                 assertThat(food.actual()).isZero();
                 assertThat(food.actualRecorded()).isFalse();
-                assertThat(food.buffer()).isEqualTo(11000);
+                assertThat(food.buffer()).isEqualTo(BigInteger.valueOf(11000));
             });
             var year = store.readYear("owner-a", 2028, january);
             assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
@@ -2593,6 +2911,25 @@ class MarchBudgetTest {
 
         Page get(String path) throws IOException, InterruptedException {
             return request(HttpRequest.newBuilder(base.resolve(path)).GET().build());
+        }
+
+        RequestSample measure(String method, String path, int expectedStatus, String expectedRedirect) throws InterruptedException {
+            var request = HttpRequest.newBuilder(base.resolve(path))
+                    .timeout(Duration.ofSeconds(5))
+                    .method(method, HttpRequest.BodyPublishers.noBody()).build();
+            long start = System.nanoTime();
+            boolean error;
+            try {
+                var response = http.send(request, HttpResponse.BodyHandlers.discarding());
+                error = response.statusCode() != expectedStatus;
+                if (expectedRedirect != null) {
+                    error |= response.headers().firstValue("Location").map(request.uri()::resolve)
+                            .filter(base.resolve(expectedRedirect)::equals).isEmpty();
+                }
+            } catch (IOException e) {
+                error = true;
+            }
+            return new RequestSample(System.nanoTime() - start, error);
         }
 
         Page save(Document form, String draft) throws IOException, InterruptedException {
