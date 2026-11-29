@@ -74,4 +74,24 @@ test('ledger transition counts a reinvested coupon once and excludes both legs o
     await selection.locator('button[type="submit"]').click();
     await page.locator('#fire > [role="status"]').waitFor();
     assert.equal(await money('#income-total'), '1040₽');
+
+    await page.goto('/investments/2027-02');
+    await fill(destination, { closingValue: '10000', creditedIncome: '40' });
+    await destination.getByRole('status').waitFor();
+    assert.equal(await money('#portfolio-value'), '62000₽');
+
+    // The closing snapshot includes the 300 ₽ coupon and 25 ₽ of other income.
+    await fill(account, { closingValue: '53000', creditedIncome: '325' });
+    await account.getByRole('status').waitFor();
+    await page.reload();
+    assert.equal(await money('#portfolio-value'), '63000₽');
+    assert.equal(await money('#portfolio-income'), '365₽');
+
+    await page.goto('/fire');
+    assert.equal(await money('#fire-capital'), '63000₽');
+    assert.equal(await money('#income-total'), '1065₽');
+
+    await page.goto('/months/2027-02');
+    assert.equal(await money('#actual-income'), budgetIncome);
+    assert.equal(await money('#actual-contributions'), contributions);
 });
