@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS planning_category_rollover_copy (
 
 -- In legacy versions a normal January settings save advanced the rollover revision
 -- and could create a plan-only category_month snapshot. Preserve unmarked zero rates.
+-- Two or more saves cannot distinguish a copied rate from a deliberate change
+-- back to the old amount. Retain that monthly row as explicit until edited in History.
 INSERT INTO planning_category_rollover_copy (owner, since, category)
 SELECT p.owner, p.since, p.category FROM planning_category p
   JOIN planning_settings jan ON jan.owner = p.owner AND jan.since = p.since
