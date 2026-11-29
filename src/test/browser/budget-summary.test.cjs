@@ -40,6 +40,12 @@ for (const mobile of [false, true]) {
         }
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
+        for (const link of await page.locator('#year-report a.report-month').all()) {
+            const target = await link.boundingBox();
+            assert.ok(target && target.width >= 24 && target.height >= 44,
+                'Year Summary link has a usable pointer target: ' + await link.innerText());
+        }
+
         assert.equal(await page.locator('#average-period').innerText(), 'Март 2026 — Февраль 2027');
         const months = page.locator('#average-months a');
         assert.deepEqual(await months.evaluateAll(links => links.map(link => link.pathname)), [
