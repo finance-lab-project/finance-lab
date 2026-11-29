@@ -8,6 +8,9 @@ import board_status
 import worker
 
 
+EXECUTORS = {"product": "Product worker", "infrastructure": "Infrastructure executor", "release": "Release operator"}
+
+
 def responsible(event):
     return event.get("unblocker") or board_status.UNBLOCKER[event["stage"]]
 
@@ -32,16 +35,23 @@ def published_event(issue):
                 return match[1].strip() if match else "See " + comment.get("html_url", issue.get("html_url", "issue status comment"))
 
             pr = re.search(r"\[(?:Pull request|PR #\d+)\]\((https://[^)]+)\)", current, re.I)
-            return dict(stage=stage[1], at=recorded[1] if recorded else comment["updated_at"],
-                        actor="Finance Lab sprint controller" if recorded else worker.OWNER,
-                        reason=reason, next_action=field("Next action"), unblocker=field("Responsible"),
+            owner = field("Responsible")
+            tag = re.search(r"^<!-- finance-lab:executor=(product|infrastructure|release) -->$", current, re.M)
+            lane = tag[1] if tag else None
+            if not lane and recorded:
+                lane = "product"
+            if not lane:
+                lane = next((key for key, name in EXECUTORS.items() if name.lower() in owner.lower()), None)
+            return dict(stage=stage[1], at=comment.get("updated_at") or (recorded[1] if recorded else None),
+                        controller_at=recorded[1] if recorded else None, lane=lane, actor=worker.OWNER,
+                        reason=reason, next_action=field("Next action"), unblocker=owner,
                         pr=pr[1] if pr else None)
     return None
 
 
 def show_event(event):
     stage = event["stage"]
-    print(f"  {event['at']}  {stage}  ({board_status.COLUMNS[stage]})")
+    print(f"  {event.get('at') or 'Time unavailable'}  {stage}  ({board_status.COLUMNS[stage]})")
     print(f"  Reported by {event['actor']} | Responsible: {responsible(event)}")
     print(f"  {event['reason']}\n  Next: {event['next_action']}")
     pr = event.get("pr")
@@ -49,17 +59,26 @@ def show_event(event):
         print(f"  {pr}  {pr}/checks")
 
 
-def latest_product_event(local, published):
+def reported_at(event):
+    stamp = event.get("at")
+    return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+
+def same_publication(checkpoint, published):
+    return (checkpoint.get("at") == published.get("controller_at")
+            and all(checkpoint.get(key) == published.get(key) for key in ("stage", "reason", "next_action", "pr"))
+            and responsible(checkpoint) == responsible(published))
+
+
+def latest_product_event(local, published, history=()):
     if not local or not published:
         return local or published
-
-    def reported_at(event):
-        return dt.datetime.fromisoformat(event["at"].replace("Z", "+00:00"))
-
+    if any(same_publication(checkpoint, published) for checkpoint in [local, *history]):
+        return local
     return published if reported_at(published) > reported_at(local) else local
 
 
-def render(root, numbers, now, timeline=None, operators=None, published=None):
+def render(root, numbers, now, timeline=None, lanes=None, published=None):
     heartbeat = root / "heartbeat.json"
     if heartbeat.exists():
         at = dt.datetime.fromisoformat(json.loads(heartbeat.read_text())["at"])
@@ -72,17 +91,32 @@ def render(root, numbers, now, timeline=None, operators=None, published=None):
     for number in sorted(numbers):
         path = root / f"{number}.json"
         state = json.loads(path.read_text()) if path.exists() else {}
-        is_operator = number in (operators or {})
+        lane = (lanes or {}).get(number, "product")
         local = state.get("progress")
-        event = operators[number] if is_operator else latest_product_event(local, (published or {}).get(number))
+        history = state.get("history", [])
+        remote = (published or {}).get(number)
+        foreign = remote and remote.get("lane") and remote["lane"] != lane
+        if lane == "product":
+            event = latest_product_event(local, remote, history)
+        else:
+            event = remote
+        if foreign and event is remote:
+            event = None
         print(f"\nhttps://github.com/{worker.REPO}/issues/{number}")
         if timeline is not None:
-            for prior in state.get("history", []):
+            for prior in history:
                 show_event(prior)
-        if is_operator:
-            print("  Operator status from issue comment. Operator heartbeat unavailable.")
-        if timeline is not None and local and event is not local:
-            show_event(local)
+            if local and event is not local:
+                show_event(local)
+            if foreign and not any(same_publication(e, remote) for e in [*history, local] if e):
+                show_event(remote)
+        if lane != "product":
+            print("  Operator heartbeat unavailable.")
+        if not event and (lane != "product" or foreign):
+            name = EXECUTORS[lane]
+            print(f"  queued  (Todo) | Responsible: {name}")
+            print(f"  Next: {name} checks prerequisites and claims the issue.")
+            continue
         if not event:
             print("  Awaiting controller report")
             continue
@@ -98,7 +132,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeline", type=int, help="View retained reports for one issue")
     args = parser.parse_args()
-    operators = {}
+    lanes = {}
     published = {}
     if args.timeline is None:
         pages = json.loads(worker.gh("api", "--paginate", "--slurp", worker.endpoint(
@@ -110,8 +144,8 @@ def main():
                 for lane in worker.START_FIELDS:
                     if worker.eligible(issue, today, lane):
                         numbers.append(issue["number"])
-                        reports = published if lane == "product" else operators
-                        reports[issue["number"]] = published_event(issue)
+                        lanes[issue["number"]] = lane
+                        published[issue["number"]] = published_event(issue)
                         break
     else:
         if args.timeline < 1:
@@ -120,9 +154,9 @@ def main():
         issue = worker.api(worker.endpoint(f"issues/{args.timeline}"))
         headings = worker.START_HEADING.findall((issue.get("body") or "").replace("\r", ""))
         if issue["user"]["login"] == worker.OWNER and len(headings) == 1:
-            reports = published if headings == [worker.START_FIELDS["product"]] else operators
-            reports[args.timeline] = published_event(issue)
-    render(worker.ROOT, numbers, dt.datetime.now(dt.timezone.utc), args.timeline, operators, published)
+            lanes[args.timeline] = next(lane for lane, heading in worker.START_FIELDS.items() if heading == headings[0])
+            published[args.timeline] = published_event(issue)
+    render(worker.ROOT, numbers, dt.datetime.now(dt.timezone.utc), args.timeline, lanes, published)
 
 
 if __name__ == "__main__":
