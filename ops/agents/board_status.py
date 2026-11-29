@@ -7,6 +7,7 @@ import sys
 PROJECT = "11"
 MARKER = "<!-- finance-lab:sprint-controller-status -->"
 COLUMNS = {
+    "done": "Done",
     "working": "In Progress",
     "review": "In Progress",
     "ci": "In Progress",
@@ -17,8 +18,11 @@ COLUMNS = {
     "owner": "Blocked",
     "sign-in": "Blocked",
     "blocked": "Blocked",
+    "conflict": "Blocked",
 }
 UNBLOCKER = {
+    "done": "Sprint controller",
+    "conflict": "Sprint branch maintainer",
     "verification": "Infrastructure executor",
     "working": "Product worker", "review": "Independent reviewer and sprint controller",
     "ci": "GitHub Actions", "waiting": "Sprint controller", "queued": "Sprint controller",
