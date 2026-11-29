@@ -2,11 +2,23 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { demoPage, signIn } = require('./fixture.cjs');
 
+async function assertCurrentHighlight(links, currentIndex) {
+    const backgrounds = await links.evaluateAll(anchors =>
+        anchors.map(anchor => getComputedStyle(anchor).backgroundColor));
+    const currentBackground = backgrounds[currentIndex];
+    const inactiveBackgrounds = backgrounds.filter((_, index) => index !== currentIndex);
+    assert.equal(inactiveBackgrounds[0], inactiveBackgrounds[1],
+        'Inactive peers should share the same background');
+    assert.notEqual(currentBackground, inactiveBackgrounds[0],
+        `The current peer ${await links.nth(currentIndex).innerText()} should have a distinct background`);
+}
+
 for (const mobile of [false, true]) {
     test('peer navigation by keyboard on ' + (mobile ? 'phone' : 'desktop'), async t => {
         const page = await demoPage(t, mobile);
         await signIn(page);
         const links = page.locator('nav.product-nav a');
+        await assertCurrentHighlight(links, 0);
         for (const [from, to] of [[0, 1], [1, 2]]) {
             assert.deepEqual(await links.allTextContents(), ['Бюджет', 'Инвестиции', 'FIRE']);
             assert.ok(await links.nth(from).getAttribute('aria-current'));
@@ -17,6 +29,7 @@ for (const mobile of [false, true]) {
             const target = await links.nth(to).getAttribute('href');
             await Promise.all([page.waitForURL(url => url.pathname === target || url.pathname.startsWith(target + '/')), page.keyboard.press('Enter')]);
             assert.ok(await links.nth(to).getAttribute('aria-current'));
+            await assertCurrentHighlight(links, to);
         }
 
         await page.goto('/investments/2027-03');
@@ -60,6 +73,7 @@ for (const mobile of [false, true]) {
             page.keyboard.press('Enter'),
         ]);
         assert.equal(await budget.getAttribute('aria-current'), 'location');
+        await assertCurrentHighlight(links, 0);
         assert.equal(await page.locator('nav.budget-nav [aria-current="page"]').innerText(), 'Месяц');
     });
 }
