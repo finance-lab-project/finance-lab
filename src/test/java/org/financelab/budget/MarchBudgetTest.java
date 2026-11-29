@@ -24,6 +24,7 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -951,12 +952,13 @@ class MarchBudgetTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void decemberOverrideSurvivesAutomaticEssentialRateRefresh(boolean backdated) throws Exception {
+    @CsvSource({"false, false", "true, false", "true, true"})
+    void decemberOverrideSurvivesAutomaticEssentialRateRefresh(boolean backdated, boolean saveJanuarySettings) throws Exception {
         var january = YearMonth.of(2028, 1);
-        try (var app = startCashTest("2028-02")) {
+        try (var app = startCashTest(saveJanuarySettings ? "2028-01" : "2028-02")) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 30000, '0/1', 1)").update();
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 30000, ?, 1)")
+                    .param(saveJanuarySettings ? "1/1" : "0/1").update();
             jdbc.sql("""
                     INSERT INTO planning_category VALUES
                         ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
@@ -969,6 +971,14 @@ class MarchBudgetTest {
                 jdbc.sql("INSERT INTO category_month_inherited_plan VALUES ('owner-a', '2027-12', 'food')")
                         .update();
                 assertFood(reviewPage(mvc, "/months/2028-01"), "1 000", "18 000");
+                if (saveJanuarySettings) {
+                    var plans = app.getBean(PlanStore.class);
+                    var settings = plans.read("owner-a", january);
+                    var save = new SettingsController.Save(january.toString(), settings.revision(), settings.draft());
+                    mvc.perform(post("/settings").principal(() -> "owner-a")
+                            .contentType("application/json").content(JSON.writeValueAsString(save)))
+                            .andExpect(status().isNoContent());
+                }
             } else {
                 jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 35000, 24000, 1)")
                         .update();

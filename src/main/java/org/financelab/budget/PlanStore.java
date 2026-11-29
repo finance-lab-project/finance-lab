@@ -177,9 +177,33 @@ class PlanStore {
                 .param("revision", revision).update();
         if (changed == 0) return false;
         if (explicitSave) {
+            // An unchanged category plan retains its automatic rollover provenance so a
+            // later December override can supersede even a recalculated January rate.
+            if (matchesAutomaticRollover(owner, since, plan)) return true;
             jdbc.sql("DELETE FROM planning_automatic_rollover WHERE owner = ? AND since = ?").params(owner, since).update();
         }
         saveCategories(owner, since, plan, explicitSave, true, overrides);
+        return true;
+    }
+
+    private boolean matchesAutomaticRollover(String owner, String since, PlanCalculator.Preview plan) {
+        record CategoryRate(PlanDraft.Row row, String amount) {}
+        var stored = jdbc.sql("""
+                SELECT p.category, p.name, p.kind, p.unit, p.value, p.plan
+                  FROM planning_automatic_rollover a
+                  JOIN planning_category p ON p.owner = a.owner AND p.since = a.since
+                 WHERE a.owner = :owner AND a.since = :since
+                 ORDER BY p.addition_order
+                """).param("owner", owner).param("since", since)
+                .query((rs, index) -> new CategoryRate(new PlanDraft.Row(rs.getString(1), rs.getString(2),
+                        rs.getString(3), rs.getString(4), rs.getString(5)), rs.getString(6))).list();
+        var rows = plan.draft().rows();
+        if (stored.isEmpty() || stored.size() != rows.size()) return false;
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            var normalized = new PlanDraft.Row(row.code(), row.name().strip(), row.group(), row.unit(), row.value());
+            if (!stored.get(i).equals(new CategoryRate(normalized, plan.fields().get(i).amount()))) return false;
+        }
         return true;
     }
 
