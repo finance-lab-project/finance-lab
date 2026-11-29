@@ -30,6 +30,9 @@ def transition(state, stage, reason, action, persist, pr_url=None, issue=None):
     old = state.get("progress", {})
     if all(old.get(key) == value for key, value in values.items()):
         return
+    if old:
+        history = state.setdefault("history", [])
+        history.append({k: v for k, v in old.items() if k != "delivered"})
     state["progress"] = dict(values, actor="Finance Lab sprint controller",
                              at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                              delivered=[])
