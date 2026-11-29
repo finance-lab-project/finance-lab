@@ -92,10 +92,8 @@ CREATE TABLE IF NOT EXISTS planning_category_rollover_copy (
     FOREIGN KEY (owner, since, category) REFERENCES planning_category(owner, since, category) ON DELETE CASCADE
 ) STRICT;
 
--- In legacy versions a normal January settings save advanced the rollover revision
--- and could create a plan-only category_month snapshot. Preserve unmarked zero rates.
--- Two or more saves cannot distinguish a copied rate from a deliberate change
--- back to the old amount. Retain that monthly row as explicit until edited in History.
+-- An untouched January rollover advanced the revision once and created no month row.
+-- A saved monthly rate, including zero, remains explicit until corrected in History.
 INSERT INTO planning_category_rollover_copy (owner, since, category)
 SELECT p.owner, p.since, p.category FROM planning_category p
   JOIN planning_settings jan ON jan.owner = p.owner AND jan.since = p.since
@@ -104,35 +102,12 @@ SELECT p.owner, p.since, p.category FROM planning_category p
   )
   JOIN planning_category old ON old.owner = prev.owner AND old.since = prev.since AND old.category = p.category
  WHERE EXISTS (SELECT 1 FROM migrate_legacy_rollover) AND substr(p.since, 6, 2) = '01'
-   AND (jan.revision = prev.revision + 1 OR (
-       jan.revision = prev.revision + 2 AND EXISTS (
-           SELECT 1 FROM category_month m WHERE m.owner = p.owner AND m.period = p.since
-             AND m.category = p.category AND m.plan = p.plan AND m.plan <> 0
-       ) AND (old.kind <> 'essential' OR NOT EXISTS (
-           SELECT 1 FROM category_month m WHERE m.owner = p.owner AND m.category = p.category
-             AND m.period >= strftime('%Y-%m', p.since || '-01', '-1 year') AND m.period < p.since
-             AND (m.actual <> 0 OR m.revision > 0)
-       ))
-   ))
+   AND jan.revision = prev.revision + 1
    AND old.kind = p.kind AND old.unit = p.unit AND old.value = p.value
    AND jan.income = prev.income AND jan.target = prev.target AND old.plan = p.plan
    AND NOT EXISTS (SELECT 1 FROM category_month m WHERE m.owner = p.owner
-                    AND m.period = p.since AND m.category = p.category
-                    AND (m.plan = 0 OR m.plan <> p.plan OR m.actual <> 0 OR m.revision <> 0
-                         OR EXISTS (SELECT 1 FROM month_actuals a WHERE a.owner = m.owner AND a.period = m.period)))
+                    AND m.period = p.since AND m.category = p.category)
 ON CONFLICT DO NOTHING;
-
--- Remove settings-only snapshots so projected rates contribute no opening buffer.
-DELETE FROM category_month
- WHERE EXISTS (SELECT 1 FROM migrate_legacy_rollover) AND plan <> 0 AND actual = 0 AND revision = 0
-   AND NOT EXISTS (SELECT 1 FROM month_actuals a
-                    WHERE a.owner = category_month.owner AND a.period = category_month.period)
-   AND EXISTS (
-       SELECT 1 FROM planning_category_rollover_copy c
-         JOIN planning_category p USING (owner, since, category)
-        WHERE c.owner = category_month.owner AND c.since = category_month.period
-          AND c.category = category_month.category AND p.plan = category_month.plan
-   );
 
 DROP TABLE temp.migrate_legacy_rollover;
 

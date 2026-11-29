@@ -23,6 +23,8 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -1212,16 +1214,17 @@ class MarchBudgetTest {
         }
     }
 
-    @Test
-    void repeatedLegacyJanuarySavesPreserveStoredRateUntilCorrectedInHistory() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {3, 4})
+    void legacyJanuarySavesPreserveStoredRateUntilCorrectedInHistory(int januaryRevision) throws Exception {
         YearMonth january = YearMonth.of(2028, 1);
         try (var app = startCashTest(january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("""
                     INSERT INTO planning_settings VALUES
                         ('owner-a', '2027-01', 30000, '0/1', 1),
-                        ('owner-a', '2028-01', 30000, '0/1', 4)
-                    """).update();
+                        ('owner-a', '2028-01', 30000, '0/1', ?)
+                    """).param(januaryRevision).update();
             jdbc.sql("""
                     INSERT INTO planning_category VALUES
                         ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
@@ -1263,14 +1266,14 @@ class MarchBudgetTest {
     }
 
     @Test
-    void januarySavedBeforeUpgradeUsesDecemberOverride() throws Exception {
+    void untouchedLegacyJanuaryCopyUsesDecemberOverride() throws Exception {
         YearMonth january = YearMonth.of(2028, 1);
         try (var app = startCashTest(january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("""
                     INSERT INTO planning_settings VALUES
                         ('owner-a', '2027-01', 30000, '0/1', 1),
-                        ('owner-a', '2028-01', 30000, '0/1', 3)
+                        ('owner-a', '2028-01', 30000, '0/1', 2)
                     """).update();
             jdbc.sql("""
                     INSERT INTO planning_category VALUES
@@ -1279,8 +1282,7 @@ class MarchBudgetTest {
                     """).update();
             jdbc.sql("""
                     INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000),
-                           ('owner-a', '2028-01', 'leisure', 30000, 0)
+                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000)
                     """).update();
 
             jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
