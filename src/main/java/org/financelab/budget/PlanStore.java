@@ -7,6 +7,7 @@ import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -71,19 +72,73 @@ class PlanStore {
         PlanDraft saved = savedSettings(owner, january.minusMonths(1)).draft();
         var plan = PlanCalculator.evaluate(withHistoricalAverages(owner, january, saved));
         // Rollover records settings only. Existing month rows retain their recorded plans.
-        saveCategories(owner, january.toString(), plan, false, false);
+        recordAutomaticRollover(owner, january.toString());
+        saveCategories(owner, january.toString(), plan, false, false,
+                decemberOverrides(owner, january, january.toString(), true));
     }
 
     // Called within the month write transaction so the new plans and historical figures commit together.
     void recalculateFromHistory(String owner, YearMonth current) {
         Settings settings = savedSettings(owner, current);
         PlanDraft saved = settings.draft();
-        PlanDraft updated = withHistoricalAverages(owner, current.withMonth(1), saved);
+        YearMonth january = current.withMonth(1);
+        var terms = terms(owner, current);
+        if (terms == null) return;
+        String since = terms.since();
+        boolean automaticRollover = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM planning_automatic_rollover WHERE owner = ? AND since = ?)
+                """).params(owner, since).query(Boolean.class).single();
+        // Backdating an override can also supersede an already calculated January rate.
+        jdbc.sql("""
+                INSERT INTO planning_category_rollover_copy (owner, since, category)
+                SELECT p.owner, p.since, p.category FROM planning_automatic_rollover a
+                  JOIN planning_category p ON p.owner = a.owner AND p.since = a.since
+                  JOIN category_month m ON m.owner = p.owner AND m.category = p.category AND m.period = :december
+                 WHERE a.owner = :owner AND a.since BETWEEN :january AND :current
+                   AND NOT EXISTS (
+                       SELECT 1 FROM category_month_inherited_plan i
+                        WHERE i.owner = m.owner AND i.period = m.period AND i.category = m.category
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM category_plan_inception s
+                        WHERE s.owner = m.owner AND s.category = m.category AND s.since > m.period
+                   )
+                ON CONFLICT DO NOTHING
+                """).param("december", january.minusMonths(1).toString()).param("owner", owner)
+                .param("january", january.toString()).param("current", current.toString()).update();
+        PlanDraft updated = withHistoricalAverages(owner, january, saved);
         if (updated.rows().equals(saved.rows())) return;
 
-        if (!save(owner, current, settings.revision(), PlanCalculator.evaluate(updated), false)) {
+        var overrides = decemberOverrides(owner, january, since, automaticRollover);
+        if (!save(owner, current, settings.revision(), PlanCalculator.evaluate(updated), false, overrides)) {
             throw new IllegalStateException("Planning settings changed during the historical save.");
         }
+        if (automaticRollover) recordAutomaticRollover(owner, current.toString());
+    }
+
+    private void recordAutomaticRollover(String owner, String since) {
+        jdbc.sql("INSERT OR IGNORE INTO planning_automatic_rollover VALUES (?, ?)").params(owner, since).update();
+    }
+
+    private Set<String> decemberOverrides(String owner, YearMonth january, String since, boolean automaticRollover) {
+        // A December history override stays effective across an automatic refresh of its rollover.
+        return Set.copyOf(jdbc.sql("""
+                SELECT m.category FROM category_month m
+                 WHERE m.owner = :owner AND m.period = :december
+                   AND NOT EXISTS (
+                       SELECT 1 FROM category_month_inherited_plan i
+                        WHERE i.owner = m.owner AND i.period = m.period AND i.category = m.category
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM category_plan_inception s
+                        WHERE s.owner = m.owner AND s.category = m.category AND s.since > m.period
+                   )
+                   AND (:automatic OR EXISTS (
+                       SELECT 1 FROM planning_category_rollover_copy c
+                        WHERE c.owner = m.owner AND c.since = :since AND c.category = m.category
+                   ))
+                """).param("owner", owner).param("december", january.minusMonths(1).toString())
+                .param("since", since).param("automatic", automaticRollover).query(String.class).list());
     }
 
     private PlanDraft withHistoricalAverages(String owner, YearMonth january, PlanDraft saved) {
@@ -109,11 +164,11 @@ class PlanStore {
 
     @Transactional
     public boolean save(String owner, YearMonth month, long revision, PlanCalculator.Preview plan) {
-        return save(owner, month, revision, plan, true);
+        return save(owner, month, revision, plan, true, Set.of());
     }
 
     private boolean save(String owner, YearMonth month, long revision, PlanCalculator.Preview plan,
-                         boolean explicitSave) {
+                         boolean explicitSave, Set<String> overrides) {
         PlanDraft draft = plan.draft();
         String since = month.toString();
         // Acquire the write transaction and compare the version before changing any category or month.
@@ -121,12 +176,15 @@ class PlanStore {
                 .param("income", Rubles.parse(draft.income())).param("target", draft.targetValue())
                 .param("revision", revision).update();
         if (changed == 0) return false;
-        saveCategories(owner, since, plan, explicitSave, true);
+        if (explicitSave) {
+            jdbc.sql("DELETE FROM planning_automatic_rollover WHERE owner = ? AND since = ?").params(owner, since).update();
+        }
+        saveCategories(owner, since, plan, explicitSave, true, overrides);
         return true;
     }
 
     private void saveCategories(String owner, String since, PlanCalculator.Preview plan,
-                                boolean recordMonth, boolean refreshInherited) {
+                                boolean recordMonth, boolean refreshInherited, Set<String> overrides) {
         PlanDraft draft = plan.draft();
         record Rate(String group, String unit, String value, long amount) {}
         Map<String, Rate> previousRates = new HashMap<>();
@@ -164,7 +222,8 @@ class PlanStore {
                     INSERT INTO planning_category (owner, since, category, name, kind, addition_order, unit, value, plan)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """).params(owner, since, code, row.name().strip(), row.group(), i + 1, row.unit(), row.value(), rubles).update();
-            boolean rolloverCopy = new Rate(row.group(), row.unit(), row.value(), rubles).equals(previousRates.get(code));
+            boolean rolloverCopy = overrides.contains(code)
+                    || new Rate(row.group(), row.unit(), row.value(), rubles).equals(previousRates.get(code));
             if (rolloverCopy) {
                 jdbc.sql("INSERT INTO planning_category_rollover_copy (owner, since, category) VALUES (?, ?, ?)")
                         .params(owner, since, code).update();

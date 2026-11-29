@@ -111,6 +111,13 @@ ON CONFLICT DO NOTHING;
 
 DROP TABLE temp.migrate_legacy_rollover;
 
+CREATE TABLE IF NOT EXISTS planning_automatic_rollover (
+    owner TEXT NOT NULL,
+    since TEXT NOT NULL,
+    PRIMARY KEY (owner, since),
+    FOREIGN KEY (owner, since) REFERENCES planning_settings(owner, since)
+) STRICT;
+
 -- A backdated history edit must preserve a category's already established start.
 CREATE TABLE IF NOT EXISTS category_plan_inception (
     owner TEXT NOT NULL,
