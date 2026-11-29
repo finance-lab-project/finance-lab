@@ -36,3 +36,11 @@ The [hosted verification job](https://github.com/finance-lab-project/finance-lab
 | `HEAD /` | 20 | 0 | 2.061 | 2.626 |
 
 The JVM used 3,360 ms of process CPU during the window. Heap usage was 63,252,464 bytes at the start and reached 92,612,592 bytes at the highest sample. This baseline predates verification of the probe's redirect destination. Subsequent runs also require the probe to redirect to the local sign-in page.
+
+## Lighthouse comparison
+
+The hosted synthetic baseline at `f3db3f3609` ran three passes each on mobile and desktop for Month, Year Summary, Investments and FIRE. Each route and profile had medians of 100 for performance, 100 for accessibility and 96 for best practices. The baseline handoff contains category scores. The specific best-practices audit responsible for the four-point gap is unconfirmed.
+
+The hosted Lighthouse test repeats the same authenticated matrix and writes `lighthouse.json` with the candidate revision, Chrome and Lighthouse versions, runner OS and architecture, per-pass category scores, medians, and point changes from the baseline. It records failing scored audits and audit errors by ID, category, and weight so the best-practices gap can be identified on the candidate. Compare measurements using matching tool versions and comparable runner environments. The test allows a five-point performance drop for run-to-run variation and flags any drop in the rounded accessibility or best-practices medians.
+
+The candidate also measures `/login` and `/privacy` without an authenticated session, and includes `/` and `/demo` when served directly to guests. Guest runs include SEO. The login and privacy templates previously omitted descriptions, so the candidate adds a page-specific description to each and requires the Lighthouse `meta-description` audit to pass on all six runs per page. The authenticated baseline has no guest measurements. Candidate scores and best-practices audit attribution require the hosted run.
