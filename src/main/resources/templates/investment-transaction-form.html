@@ -1,4 +1,4 @@
-<form xmlns:th="http://www.thymeleaf.org" th:fragment="editor(action, fields, button)"
+<form xmlns:th="http://www.thymeleaf.org" th:fragment="editor(action, lookupPath, fields, button)"
       class="investment-account" th:action="@{${action}}" method="post">
     <fieldset class="plan-row">
         <legend>Данные операции</legend>
@@ -33,7 +33,7 @@
                 <input name="fee" type="text" inputmode="decimal" th:value="${fields.get('fee')}">
             </label>
         </div>
-        <div data-instrument-search th:attr="data-instrument-search=@{${ledgerPath + '/instruments'}}" hidden>
+        <div data-instrument-search th:attr="data-instrument-search=@{${lookupPath}}" hidden>
             <label>Поиск инструмента по тикеру, ISIN или названию
                 <input type="search" maxlength="120">
             </label>

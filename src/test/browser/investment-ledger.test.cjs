@@ -99,9 +99,9 @@ test('catalogue selection persists its ISIN and manual entry works when search f
     const form = page.locator('section[aria-labelledby="add-transaction"] form');
     const picker = form.locator('[data-instrument-search]');
     const results = picker.locator('li button');
-    async function search(term) {
-        await picker.getByRole('searchbox').fill(term);
-        await picker.getByRole('button', { name: 'Найти инструмент' }).click();
+    async function search(term, searchPicker = picker) {
+        await searchPicker.getByRole('searchbox').fill(term);
+        await searchPicker.getByRole('button', { name: 'Найти инструмент' }).click();
     }
 
     await search('demo');
@@ -124,13 +124,24 @@ test('catalogue selection persists its ISIN and manual entry works when search f
     await match.click();
     assert.equal(await form.locator('[name="instrument"]').inputValue(), isin);
     await addEntry(form, 'BUY', { date: '2026-11-29', units: '2', unitPrice: '100', currency: 'RUB' });
-    const summary = page.locator('[data-entry-id] summary').filter({ hasText: isin });
+    const purchase = page.locator('[data-entry-id]').filter({
+        has: page.locator('summary').filter({ hasText: isin }),
+    });
+    const summary = purchase.locator('summary');
     await summary.waitFor();
+
+    await page.reload();
+    await summary.click();
+    const editPicker = purchase.locator('[data-instrument-search]');
+    await search(isin, editPicker);
+    await editPicker.getByRole('button', {
+        name: 'Синтетический Север 01 · Облигация · DEMO · XX0000000025', exact: true,
+    }).waitFor();
 
     await page.route('**/ledger/instruments?*', route => route.fulfill({ status: 503 }));
     await page.reload();
     await summary.click();
-    assert.equal(await page.locator('[data-entry-id] [name="instrument"]').inputValue(), isin);
+    assert.equal(await purchase.locator('[name="instrument"]').inputValue(), isin);
     await search('север');
     await picker.getByRole('status').filter({ hasText: 'Каталог недоступен' }).waitFor();
 
