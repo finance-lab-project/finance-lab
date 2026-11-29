@@ -172,9 +172,14 @@ class InvestmentLedgerTest {
         try (var app = start()) {
             var mvc = mvc(app);
             mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-02-28")
-                    .param("type", "COUPON").param("currency", "RUB").param("amount", "1200"))
+                    .param("type", "COUPON").param("currency", "RUB").param("amount", "800"))
                     .andExpect(status().isFound());
             var february = YearMonth.of(2027, 2);
+            assertThat(app.getBean(InvestmentLedger.class).income("owner-a", february, february))
+                    .containsEntry(new InvestmentLedger.IncomeKey(42, february), BigInteger.valueOf(800));
+            mvc.perform(get("/investments/2027-02").principal(() -> "owner-a"))
+                    .andExpect(status().isOk())
+                    .andExpect(model().attribute("portfolioIncome", BigInteger.valueOf(1200)));
             assertThat(app.getBean(InvestmentStore.class).read("owner-a", february).getFirst().income())
                     .isEqualTo(BigInteger.valueOf(1200));
             assertThat(app.getBean(FireStore.class).incomeHistory("owner-a", february).getFirst().credited())
