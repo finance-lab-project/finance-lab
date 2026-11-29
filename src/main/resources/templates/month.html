@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${title} · Finance Lab|">Месяц · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/period-picker.js}"></script>
+    <script defer th:src="@{/money.js}"></script>
     <script defer th:src="@{/month.js}"></script>
 </head>
 <body>
@@ -13,14 +15,14 @@
     <form th:action="@{/logout}" method="post"><button class="text-button">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab">
-        <strong>Бюджет</strong>
-        <span class="selected" aria-current="page">Месяц</span>
-        <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}">Итоги</a>
-        <a class="nav-link" th:href="@{/settings}">Настройки</a>
-        <a class="nav-link" th:href="@{/history/{p}(p=${historyPeriod})}">Ввод истории</a>
-        <a class="nav-link" th:href="@{/investments}">Инвестиции</a>
-        <a class="nav-link" th:href="@{/fire}">FIRE</a>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('budget', @{/months/{p}(p=${period})})}"></nav>
+        <nav class="budget-nav" aria-label="Страницы бюджета">
+            <span class="selected" aria-current="page">Месяц</span>
+            <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}">Итоги</a>
+            <a class="nav-link" th:href="@{/settings}">Настройки</a>
+            <a class="nav-link" th:href="@{/history/{p}(p=${historyPeriod})}">Ввод истории</a>
+        </nav>
     </aside>
     <main id="month">
         <div class="period-bar">
@@ -33,8 +35,10 @@
                                     th:selected="${i.count == period.monthValue}"></option>
                         </select>
                     </label>
-                    <label>Год <input name="year" type="number" min="1" max="9999" required th:value="${period.year}"></label>
-                    <button type="submit" class="text-button">Перейти</button>
+                    <label>Год
+                        <input name="year" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                               required th:value="${#numbers.formatInteger(period.year, 4)}">
+                    </label>
                 </form>
             </div>
             <div class="actions">
@@ -66,11 +70,14 @@
                     <div><dt>Необходимые расходы</dt><dd id="plan-needs" th:text="${@rubles.display(allocation.needs())}"></dd></div>
                     <div><dt>Свободные расходы</dt><dd id="plan-pool" th:text="${@rubles.display(allocation.pool())}"></dd></div>
                 </dl>
-                <h2 class="subheading">Инвестиции</h2>
-                <dl class="summary">
-                    <div><dt>Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
+                <h2 class="subheading" id="investment-plan-heading">Инвестиции</h2>
+                <dl class="summary" aria-labelledby="investment-plan-heading"
+                    th:attr="aria-describedby=${allocation.target() > allocation.investments() ? 'investment-shortfall' : null}">
+                    <div th:if="${allocation.target() > allocation.investments()}"><dt>Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
                     <div><dt>По плану</dt><dd id="plan-investments" th:text="${@rubles.display(allocation.investments())}"></dd></div>
                 </dl>
+                <p th:if="${allocation.target() > allocation.investments()}" class="notice" id="investment-shortfall"
+                   th:text="|После необходимых расходов до инвестиционной цели не хватает ${@rubles.display(allocation.target() - allocation.investments())}.|"></p>
                 <p th:if="${allocation.shortfall().signum() > 0}" class="notice error" id="plan-shortfall"
                    th:text="|На необходимые расходы не хватает ${@rubles.display(allocation.shortfall())}.|"></p>
             </section>
@@ -124,7 +131,7 @@
                         </td>
                         <td data-label="Остаток месяца" class="remainder" th:classappend="${row.remainder().signum() < 0} ? 'negative'"
                             th:text="${@rubles.display(row.remainder())}"></td>
-                        <td data-label="Буфер на начало месяца" class="buffer" th:classappend="${row.buffer() < 0} ? 'negative'"
+                        <td data-label="Буфер на начало месяца" class="buffer" th:classappend="${row.buffer().signum() < 0} ? 'negative'"
                             th:text="${@rubles.display(row.buffer())}"></td>
                         <td data-label="Доступно с учётом буфера" class="available"
                             th:classappend="${row.available().signum() < 0} ? 'negative'"
