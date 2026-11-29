@@ -52,6 +52,28 @@ test('dated manual entries can be reopened and edited from the investment accoun
     assert.deepEqual(await entries.evaluateAll(rows => rows.map(row => row.dataset.entryId)), [purchaseId, transferId]);
     assert.equal(await transfer.locator('[data-cash-change]').innerText(), '10000 RUB');
 
+    const cashOperations = [
+        { type: 'TRANSFER_OUT', date: '2026-11-23', amount: '500', currency: 'RUB', instrument: '', cashChange: '-500 RUB' },
+        { type: 'DIVIDEND', date: '2026-11-24', amount: '12.5', currency: 'USD', instrument: 'TEST-A', cashChange: '12.5 USD' },
+        { type: 'COUPON', date: '2026-11-25', amount: '75', currency: 'RUB', instrument: 'TEST-A', cashChange: '75 RUB' },
+        { type: 'INTEREST', date: '2026-11-26', amount: '40', currency: 'RUB', instrument: '', cashChange: '40 RUB' },
+        { type: 'TAX', date: '2026-11-27', amount: '15', currency: 'RUB', instrument: '', cashChange: '-15 RUB' },
+        { type: 'COMMISSION', date: '2026-11-30', amount: '5', currency: 'RUB', instrument: '', cashChange: '-5 RUB' },
+    ];
+    for (const { type, cashChange, ...fields } of cashOperations) {
+        await addEntry(form, type, fields);
+        const entry = entries.filter({ has: page.locator('summary time[datetime="' + fields.date + '"]') });
+        await entry.waitFor();
+        const entryId = await entry.getAttribute('data-entry-id');
+        await page.reload();
+        assert.equal(await entry.getAttribute('data-entry-id'), entryId, type);
+        assert.equal(await entry.locator('[data-cash-change]').innerText(), cashChange, type);
+        await entry.locator('summary').click();
+        for (const [name, value] of Object.entries({ type, ...fields })) {
+            assert.equal(await entry.locator('[name="' + name + '"]').inputValue(), value, type + ' ' + name);
+        }
+    }
+
     await page.locator('nav.product-nav a').first().click();
     await page.locator('.actions a.primary').click();
     const contributions = page.locator('#month-form [name="contributions"]');
