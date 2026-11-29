@@ -1,12 +1,17 @@
 package org.financelab.budget;
 
+import java.math.BigInteger;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -155,6 +160,75 @@ class InvestmentLedgerTest {
                     .andExpect(status().isFound());
             assertThat(ledger.read("owner-a", accountId)).extracting(InvestmentLedger.Entry::instrument)
                     .containsExactly("MANUAL", selectedIsin);
+        }
+    }
+
+    @Test
+    void legacySnapshotAndOpeningReconcileWithLedgerAfterMigrationAndReopen() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("ledger.sqlite"));
+        new ResourceDatabasePopulator(new ClassPathResource("sql/pilot-v0.4.0.sql")).execute(source);
+        JdbcClient.create(source).sql("UPDATE investment_account SET owner = 'owner-a' WHERE id = 42").update();
+        String path = "/investments/2027-03/accounts/42/ledger";
+        try (var app = start()) {
+            var mvc = mvc(app);
+            mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-02-28")
+                    .param("type", "COUPON").param("currency", "RUB").param("amount", "1200"))
+                    .andExpect(status().isFound());
+            var february = YearMonth.of(2027, 2);
+            assertThat(app.getBean(InvestmentStore.class).read("owner-a", february).getFirst().income())
+                    .isEqualTo(BigInteger.valueOf(1200));
+            assertThat(app.getBean(FireStore.class).incomeHistory("owner-a", february).getFirst().credited())
+                    .isEqualTo(BigInteger.valueOf(1200));
+            mvc.perform(post(path + "/opening").principal(() -> "owner-b")
+                    .param("openingDate", "2027-03-01").param("openingValue", "250000"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(post(path + "/opening").principal(() -> "owner-a")
+                    .param("openingDate", "2027-02-29").param("openingValue", "250000"))
+                    .andExpect(status().is(422));
+            mvc.perform(post(path + "/opening").principal(() -> "owner-a")
+                    .param("openingDate", "2027-03-01").param("openingValue", "250000"))
+                    .andExpect(status().isFound());
+            for (String date : List.of("2027-03-01", "2027-03-02")) {
+                mvc.perform(post(path).principal(() -> "owner-a").param("date", date)
+                        .param("type", "COUPON").param("currency", "RUB").param("amount", "1200"))
+                        .andExpect(status().isFound());
+            }
+            mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-03-02")
+                    .param("type", "BUY").param("currency", "RUB")
+                    .param("instrument", "TEST-A").param("units", "1").param("unitPrice", "1200"))
+                    .andExpect(status().isFound());
+            mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-03-03")
+                    .param("type", "TRANSFER_IN").param("currency", "RUB").param("amount", "9000"))
+                    .andExpect(status().isFound());
+        }
+
+        try (var app = start()) {
+            var february = YearMonth.of(2027, 2);
+            var march = february.plusMonths(1);
+            var accounts = app.getBean(InvestmentStore.class);
+            var ledger = app.getBean(InvestmentLedger.class);
+            var fire = app.getBean(FireStore.class);
+            assertThat(ledger.opening("owner-a", 42))
+                    .contains(new InvestmentLedger.Opening(LocalDate.of(2027, 3, 1), 250_000));
+            assertThat(ledger.read("owner-a", 42)).extracting(InvestmentLedger.Entry::date)
+                    .containsExactly("2027-03-03", "2027-03-02", "2027-03-02", "2027-03-01", "2027-02-28");
+            var legacy = accounts.read("owner-a", february).getFirst();
+            assertThat(legacy.figures()).isEqualTo(new InvestmentStore.Figures(250_000, 1200));
+            assertThat(legacy.income()).isEqualTo(BigInteger.valueOf(1200));
+            var transition = accounts.read("owner-a", march).getFirst();
+            assertThat(transition.figures()).isNull();
+            assertThat(transition.value()).isEqualTo(250_000L);
+            assertThat(transition.previousValue()).isEqualTo(250_000L);
+            assertThat(transition.income()).isEqualTo(BigInteger.valueOf(1200));
+            mvc(app).perform(get("/investments/2027-03").principal(() -> "owner-a"))
+                    .andExpect(status().isOk())
+                    .andExpect(model().attribute("portfolioValue", BigInteger.valueOf(250_000)))
+                    .andExpect(model().attribute("portfolioIncome", BigInteger.valueOf(1200)));
+            assertThat(fire.accounts("owner-a")).containsExactly(
+                    new FireStore.Account(42, legacy.name(), true, march, 250_000L, "2027-03-01"));
+            assertThat(fire.incomeHistory("owner-a", march)).containsExactly(
+                    new FireStore.AccountIncome(february, legacy.name(), BigInteger.valueOf(1200)),
+                    new FireStore.AccountIncome(march, legacy.name(), BigInteger.valueOf(1200)));
         }
     }
 

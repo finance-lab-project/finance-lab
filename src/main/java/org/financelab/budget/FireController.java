@@ -49,6 +49,7 @@ class FireController {
         model.addAttribute("incomeGoal", incomeGoal);
         addIncomeProgress(owner, incomeGoal, model);
         model.addAttribute("accounts", accounts);
+        model.addAttribute("openingValuations", selected.stream().filter(account -> account.openingDate() != null).toList());
         model.addAttribute("emptySelection", selected.isEmpty());
         model.addAttribute("missingAccounts", missing);
         if (!selected.isEmpty() && selected.getFirst().month() != null) {
@@ -85,7 +86,7 @@ class FireController {
             var missing = month.getValue().stream()
                     .filter(account -> account.credited() == null).map(AccountIncome::name).toList();
             BigInteger total = month.getValue().stream().map(AccountIncome::credited)
-                    .filter(amount -> amount != null).map(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add);
+                    .filter(amount -> amount != null).reduce(BigInteger.ZERO, BigInteger::add);
             credited = credited.add(total);
             hasPayoutData |= missing.size() < month.getValue().size();
             if (missing.isEmpty()) {

@@ -38,6 +38,10 @@
                     <div th:if="${remaining != null}"><dt>Осталось накопить</dt>
                         <dd id="capital-remaining" th:text="${@rubles.display(remaining)}"></dd></div>
                 </dl>
+                <p th:each="account : ${openingValuations}" class="hint">
+                    <span th:text="|${account.name()} · начальная позиция|"></span>
+                    <time th:datetime="${account.openingDate()}" th:text="${account.openingDate()}"></time>
+                </p>
                 <p th:if="${emptySelection}" class="hint" id="fire-empty-selection">Выберите счета для расчёта капитала.</p>
                 <p th:unless="${missingAccounts.isEmpty()}" class="hint" id="fire-missing-balances">
                     <span th:text="${observationMonth == null ? 'Нет записей по счетам:' :
