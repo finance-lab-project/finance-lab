@@ -115,6 +115,7 @@ class MarchBudgetTest {
         jdbc.sql("DROP TRIGGER interrupt_migration").update();
         jdbc.sql("INSERT INTO category_month_inherited_plan VALUES ('pilot-owner', '2027-02', 'food')").update();
         jdbc.sql("INSERT INTO planning_category_rollover_copy VALUES ('pilot-owner', '2027-01', 'food')").update();
+        jdbc.sql("INSERT INTO planning_automatic_category_rate VALUES ('pilot-owner', '2027-01', 'food')").update();
         jdbc.sql("INSERT INTO category_plan_inception VALUES ('pilot-owner', 'food', '2027-01')").update();
 
         var migrated = before.stream().map(rows -> rows.stream().map(row -> {
@@ -132,7 +133,8 @@ class MarchBudgetTest {
                     assertThat(jdbc.sql("SELECT * FROM " + tables.get(i) + " ORDER BY rowid").query().listOfRows())
                             .isEqualTo(migrated.get(i));
                 }
-                for (String table : List.of("category_month_inherited_plan", "planning_category_rollover_copy", "category_plan_inception")) {
+                for (String table : List.of("category_month_inherited_plan", "planning_category_rollover_copy",
+                        "planning_automatic_category_rate", "category_plan_inception")) {
                     assertThat(jdbc.sql("SELECT owner FROM " + table).query(String.class).single()).isEqualTo(PilotIdentity.ID);
                 }
                 assertThat(jdbc.sql("PRAGMA foreign_key_check").query().listOfRows()).isEmpty();
@@ -1013,8 +1015,9 @@ class MarchBudgetTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, false", "true, false", "true, true"})
-    void decemberOverrideSurvivesAutomaticEssentialRateRefresh(boolean backdated, boolean saveJanuarySettings) throws Exception {
+    @CsvSource({"false, none", "true, none", "true, unchanged", "true, rename"})
+    void decemberOverrideSurvivesAutomaticEssentialRateRefresh(boolean backdated, String januaryEdit) throws Exception {
+        boolean saveJanuarySettings = !januaryEdit.equals("none");
         var january = YearMonth.of(2028, 1);
         try (var app = startCashTest(saveJanuarySettings ? "2028-01" : "2028-02")) {
             var jdbc = app.getBean(JdbcClient.class);
@@ -1035,10 +1038,16 @@ class MarchBudgetTest {
                 if (saveJanuarySettings) {
                     var plans = app.getBean(PlanStore.class);
                     var settings = plans.read("owner-a", january);
-                    var save = new SettingsController.Save(january.toString(), settings.revision(), settings.draft());
+                    var draft = settings.draft();
+                    var row = draft.rows().getFirst();
+                    String name = januaryEdit.equals("rename") ? "Groceries" : row.name();
+                    var edited = new PlanDraft.Row(row.code(), name, row.group(), row.unit(), row.value());
+                    draft = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(), List.of(edited));
+                    var save = new SettingsController.Save(january.toString(), settings.revision(), draft);
                     mvc.perform(post("/settings").principal(() -> "owner-a")
                             .contentType("application/json").content(JSON.writeValueAsString(save)))
                             .andExpect(status().isNoContent());
+                    assertThat(plans.read("owner-a", january).draft().rows().getFirst().name()).isEqualTo(name);
                 }
             } else {
                 jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 35000, 24000, 1)")
@@ -1061,6 +1070,15 @@ class MarchBudgetTest {
             assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-12");
             assertThat(jdbc.sql("SELECT amount FROM cash_movement").query(Long.class).list())
                     .containsExactlyElementsOf(backdated ? List.of(-12000L) : List.of());
+        }
+        if (januaryEdit.equals("rename")) {
+            try (var restarted = startCashTest(january.toString())) {
+                var food = restarted.getBean(MonthStore.class).read("owner-a", january).categories().getFirst();
+                assertThat(food.name()).isEqualTo("Groceries");
+                assertThat(food.plan()).isEqualTo(35000);
+                assertThat(food.buffer()).isEqualTo(11000);
+                assertThat(food.actualRecorded()).isFalse();
+            }
         }
     }
 
@@ -1471,7 +1489,7 @@ class MarchBudgetTest {
             jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 30000, 12000, 1)")
                     .update();
             jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
-            jdbc.sql("DROP TABLE planning_automatic_rollover").update();
+            jdbc.sql("DROP TABLE planning_automatic_category_rate").update();
         }
         try (var app = startCashTest(january.toString())) {
             var mvc = mockMvc(app);

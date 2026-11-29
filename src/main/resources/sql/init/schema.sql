@@ -109,17 +109,18 @@ SELECT p.owner, p.since, p.category FROM planning_category p
                     AND m.period = p.since AND m.category = p.category)
 ON CONFLICT DO NOTHING;
 
-CREATE TABLE IF NOT EXISTS planning_automatic_rollover (
+CREATE TABLE IF NOT EXISTS planning_automatic_category_rate (
     owner TEXT NOT NULL,
     since TEXT NOT NULL,
-    PRIMARY KEY (owner, since),
-    FOREIGN KEY (owner, since) REFERENCES planning_settings(owner, since)
+    category TEXT NOT NULL,
+    PRIMARY KEY (owner, since, category),
+    FOREIGN KEY (owner, since, category) REFERENCES planning_category(owner, since, category) ON DELETE CASCADE
 ) STRICT;
 
--- Automatic rollover can recalculate essential rates, so identify the settings
--- snapshot independently of whether any individual category rate was copied.
-INSERT INTO planning_automatic_rollover (owner, since)
-SELECT jan.owner, jan.since FROM planning_settings jan
+-- Recalculated essential rates can differ from December while still being automatic.
+INSERT INTO planning_automatic_category_rate (owner, since, category)
+SELECT jan.owner, jan.since, p.category FROM planning_settings jan
+  JOIN planning_category p ON p.owner = jan.owner AND p.since = jan.since
   JOIN planning_settings prev ON prev.owner = jan.owner AND prev.since = (
       SELECT max(since) FROM planning_settings WHERE owner = jan.owner AND since < jan.since
   )
