@@ -48,15 +48,15 @@ test('touch selects an Investments month and Back restores the starting period',
     await page.goto('/investments/2027-03');
     const month = page.locator('#period-picker select[name=month]');
     const heading = page.locator('#investment-period');
+    assert.equal(await month.getAttribute('size'), null);
     assert.equal(await month.inputValue(), '3');
     assert.equal(await heading.innerText(), 'Март 2027');
 
-    // Headless Chromium's native dropdown popup is outside the page.
-    // Render the same select as a listbox so a tap can commit an option.
-    await month.evaluate(select => { select.size = 4; });
+    await month.tap();
+    // Headless Chromium does not expose its native option popup to Playwright.
     await Promise.all([
         page.waitForURL('**/investments/2027-04'),
-        month.locator('option[value="4"]').tap(),
+        month.selectOption('4'),
     ]);
     assert.equal(await month.inputValue(), '4');
     assert.equal(await heading.innerText(), 'Апрель 2027');
@@ -68,31 +68,35 @@ test('touch selects an Investments month and Back restores the starting period',
 });
 
 for (const editor of ['months', 'history']) {
-    test(editor + ' keeps, discards and saves an edit before changing period', async t => {
+    test(editor + ' keeps, discards and saves a previously blank income before changing period', async t => {
         const page = await demoPage(t);
         await signIn(page);
-        const start = '/' + editor + '/2025-03' + (editor === 'months' ? '?edit=true' : '');
-        const next = '**/' + editor + '/2025-04';
+        // Each editor saves to the shared month store, so give each its own unseeded period.
+        const year = editor === 'months' ? '2025' : '2024';
+        const start = '/' + editor + '/' + year + '-03' + (editor === 'months' ? '?edit=true' : '');
+        const next = '**/' + editor + '/' + year + '-04';
         const income = page.locator('input[name=income]');
         const month = page.locator('#period-picker select[name=month]');
+        const dialog = page.locator('#unsaved-dialog[open]');
         await page.goto(start);
-        const initial = await income.inputValue();
-        const updated = initial.replace(/\D/g, '') === '23456' ? '34567' : '23456';
+        assert.equal(await income.inputValue(), '');
+        const updated = '23456';
         await income.fill(updated);
         assert.ok(await page.locator('#unsaved').isVisible());
         await month.selectOption('4');
-        await page.locator('dialog[open] button[value=stay][autofocus]').click();
-        await month.locator('option[value="3"]:checked').waitFor({ state: 'attached' });
+        await dialog.waitFor({ state: 'visible' });
         const current = new URL(page.url());
         assert.equal(current.pathname + current.search, start);
+        await dialog.locator('button[value=stay][autofocus]').click();
+        await month.locator('option[value="3"]:checked').waitFor({ state: 'attached' });
         assert.equal((await income.inputValue()).replace(/\D/g, ''), updated);
         await month.selectOption('4');
-        await Promise.all([page.waitForURL(next), page.locator('dialog[open] button[value=discard]').click()]);
+        await Promise.all([page.waitForURL(next), dialog.locator('button[value=discard]').click()]);
         await page.goto(start);
-        assert.equal(await income.inputValue(), initial);
+        assert.equal(await income.inputValue(), '');
         await income.fill(updated);
         await month.selectOption('4');
-        await Promise.all([page.waitForURL(next), page.locator('dialog[open] button[value=save]').click()]);
+        await Promise.all([page.waitForURL(next), dialog.locator('button[value=save]').click()]);
         await page.goto(start);
         assert.equal((await income.inputValue()).replace(/\D/g, ''), updated);
     });
