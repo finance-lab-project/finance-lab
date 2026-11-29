@@ -161,6 +161,15 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
 
     await second.goto(month);
     assert.equal(await amount(second.locator('#actual-income')), 42002);
+    await second.goto(investments);
+    const accountB = second.locator('.investment-account');
+    assert.equal(await accountB.count(), 1);
+    assert.match(await accountB.innerText(), /Synthetic account B/);
+    assert.equal(rubleAmount(await accountB.locator('[name="closingValue"]').inputValue()), 22500);
+    await second.goto('/fire');
+    assert.equal(await amount(second.locator('#capital-target')), 53002);
+    assert.equal((await second.goto(ledgerA)).status(), 404);
+
     await login(first, usernameA, initialPassword, false);
     await login(first, usernameA, newPassword);
     assert.equal(await amount(first.locator('#actual-income')), 42001);
