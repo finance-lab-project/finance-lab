@@ -34,11 +34,6 @@ class MonthController {
         return "redirect:/months/" + period.current();
     }
 
-    @GetMapping("/login")
-    String login() {
-        return "login";
-    }
-
     @GetMapping("/privacy")
     String privacy() {
         return "privacy";

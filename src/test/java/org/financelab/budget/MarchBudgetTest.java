@@ -297,7 +297,7 @@ class MarchBudgetTest {
             var publicPolicy = browser.get("/privacy");
             assertThat(publicPolicy.status()).isEqualTo(200);
             assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
-                    "Вход и сессия", "Данные бюджета", "Журналы приложения", "Аналитика");
+                    "Регистрация, вход и восстановление доступа", "Данные бюджета", "Журналы приложения", "Аналитика");
             assertThat(publicPolicy.html().select("form, script")).isEmpty();
             assertThat(publicPolicy.html().selectFirst("main").text()).contains(
                     "Yandex Cloud Object Storage",
@@ -310,6 +310,8 @@ class MarchBudgetTest {
             assertThat(login.status()).isEqualTo(200);
             assertThat(login.html().select("main p:has(a[href=/privacy]) + form[action=/login]")).hasSize(1);
             assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
+            assertThat(login.html().select("a[href=/register]")).isEmpty();
+            assertThat(browser.get("/register").status()).isEqualTo(404);
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
 
             browser.login("pilot-owner", password);

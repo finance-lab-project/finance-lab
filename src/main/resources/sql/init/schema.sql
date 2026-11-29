@@ -227,3 +227,12 @@ CREATE TABLE IF NOT EXISTS investment_transaction (
 
 CREATE INDEX IF NOT EXISTS investment_transaction_account_date
     ON investment_transaction (account_id, operation_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS registered_account (
+    owner TEXT PRIMARY KEY NOT NULL,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    recovery_hash TEXT NOT NULL UNIQUE,
+    session_version INTEGER NOT NULL DEFAULT 0,
+    privacy_notice TEXT NOT NULL
+);
