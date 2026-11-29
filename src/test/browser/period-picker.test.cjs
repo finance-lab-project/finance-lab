@@ -39,8 +39,12 @@ for (const editor of ['months', 'history']) {
         const initial = await income.inputValue();
         const updated = initial.replace(/\D/g, '') === '23456' ? '34567' : '23456';
         await income.fill(updated);
+        assert.ok(await page.locator('#unsaved').isVisible());
         await month.selectOption('4');
         await page.locator('dialog[open] button[value=stay][autofocus]').click();
+        await month.locator('option[value="3"]:checked').waitFor({ state: 'attached' });
+        const current = new URL(page.url());
+        assert.equal(current.pathname + current.search, start);
         assert.equal((await income.inputValue()).replace(/\D/g, ''), updated);
         await month.selectOption('4');
         await Promise.all([page.waitForURL(next), page.locator('dialog[open] button[value=discard]').click()]);

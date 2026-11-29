@@ -24,14 +24,15 @@ function initMonthForm() {
     const picker = main.querySelector("#period-picker");
     const dialog = main.querySelector("#unsaved-dialog");
     const error = main.querySelector("#request-error");
-    const fields = form.querySelectorAll("[data-saved]");
+    // Thymeleaf can omit data-saved for an empty original amount.
+    const fields = form.querySelectorAll(".actual-field input, [data-saved]");
     const shares = form.querySelectorAll("[data-history-share]");
     let destination;
 
     function markChanges() {
         let dirty = false;
         for (const field of fields) {
-            const changed = comparisonValue(field.value) !== comparisonValue(field.dataset.saved);
+            const changed = comparisonValue(field.value) !== comparisonValue(field.dataset.saved ?? "");
             field.classList.toggle("modified", changed);
             if (changed) dirty = true;
         }
@@ -59,8 +60,8 @@ function initMonthForm() {
             if (percent.disabled) return;
             const request = ++version;
             clearTimeout(timer);
-            if (comparisonValue(input.value) === comparisonValue(input.dataset.saved)) {
-                other.value = other.dataset.saved;
+            if (comparisonValue(input.value) === comparisonValue(input.dataset.saved ?? "")) {
+                other.value = other.dataset.saved ?? "";
                 unit.value = "amount";
                 return;
             }
