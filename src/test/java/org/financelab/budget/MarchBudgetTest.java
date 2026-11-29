@@ -726,12 +726,13 @@ class MarchBudgetTest {
             assertThat(report.expectFirst("#average-period").text()).isEqualTo("Март 2026 — Февраль 2027");
             assertThat(report.expectFirst("#buffer-cutoff").text()).contains("1 марта 2027 года");
             assertThat(report.select("#year-income, #year-spending, #year-contributions").eachText())
-                    .containsExactly("250 000 ₽", "131 000 ₽", "90 000 ₽");
+                    .containsExactly("131 000 ₽", "250 000 ₽", "90 000 ₽");
+            assertThat(report.expectFirst("#year-spending-deviation").text()).isEqualTo("−589 000 ₽");
             assertThat(report.select("#average-income .average, #average-spending .average, #average-contributions .average").eachText())
                     .containsExactly("100 000 ₽", "40 250 ₽", "40 000 ₽");
             assertThat(report.expectFirst("#year-buffer").text()).isEqualTo("−5 000 ₽");
             assertThat(report.select("#row-food td").eachText())
-                    .containsExactly("288 000 ₽", "54 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
+                    .containsExactly("288 000 ₽", "54 000 ₽", "−234 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
             assertThat(report.select("#year-months tbody tr")).hasSize(12);
             var march = report.expectFirst("#year-months tr:has(a[href='" + MARCH + "'])");
             assertThat(march.select("td").eachText()).containsExactly("50 000 ₽", "20 000 ₽", "10 000 ₽");
@@ -743,8 +744,13 @@ class MarchBudgetTest {
             assertThat(report.expectFirst("#average-spending .average").text()).isEqualTo("40 250 ₽");
             assertThat(report.expectFirst("#year-buffer").text()).isEqualTo("−5 000 ₽");
             assertThat(report.select("#row-food td").eachText())
-                    .containsExactly("288 000 ₽", "73 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
+                    .containsExactly("288 000 ₽", "73 000 ₽", "−215 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
             assertThat(other.get(path).html().expectFirst("#year-spending").text()).isEqualTo("131 000 ₽");
+
+            assertThat(owner.save(owner.get(EDIT).html(), "800 000").status()).isEqualTo(302);
+            Document overspent = owner.get(path).html();
+            assertThat(overspent.expectFirst("#year-spending-deviation").text()).isEqualTo("+205 000 ₽");
+            assertThat(overspent.expectFirst("#row-food .deviation").text()).isEqualTo("+560 000 ₽");
         }
     }
 
@@ -2237,7 +2243,7 @@ class MarchBudgetTest {
             assertFood(owner.get("/months/2027-02").html(), "24 000", "−15 000");
             Document updatedReport = owner.get("/years/2027").html();
             assertThat(updatedReport.select("#row-food td").eachText())
-                    .containsExactly("298 000 ₽", "54 000 ₽", "25 000 ₽ 12 из 12 мес.", "−14 000 ₽");
+                    .containsExactly("298 000 ₽", "54 000 ₽", "−244 000 ₽", "25 000 ₽ 12 из 12 мес.", "−14 000 ₽");
             assertFood(signedIn(app, "owner-b").get(MARCH).html(), "24 000", "−2 000");
         }
         try (var app = start()) {
