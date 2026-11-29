@@ -48,8 +48,8 @@ test('ledger transition preserves the snapshot and counts a reinvested payout on
     await page.goto('/investments/2027-02');
     assert.match(await account.locator('[data-ledger-income]').innerText(), /300\s*₽$/);
     await page.goto('/investments/2027-01');
-    assert.equal((await account.locator('[name="closingValue"]').inputValue()).replace(/\s/g, ''), '50000');
-    assert.equal(await account.locator('[name="creditedIncome"]').inputValue(), '700');
+    assert.equal((await account.locator('[name="closingValue"]').inputValue()).replace(/\s/g, ''), '50000₽');
+    assert.equal((await account.locator('[name="creditedIncome"]').inputValue()).replace(/\s/g, ''), '700₽');
 
     await page.goto('/months/2027-02');
     assert.equal(await money('#actual-income'), budgetIncome);
