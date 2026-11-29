@@ -48,15 +48,16 @@ class MonthController {
     }
 
     @GetMapping("/months/{month}")
-    String month(Principal owner, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+    String month(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
                  @RequestParam(defaultValue = "false") boolean edit, Model model) {
-        return view(model, owner.getName(), month, store.read(owner.getName(), month), edit);
+        String owner = PilotIdentity.ownerId(principal);
+        return view(model, owner, month, store.read(owner, month), edit);
     }
 
     @PostMapping("/months/{month}/reconcile")
     String reconcile(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
                      @RequestParam Map<String, String> fields, Model model, HttpServletResponse response) {
-        String owner = principal.getName();
+        String owner = PilotIdentity.ownerId(principal);
         var errors = new HashMap<String, String>();
         long balance = MonthActuals.amount("cardBalance", fields, errors);
         LocalDate date = null;
@@ -97,11 +98,11 @@ class MonthController {
     String save(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
                 @RequestParam long revision, @RequestParam long planRevision, @RequestParam Map<String, String> fields,
                 Model model, HttpServletResponse response, RedirectAttributes redirect) {
-        String owner = principal.getName();
+        String owner = PilotIdentity.ownerId(principal);
         MonthBudget current = store.read(owner, month);
         var draft = new HashMap<>(fields);
         var errors = new HashMap<String, String>();
-        if (planRevision == current.planRevision()) {
+        if (revision == current.figures().revision() && planRevision == current.planRevision()) {
             MonthActuals actuals = MonthActuals.parse(current, draft, errors);
             var correction = MonthActuals.correctionDate(month, store.reconciliationDate(owner), draft, errors);
             if (!errors.isEmpty()) {
@@ -111,7 +112,7 @@ class MonthController {
                 model.addAttribute("errors", errors);
                 return view(model, owner, month, current, true);
             }
-            if (revision == current.figures().revision() && store.replace(owner, month, current, revision, actuals, correction)) {
+            if (store.replace(owner, month, current, revision, actuals, correction)) {
                 redirect.addFlashAttribute("saved", true);
                 return "redirect:/months/" + month;
             }
@@ -121,6 +122,10 @@ class MonthController {
         // Keep the submitted inputs for review and include any categories added on the other device.
         MonthActuals.savedFields(current).forEach(draft::putIfAbsent);
         MonthActuals.parse(current, draft, errors);
+        // An invalid typed value still needs correction before the owner can accept the new revision.
+        if (errors.keySet().stream().anyMatch(key -> !fields.getOrDefault(key, "").isBlank())) {
+            model.addAttribute("revision", revision);
+        }
         response.setStatus(HttpStatus.CONFLICT.value());
         model.addAttribute("conflict", true);
         model.addAttribute("draft", draft);
@@ -148,7 +153,7 @@ class MonthController {
         }
         model.addAttribute("month", budget);
         model.addAttribute("period", month);
-        YearMonth current = period.current();
+        YearMonth current = period.currentInMoscow();
         model.addAttribute("historyPeriod", month.isBefore(current) ? month : current.minusMonths(1));
         model.addAttribute("months", BudgetPeriod.MONTHS);
         model.addAttribute("title", BudgetPeriod.title(month));
