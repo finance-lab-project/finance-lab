@@ -58,7 +58,8 @@ class MarketValuations {
         for (var entry : entries) {
             if (!entry.type().trade() || LocalDate.parse(entry.date()).isAfter(date)) continue;
             BigDecimal units = new BigDecimal(entry.units());
-            holdings.merge(entry.instrument(), entry.type() == InvestmentLedger.Type.SELL ? units.negate() : units,
+            holdings.merge(MoexQuotes.holdingKey(entry.instrument()),
+                    entry.type() == InvestmentLedger.Type.SELL ? units.negate() : units,
                     BigDecimal::add);
         }
         return holdings.entrySet().stream().filter(entry -> entry.getValue().signum() != 0)

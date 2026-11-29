@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class MoexQuotes {
     private static final Duration TIMEOUT = Duration.ofSeconds(3);
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9_-]{1,32}");
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final JsonMapper json = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -38,7 +40,7 @@ class MoexQuotes {
 
     MarketValuations.Quote latest(String instrument, LocalDate date) {
         // Ledger entries can also contain free-form names. Only send exchange identifiers.
-        if (!instrument.matches("[A-Za-z0-9_-]{1,32}")) return null;
+        if (!IDENTIFIER.matcher(instrument).matches()) return null;
         try {
             return lookup(instrument, date);
         } catch (InterruptedException interrupted) {
@@ -47,6 +49,10 @@ class MoexQuotes {
         } catch (IOException | RuntimeException failed) {
             throw unavailable(failed);
         }
+    }
+
+    static String holdingKey(String instrument) {
+        return IDENTIFIER.matcher(instrument).matches() ? instrument.toUpperCase(Locale.ROOT) : instrument;
     }
 
     private MarketValuations.Quote lookup(String instrument, LocalDate date)
@@ -74,43 +80,56 @@ class MoexQuotes {
             LocalDate end = lastSession.isEmpty() ? date : LocalDate.parse(lastSession);
             if (end.isAfter(date)) end = date;
             // Anchor the window to available history so suspended instruments can still be valued.
+            LocalDate recentFrom = end.minusDays(30);
             String path = "history/engines/stock/markets/" + market + "/boards/" + board
-                    + "/securities/" + ticker + ".json?iss.only=history,history.cursor&from=" + end.minusDays(30)
-                    + "&till=" + date;
-            MarketValuations.Quote latest = null;
-            long start = 0;
-            while (true) {
-                var page = fetch(path + "&start=" + start);
-                for (var trade : rows(page, "history")) {
-                    BigDecimal price = decimal(trade, "CLOSE");
-                    if (price == null) continue;
-                    LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
-                    if (tradeDate.isAfter(date) || (latest != null && !tradeDate.isAfter(latest.tradeDate()))) continue;
-                    boolean bond = market.equals("bonds");
-                    BigDecimal nominal = bond ? decimal(trade, "FACEVALUE") : null;
-                    String currency = currency(field(trade, "CURRENCYID"));
-                    if (currency.isEmpty()) currency = currency(field(listing, "currencyid"));
-                    if (!currency.matches("[A-Z]{3}")) throw new IOException("Missing ISS quote currency");
-                    // The valuation uses one currency for nominal and accrued interest.
-                    if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
-                    latest = new MarketValuations.Quote(instrument, tradeDate, board, currency, price, nominal,
-                            bond ? decimal(trade, "ACCRUEDINT") : null);
-                }
-                var cursor = rows(page, "history.cursor");
-                if (cursor.size() != 1) throw new IOException("Invalid ISS history cursor");
-                var position = cursor.getFirst();
-                long index = Long.parseLong(field(position, "INDEX"));
-                long total = Long.parseLong(field(position, "TOTAL"));
-                long pageSize = Long.parseLong(field(position, "PAGESIZE"));
-                if (index != start || total < 0 || pageSize <= 0) {
-                    throw new IOException("Invalid ISS history cursor");
-                }
-                if (pageSize >= total - start) break;
-                start += pageSize;
-            }
-            return latest;
+                    + "/securities/" + ticker + ".json?iss.only=history,history.cursor";
+            var latest = latestClose(path + "&from=" + recentFrom + "&till=" + date, listing, instrument, market, date);
+            if (latest != null) return latest;
+
+            LocalDate olderTill = recentFrom.minusDays(1);
+            String firstSession = field(listing, "history_from");
+            LocalDate olderFrom = firstSession.isEmpty() ? LocalDate.of(1970, 1, 1) : LocalDate.parse(firstSession);
+            return olderFrom.isAfter(olderTill) ? null
+                    : latestClose(path + "&from=" + olderFrom + "&till=" + olderTill,
+                            listing, instrument, market, olderTill);
         }
         return null;
+    }
+
+    private MarketValuations.Quote latestClose(String path, Map<String, JsonNode> listing,
+            String instrument, String market, LocalDate till) throws IOException, InterruptedException {
+        MarketValuations.Quote latest = null;
+        long start = 0;
+        while (true) {
+            var page = fetch(path + "&start=" + start);
+            for (var trade : rows(page, "history")) {
+                BigDecimal price = decimal(trade, "CLOSE");
+                if (price == null) continue;
+                LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
+                if (tradeDate.isAfter(till) || (latest != null && !tradeDate.isAfter(latest.tradeDate()))) continue;
+                boolean bond = market.equals("bonds");
+                BigDecimal nominal = bond ? decimal(trade, "FACEVALUE") : null;
+                String currency = currency(field(trade, "CURRENCYID"));
+                if (currency.isEmpty()) currency = currency(field(listing, "currencyid"));
+                if (!currency.matches("[A-Z]{3}")) throw new IOException("Missing ISS quote currency");
+                // The valuation uses one currency for nominal and accrued interest.
+                if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
+                latest = new MarketValuations.Quote(instrument, tradeDate, field(listing, "boardid"), currency, price, nominal,
+                        bond ? decimal(trade, "ACCRUEDINT") : null);
+            }
+            var cursor = rows(page, "history.cursor");
+            if (cursor.size() != 1) throw new IOException("Invalid ISS history cursor");
+            var position = cursor.getFirst();
+            long index = Long.parseLong(field(position, "INDEX"));
+            long total = Long.parseLong(field(position, "TOTAL"));
+            long pageSize = Long.parseLong(field(position, "PAGESIZE"));
+            if (index != start || total < 0 || pageSize <= 0) {
+                throw new IOException("Invalid ISS history cursor");
+            }
+            if (pageSize >= total - start) break;
+            start += pageSize;
+        }
+        return latest;
     }
 
     private List<Map<String, JsonNode>> rows(String path, String table) throws IOException, InterruptedException {
