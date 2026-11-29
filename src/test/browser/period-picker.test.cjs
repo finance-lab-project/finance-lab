@@ -14,6 +14,21 @@ test('keyboard selects a month and Back restores the starting page', async t => 
     assert.equal(await month.inputValue(), '3');
 });
 
+test('desktop keyboard changes the year after four digits without Enter', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+    await page.goto('/years/2027');
+    const year = page.locator('#period-picker [name=year]');
+    const heading = page.locator('#year-report h1');
+    await year.press('ControlOrMeta+a');
+    await page.keyboard.press('2');
+    assert.equal(await year.inputValue(), '2');
+    assert.equal(new URL(page.url()).pathname, '/years/2027');
+    assert.equal(await heading.innerText(), 'Итоги за 2027 год');
+    await Promise.all([page.waitForURL('**/years/2026'), year.pressSequentially('026')]);
+    assert.equal(await heading.innerText(), 'Итоги за 2026 год');
+});
+
 test('touch year field waits for all four digits', async t => {
     const page = await demoPage(t, true);
     await signIn(page);
