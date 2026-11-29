@@ -16,8 +16,8 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.logout.LogoutFilter;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -51,7 +51,7 @@ class BudgetSecurityConfiguration {
         return http.authorizeHttpRequests(access -> access
                         .requestMatchers("/budget.css", "/month.js", "/error", "/privacy", "/register", "/recover").permitAll()
                         .anyRequest().authenticated())
-                .addFilterAfter(new AccountSessionFilter(accounts), LogoutFilter.class)
+                .addFilterBefore(new AccountSessionFilter(accounts), CsrfFilter.class)
                 .formLogin(login -> login.loginPage("/login")
                         .defaultSuccessUrl("/", true).permitAll())
                 .logout(logout -> logout.logoutSuccessUrl("/login"))

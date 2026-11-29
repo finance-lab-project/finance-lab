@@ -33,6 +33,14 @@ async function login(page, username, password, accepted = true) {
     ]);
 }
 
+async function sessionCookie(page) {
+    const cookies = await page.context().cookies();
+    const session = cookies.find(cookie => cookie.name === 'JSESSIONID');
+    assert.ok(session, 'expected a session cookie');
+    assert.equal(session.httpOnly, true);
+    return session.value;
+}
+
 async function editBudget(page, income) {
     await page.goto(month + '?edit=true');
     await page.locator('#income').fill(String(income));
@@ -89,7 +97,9 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
     assert.equal(noCsrf.status(), 403);
 
     const codeA = await register(first, usernameA);
+    const anonymousSession = await sessionCookie(first);
     await login(first, usernameA.toUpperCase(), initialPassword);
+    assert.notEqual(await sessionCookie(first), anonymousSession);
     assert.equal(await amount(first.locator('#actual-income')), 0);
     await editBudget(first, 42001);
     const ledgerA = await editInvestment(first, 'Synthetic account A', 12500);
@@ -116,6 +126,10 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
     await editFire(second, 53002);
     assert.equal((await first.goto(ledgerB)).status(), 404);
 
+    await first.goto('/fire');
+    const goalForm = first.locator('#capital-goal-form');
+    const goalPath = await goalForm.getAttribute('action');
+    const staleCsrf = await goalForm.locator('[name="_csrf"]').inputValue();
     await recover(recovery, codeA, newPassword);
     const replacement = await recovery.locator('#recovery-code').innerText();
     assert.match(replacement, /^[A-Za-z0-9_-]{43}$/);
@@ -123,6 +137,11 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
     await recover(recovery, codeA, 'Synthetic-rejected-password');
     assert.match(await recovery.locator('main [role="alert"]').innerText(), /уже использован/u);
 
+    const staleWrite = await first.request.post(goalPath, {
+        form: { _csrf: staleCsrf, amount: '99999' },
+        maxRedirects: 0,
+    });
+    assert.equal(staleWrite.status(), 403);
     await first.goto(month);
     assert.equal(new URL(first.url()).pathname, '/login');
     await second.goto(month);
