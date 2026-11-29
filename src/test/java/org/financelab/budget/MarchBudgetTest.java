@@ -1035,7 +1035,7 @@ class MarchBudgetTest {
                         "--spring.datasource.url=jdbc:sqlite:" + directory.resolve("guest-test.sqlite"),
                         "--budget.pilot-password-hash=" + new BCryptPasswordEncoder().encode(password),
                         "--spring.main.banner-mode=off", "--logging.level.root=WARN")) {
-            app.getBean(InvestmentStore.class).addAccount("pilot-owner", "Private pilot account");
+            app.getBean(InvestmentStore.class).addAccount(PilotIdentity.ID, "Private pilot account");
             var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
                     .addFilters(app.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class)).build();
             var landing = mvc.perform(get("/")).andExpect(status().isOk()).andReturn();
@@ -1054,14 +1054,17 @@ class MarchBudgetTest {
             assertThat(demo.text()).doesNotContain("Private pilot account");
 
             for (String path : List.of(MARCH, "/investments/2027-03", "/fire", "/settings", "/history", "/years/2027")) {
-                mvc.perform(get(path)).andExpect(status().isFound());
+                mvc.perform(get(path)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
             }
             var login = mvc.perform(get("/login")).andExpect(status().isOk()).andReturn();
             var session = (MockHttpSession) login.getRequest().getSession(false);
             String token = csrf(Jsoup.parse(login.getResponse().getContentAsString(StandardCharsets.UTF_8)));
             mvc.perform(post("/investments/2027-03/accounts").session(session)
-                    .param("_csrf", token).param("name", "Guest write")).andExpect(status().isFound());
-            mvc.perform(post("/demo").session(session).param("_csrf", token)).andExpect(status().isFound());
+                    .param("_csrf", token).param("name", "Guest write")).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+            mvc.perform(post("/demo").session(session).param("_csrf", token)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
 
             var signedIn = mvc.perform(post("/login").session(session).param("_csrf", token)
                             .param("username", "pilot-owner").param("password", password))
