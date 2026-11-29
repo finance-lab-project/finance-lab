@@ -70,11 +70,19 @@ async function editFire(page, goal) {
     assert.equal(await amount(page.locator('#capital-target')), goal);
 }
 
-async function recover(page, code, password) {
+async function prepareRecovery(page, code, password) {
     await page.goto('/recover');
     await page.locator('#code').fill(code);
     await page.locator('#password').fill(password);
+}
+
+async function submitRecovery(page) {
     await Promise.all([page.waitForNavigation(), page.locator('main form button').click()]);
+}
+
+async function recover(page, code, password) {
+    await prepareRecovery(page, code, password);
+    await submitRecovery(page);
 }
 
 test('registration, owner-scoped edits and single-use recovery', async t => {
@@ -126,24 +134,31 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
     await editFire(second, 53002);
     assert.equal((await first.goto(ledgerB)).status(), 404);
 
-    await first.goto('/fire');
-    const goalForm = first.locator('#capital-goal-form');
+    const writeSession = await demoPage(t);
+    await login(writeSession, usernameA, initialPassword);
+    assert.notEqual(await sessionCookie(writeSession), await sessionCookie(first));
+    assert.equal(await amount(writeSession.locator('#actual-income')), 42001);
+    await writeSession.goto('/fire');
+    const goalForm = writeSession.locator('#capital-goal-form');
     const goalPath = await goalForm.getAttribute('action');
     const staleCsrf = await goalForm.locator('[name="_csrf"]').inputValue();
     await recover(recovery, codeA, newPassword);
+
+    const staleRead = await first.request.get(month, { maxRedirects: 0 });
+    assert.equal(staleRead.status(), 302);
+    assert.equal(new URL(staleRead.headers().location, staleRead.url()).pathname, '/login');
+    const staleWrite = await writeSession.request.post(goalPath, {
+        form: { _csrf: staleCsrf, amount: '99999' },
+        maxRedirects: 0,
+    });
+    assert.equal(staleWrite.status(), 403);
+
     const replacement = await recovery.locator('#recovery-code').innerText();
     assert.match(replacement, /^[A-Za-z0-9_-]{43}$/);
     assert.notEqual(replacement, codeA);
     await recover(recovery, codeA, 'Synthetic-rejected-password');
     assert.match(await recovery.locator('main [role="alert"]').innerText(), /уже использован/u);
 
-    const staleWrite = await first.request.post(goalPath, {
-        form: { _csrf: staleCsrf, amount: '99999' },
-        maxRedirects: 0,
-    });
-    assert.equal(staleWrite.status(), 403);
-    await first.goto(month);
-    assert.equal(new URL(first.url()).pathname, '/login');
     await second.goto(month);
     assert.equal(await amount(second.locator('#actual-income')), 42002);
     await login(first, usernameA, initialPassword, false);
@@ -165,4 +180,44 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
         await first.goto(path);
         assert.equal(new URL(first.url()).pathname, '/login');
     }
+});
+
+test('concurrent recovery accepts one password and issues a single-use replacement code', async t => {
+    const first = await demoPage(t);
+    const second = await demoPage(t);
+    const username = 'sprint-recovery-' + randomUUID();
+    const code = await register(first, username);
+    const attempts = [
+        { page: first, password: 'Synthetic-concurrent-first' },
+        { page: second, password: 'Synthetic-concurrent-second' },
+    ];
+    await Promise.all(attempts.map(({ page, password }) => prepareRecovery(page, code, password)));
+    assert.notEqual(await sessionCookie(first), await sessionCookie(second));
+    await Promise.all(attempts.map(({ page }) => submitRecovery(page)));
+
+    const successes = [];
+    for (const { page, password } of attempts) {
+        const result = page.locator('#recovery-code');
+        if (await result.count()) {
+            successes.push({ password, replacement: await result.innerText() });
+        } else {
+            assert.match(await page.locator('main [role="alert"]').innerText(), /уже использован/u);
+        }
+    }
+    assert.equal(successes.length, 1);
+    const [{ password: winningPassword, replacement }] = successes;
+    assert.match(replacement, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(replacement, code);
+    for (const { page, password } of attempts) {
+        await login(page, username, password, password === winningPassword);
+    }
+
+    await recover(first, replacement, newPassword);
+    const nextCode = await first.locator('#recovery-code').innerText();
+    assert.match(nextCode, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(nextCode, replacement);
+    await recover(second, replacement, 'Synthetic-replay-password');
+    assert.equal(await second.locator('#recovery-code').count(), 0);
+    assert.match(await second.locator('main [role="alert"]').innerText(), /уже использован/u);
+    await login(first, username, newPassword);
 });

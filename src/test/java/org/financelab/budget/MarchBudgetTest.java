@@ -312,6 +312,12 @@ class MarchBudgetTest {
             assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
             assertThat(login.html().select("a[href=/register]")).isEmpty();
             assertThat(browser.get("/register").status()).isEqualTo(404);
+            String blockedUsername = "synthetic-disabled-registration";
+            var registration = browser.post("/register", Map.of(
+                    "username", blockedUsername, "password", "synthetic-registration-password",
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(login.html())));
+            assertThat(registration.status()).isEqualTo(404);
+            assertThat(app.getBean(RegisteredAccounts.class).find(blockedUsername)).isEmpty();
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
 
             browser.login("pilot-owner", password);
