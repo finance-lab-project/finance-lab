@@ -109,3 +109,20 @@ test("deleting the selected zero without beforeinput clears the field", () => {
     assert.equal(input.value, "");
     assert.equal(input.selectionStart, 0);
 });
+
+test("paste without beforeinput regroups a middle insertion and preserves the caret", () => {
+    const {input, edit} = editor("30000");
+    edit(1, 1, "30000", "insertFromPaste", false);
+    assert.equal(input.value, "3\u00a0300\u00a0000\u00a0000\u00a0₽");
+    assert.equal(input.selectionStart, 8);
+});
+
+test("editing a malformed paste keeps the user's invalid separators for validation", () => {
+    for (const before of [true, false]) {
+        const {input, edit} = editor("1000");
+        edit(5, 5, "3 00", "insertFromPaste", before);
+        edit(1, 1, "2", "insertText", before);
+        assert.equal(input.value, "12\u00a00003 00\u00a0₽");
+        assert.equal(input.selectionStart, 2);
+    }
+});

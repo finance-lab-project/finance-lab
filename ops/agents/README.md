@@ -1,8 +1,33 @@
 # Finance Lab sprint worker
 
-Anton authorizes product work by opening a **Sprint work** issue. Select the release milestone as usual and enter the first date the worker may start, the outcome, acceptance examples, and any prerequisite issues. The worker accepts open issues authored by `anton415` in `finance-lab-project/finance-lab`. A normal issue or a future sprint date does not start an agent. Dates use Moscow time. A blocked issue gets a GitHub comment explaining the problem. Editing its title or description makes it eligible again.
+Choose the GitHub issue form for the executor that can perform the acceptance check.
 
-Every five minutes while the Mac is awake, a local process checks for work. Empty polls use GitHub only. For eligible work it runs the ChatGPT-signed-in Codex CLI with API key environment variables removed. The implementer edits an isolated copy. The reviewer gets a fresh, read-only session and the PR diff after Maven passes. The controller posts the decision through a default-branch workflow using the built-in `github-actions[bot]` identity. Only the review job requests `pull-requests: write` and GitHub supplies its temporary token. The Mac model has no reviewer token. It requires a matching issue branch, PR author, repository, and review commit. GitHub enforces `verify`, one current approval, and an up-to-date branch. Two failed repair attempts return the issue to planning. The worker does not deploy releases.
+| Issue form | Responsible executor | Scope |
+| --- | --- | --- |
+| Product sprint work | Mac product worker | Application code, tests and product documentation |
+| Infrastructure work | Finance Lab infrastructure executor | Sprint controller, CI, repository operations, release tooling and monitoring |
+| Release work | Weekly production release operator | Candidate selection, scheduled promotion and live verification |
+
+Each form has its own start-date heading. Existing product issues use `### Sprint start (Moscow)`. To transfer an open issue, replace that heading with `### Infrastructure start (Moscow)` or `### Release start (Moscow)`, keeping its date, criteria and dependencies. Use exactly one heading. The installed product worker skips both operator forms. For a mixed issue, assign the executor that owns delivery and split out independently deliverable work where needed. Building a backup notification belongs to infrastructure. Running the backup and reporting a production outcome belongs to release.
+
+The infrastructure executor checks its queue hourly using the connected GitHub account. It checks prerequisites, resumes existing work, and delivers repository changes through reviewed PRs. It can prepare a rehearsal or checkpoint for a release operator. The release operator picks up release issues in its existing Saturday window. A queue entry never authorizes an early deployment. Each executor keeps the issue's status comment and board card current. A transfer is queued until the receiving executor actually claims it.
+
+From a trusted checkout, `python3 ops/agents/worker.py --list-queue infrastructure` lists dated, open owner-authored issues, including those waiting on prerequisites. Use `product` or `release` for the other queues. This command only reads GitHub.
+
+### Product worker
+
+Anton authorizes product work by opening a **Product sprint work** issue. Select the release milestone as usual and enter the first date the worker may start, the outcome, acceptance examples, and any prerequisite issues. The worker accepts open issues authored by `anton415` in `finance-lab-project/finance-lab`. A normal issue or a future sprint date does not start an agent. Dates use Moscow time. The controller saves issue status on the Mac before publishing it to project 11 and one updatable issue comment. The controller reconciles blocked issues before scheduling the next worker. Editing a blocked issue's title or description moves it to Todo while it waits for a slot. The worker moves it to In Progress when claimed. Dependencies use Todo. CI, review and allowance waits use In Progress. A blocker requiring maintainer action uses Blocked. The status comment names the responsible party, the next action and any known PR and CI checks. Later polls retry each unfinished publication. The installed GitHub CLI account needs write access to the sprint project to synchronize its Status field. Editing its title or description makes it eligible again.
+
+Every five minutes while the Mac is awake, a local process checks for work. Empty polls use GitHub only. For eligible work it runs the ChatGPT-signed-in Codex CLI with API key environment variables removed. The implementer edits an isolated copy. The reviewer gets a fresh, read-only session and the PR diff after Maven passes. The controller posts the decision through a default-branch workflow using the built-in `github-actions[bot]` identity. Only the review job requests `pull-requests: write` and GitHub supplies its temporary token. The Mac model has no reviewer token. It requires a matching issue branch, PR author, repository, and review commit. GitHub requires a pull request, a successful `verify` check, and an up-to-date branch for merges to main. The sole maintainer can merge after CI. For automated sprint merges the worker also requires the independent review for the current commit. After two ordinary repairs, a fresh repair session receives the review or CI finding and must reproduce it
+with a regression test on the existing branch. Two unsuccessful specialist attempts require a scope
+or retry decision. An empty implementation diff schedules an independent read-only acceptance review
+of the current main revision. Completion requires a successful verify job and evidence for each example.
+The controller rechecks the issue and revision before closing redundant work. Failed acceptance feeds
+the repair path. Existing checkpoints for both recoverable stops resume on the next eligible poll. The worker does not deploy releases.
+
+### Local verification limits
+
+The implementation decision `ci_required` publishes pending edits and tests through the same PR path as an implementation. The required `verify` job runs on the PR head and supplies its URL and revision to independent review. A failing suite returns to the repair path. When there is no diff to publish and a hosted check still needs to be supplied, the controller assigns its `verification` status to infrastructure. The product issue retains its owner and branch. Infrastructure adds or locates the specific check and records its result in the issue, waking the existing product scheduler. This also recovers earlier installed workers that discarded a temporary patch after reporting a local-only blocker. A real specification decision still follows the normal owner path.
 
 ## Install on the Mac
 

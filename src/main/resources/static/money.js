@@ -16,10 +16,13 @@ function formatMoney(value) {
     return grouped + (fraction === undefined ? "" : "," + fraction) + moneySuffix;
 }
 
+const lastMoneyValues = new WeakMap();
+
 function formatMoneyFields(root) {
     for (const input of root.querySelectorAll(moneyFields)) {
         const formatted = formatMoney(input.value);
         if (formatted !== input.value) input.value = formatted;
+        lastMoneyValues.set(input, input.value);
     }
 }
 
@@ -34,32 +37,53 @@ function moneyCaret(value, offset) {
 
 const moneyEdits = new WeakMap();
 
-document.addEventListener("beforeinput", event => {
+function rememberMoneySelection(event) {
     const input = event.target;
     if (!input.matches(moneyFields) || event.isComposing) return;
     moneyEdits.set(input, {value: input.value, start: input.selectionStart, end: input.selectionEnd});
-}, true);
+}
+
+document.addEventListener("beforeinput", rememberMoneySelection, true);
+document.addEventListener("paste", rememberMoneySelection, true);
 
 document.addEventListener("input", event => {
     const input = event.target;
     if (!input.matches(moneyFields) || event.isComposing) return;
     let previous = moneyEdits.get(input);
     moneyEdits.delete(input);
+    const last = lastMoneyValues.get(input);
+    if (!previous && event.inputType === "insertFromPaste" && last !== undefined) {
+        // Some mobile editors emit only input. The suffix after the caret was untouched.
+        const caret = input.selectionStart;
+        const tail = input.value.slice(caret);
+        if (last.endsWith(tail)) {
+            const end = last.length - tail.length;
+            let start = 0;
+            while (start < end && start < caret && last[start] === input.value[start]) start++;
+            previous = {value: last, start, end};
+        }
+    }
+    formatMoneyEdit(input, event.inputType, previous, last);
+    lastMoneyValues.set(input, input.value);
+}, true);
+
+function formatMoneyEdit(input, inputType, previous, last) {
     let value = input.value;
     let caret = input.selectionStart;
-    if (!previous && event.inputType === "deleteContentBackward" && caret === value.length
+    if (!previous && inputType === "deleteContentBackward" && caret === value.length
             && value.endsWith("\u00a0") && moneyPattern.test(value.slice(0, -1))) {
         // The browser removed the currency symbol without sending beforeinput.
         previous = {value: value + "₽", start: caret + 1, end: caret + 1};
     }
-    if (previous?.value.endsWith(moneySuffix) && event.inputType !== "historyUndo" && event.inputType !== "historyRedo") {
-        const pasted = event.inputType === "insertFromPaste" ? value.slice(previous.start, caret) : null;
+    if (previous?.value.endsWith(moneySuffix) && moneyPattern.test(moneyNumber(previous.value))
+            && inputType !== "historyUndo" && inputType !== "historyRedo") {
+        const pasted = inputType === "insertFromPaste" ? value.slice(previous.start, caret) : null;
         const pastedNumber = pasted === null ? null : moneyNumber(pasted);
         if (pastedNumber !== null && !moneyPattern.test(pastedNumber)) return;
         const end = previous.value.length - moneySuffix.length;
         const collapsed = previous.start === previous.end;
-        const backward = collapsed && event.inputType === "deleteContentBackward";
-        const forward = collapsed && event.inputType === "deleteContentForward";
+        const backward = collapsed && inputType === "deleteContentBackward";
+        const forward = collapsed && inputType === "deleteContentForward";
         if (backward && (previous.start > end || previous.value[previous.start - 1] === "\u00a0")) {
             const digit = previous.start > end ? end - 1 : previous.start - 2;
             value = previous.value.slice(0, digit) + previous.value.slice(digit + 1, end);
@@ -89,8 +113,8 @@ document.addEventListener("input", event => {
             caret = value.slice(0, caret).replace(moneySpaces, "").length;
             value = value.replace(moneySpaces, "");
         }
-    } else if (!previous && value.endsWith(moneySuffix)
-            && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(event.inputType)) {
+    } else if (!previous && last !== undefined && moneyPattern.test(moneyNumber(last)) && value.endsWith(moneySuffix)
+            && /^(insertText|deleteContentBackward|deleteContentForward)$/.test(inputType)) {
         // Some editors only report the resulting value, with the old grouping and suffix intact.
         const number = value.slice(0, -moneySuffix.length);
         if (/^[+−-]?[\d \u00a0\u202f]*([,.]\d*)?$/.test(number)) {
@@ -105,6 +129,6 @@ document.addEventListener("input", event => {
         ? moneyCaret(moneyNumber(formatted), moneyNumber(value.slice(0, caret)).replace(moneySpaces, "").length)
         : caret;
     input.setSelectionRange(position, position);
-}, true);
+}
 
 formatMoneyFields(document);

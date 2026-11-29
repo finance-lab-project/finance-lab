@@ -24,12 +24,13 @@ function initMonthForm() {
     const picker = main.querySelector("#period-picker");
     const dialog = main.querySelector("#unsaved-dialog");
     const error = main.querySelector("#request-error");
-    const fields = form.querySelectorAll("[data-saved]");
+    // Thymeleaf can omit data-saved for an empty original amount.
+    const fields = form.querySelectorAll(".actual-field input, [data-saved]");
     const shares = form.querySelectorAll("[data-history-share]");
     let destination;
     formatMoneyFields(form);
 
-    function fieldValue(field, value) {
+    function fieldValue(field, value = "") {
         return comparisonValue(value, field.matches(moneyFields));
     }
 
@@ -65,7 +66,8 @@ function initMonthForm() {
             const request = ++version;
             clearTimeout(timer);
             if (fieldValue(input, input.value) === fieldValue(input, input.dataset.saved)) {
-                other.value = input === percent ? formatMoney(other.dataset.saved) : other.dataset.saved;
+                const saved = other.dataset.saved ?? "";
+                other.value = input === percent ? formatMoney(saved) : saved;
                 unit.value = "amount";
                 return;
             }
@@ -146,15 +148,8 @@ function initMonthForm() {
     });
 
     picker.addEventListener("submit", event => {
-        const sameYear = Number(picker.elements.year.value) === Number(picker.elements.year.defaultValue);
-        const sameMonth = picker.elements.month.selectedOptions[0].defaultSelected;
-        if (sameYear && sameMonth) {
-            event.preventDefault();
-        } else {
-            const target = new URL(picker.action);
-            target.search = new URLSearchParams(new FormData(picker)).toString();
-            confirmNavigation(event, target);
-        }
+        if (event.defaultPrevented) return;
+        confirmNavigation(event, periodPickerDestination(picker));
     });
 
     yearLink.onclick = event => {
