@@ -42,6 +42,31 @@ test('touch year field waits for all four digits', async t => {
     assert.ok(await page.locator('main').isVisible());
 });
 
+test('touch selects an Investments month and Back restores the starting period', async t => {
+    const page = await demoPage(t, true);
+    await signIn(page);
+    await page.goto('/investments/2027-03');
+    const month = page.locator('#period-picker select[name=month]');
+    const heading = page.locator('#investment-period');
+    assert.equal(await month.inputValue(), '3');
+    assert.equal(await heading.innerText(), 'Март 2027');
+
+    // Headless Chromium's native dropdown popup is outside the page.
+    // Render the same select as a listbox so a tap can commit an option.
+    await month.evaluate(select => { select.size = 4; });
+    await Promise.all([
+        page.waitForURL('**/investments/2027-04'),
+        month.locator('option[value="4"]').tap(),
+    ]);
+    assert.equal(await month.inputValue(), '4');
+    assert.equal(await heading.innerText(), 'Апрель 2027');
+
+    await page.goBack();
+    assert.equal(new URL(page.url()).pathname, '/investments/2027-03');
+    assert.equal(await month.inputValue(), '3');
+    assert.equal(await heading.innerText(), 'Март 2027');
+});
+
 for (const editor of ['months', 'history']) {
     test(editor + ' keeps, discards and saves an edit before changing period', async t => {
         const page = await demoPage(t);
