@@ -19,6 +19,54 @@ const baseline = {
 };
 const minimumMedian = { ...baseline.median, performance: 0.95 };
 const requiredPublic = ['/login', '/privacy'];
+const authenticatedRoutes = ['/months/2027-03', '/years/2027', '/investments/2027-03', '/fire'];
+
+function assertPublicCrawlAllowed(policy) {
+    const groups = [];
+    let group;
+    for (const line of policy.split(/\r?\n/)) {
+        const directive = line.replace(/#.*/, '').match(/^\s*([\w-]+)\s*:\s*(.*?)\s*$/);
+        if (!directive) continue;
+        const [, field, value] = directive;
+        const name = field.toLowerCase();
+        if (name === 'user-agent') {
+            if (!group || group.hasRules) {
+                group = { agents: [], rules: [], hasRules: false };
+                groups.push(group);
+            }
+            group.agents.push(value.toLowerCase());
+        } else if (group && (name === 'allow' || name === 'disallow')) {
+            group.hasRules = true;
+            if (value.startsWith('/')) group.rules.push({ value, allow: name === 'allow' });
+        }
+    }
+
+    for (const crawler of ['*', 'googlebot']) {
+        const specific = groups.filter(({ agents }) => agents.includes(crawler));
+        const applicable = specific.length ? specific : groups.filter(({ agents }) => agents.includes('*'));
+        for (const route of requiredPublic) {
+            const matching = applicable.flatMap(({ rules }) => rules).filter(({ value }) => {
+                const pattern = value.replace(/\$$/, '').split('*')
+                    .map(part => part.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')).join('.*');
+                return new RegExp('^' + pattern + (value.endsWith('$') ? '$' : '')).test(route);
+            });
+            matching.sort((a, b) => b.value.length - a.value.length || Number(b.allow) - Number(a.allow));
+            assert.notEqual(matching[0]?.allow, false, 'robots.txt blocks crawling ' + route + ' for ' + crawler);
+        }
+    }
+}
+
+test('public crawl check rejects a valid policy that blocks either required route', () => {
+    const allow = requiredPublic.map(route => 'Allow: ' + route + '$');
+    assert.doesNotThrow(() => assertPublicCrawlAllowed(['User-agent: *', ...allow, 'Disallow: /'].join('\n')));
+    for (const [index, route] of requiredPublic.entries()) {
+        const policy = ['User-agent: *', allow[1 - index], 'Disallow: /'].join('\n');
+        assert.throws(() => assertPublicCrawlAllowed(policy), new RegExp('blocks crawling ' + route));
+    }
+    assert.throws(() => assertPublicCrawlAllowed('User-agent: *\nDisallow: /'), /blocks crawling/);
+    assert.throws(() => assertPublicCrawlAllowed('User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /priv*'),
+        /blocks crawling \/privacy for googlebot/);
+});
 
 function runnerEnvironment() {
     const release = os.platform() === 'linux'
@@ -47,6 +95,7 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
     const robots = await guest.request.get('/robots.txt', { maxRedirects: 0 });
     assert.equal(robots.status(), 200);
     assert.match(robots.headers()['content-type'], /^text\/plain\b/);
+    assertPublicCrawlAllowed(await robots.text());
     const icon = await guest.request.get('/favicon.svg', { maxRedirects: 0 });
     assert.equal(icon.status(), 200);
     assert.match(icon.headers()['content-type'], /^image\/svg\+xml\b/);
@@ -62,12 +111,19 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
 
     const page = await demoPage(t);
     await signIn(page);
+    for (const route of authenticatedRoutes) {
+        const expectedUrl = new URL(route, baseURL).href;
+        const response = await page.goto(expectedUrl);
+        assert.equal(response?.status(), 200, 'Expected authenticated page at ' + route);
+        assert.equal(page.url(), expectedUrl);
+        const icon = page.locator('head link[rel~="icon"][href="/favicon.svg"]');
+        assert.ok(await icon.count(), route + ' must declare /favicon.svg as its icon');
+    }
     const cookie = (await page.context().cookies(baseURL)).map(c => c.name + '=' + c.value).join('; ');
     assert.ok(cookie);
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'finance-lab-audit-'));
     t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
     const artifact = path.join(process.env.ACCEPTANCE_EVIDENCE, 'lighthouse.json');
-    const authenticatedRoutes = ['/months/2027-03', '/years/2027', '/investments/2027-03', '/fire'];
     const results = { revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
         chrome: execFileSync(process.env.CHROME_BIN, ['--version'], {encoding: 'utf8'}).trim(),
         lighthouse: execFileSync('lighthouse', ['--version'], { encoding: 'utf8' }).trim(),
