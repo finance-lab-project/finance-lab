@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { demoPage, signIn } = require('./fixture.cjs');
 
 test('synthetic valuation refresh retains the last dated quote on failure and retries on the selected interval', async t => {
@@ -16,21 +17,30 @@ test('synthetic valuation refresh retains the last dated quote on failure and re
         .locator('[data-investment-ledger]').click();
 
     const form = page.locator('section[aria-labelledby="add-transaction"] form');
-    await form.locator('[name="type"]').selectOption('BUY');
-    for (const [name, value] of Object.entries({
-        date: '2026-11-26', instrument: 'XX0000000025', units: '2', unitPrice: '100', currency: 'RUB',
-    })) {
-        await form.locator('[name="' + name + '"]').fill(value);
+    for (const instrument of ['XX0000000017', 'XX0000000025']) {
+        await form.locator('[name="type"]').selectOption('BUY');
+        for (const [name, value] of Object.entries({
+            date: '2026-11-26', instrument, units: '2', unitPrice: '100', currency: 'RUB',
+        })) {
+            await form.locator('[name="' + name + '"]').fill(value);
+        }
+        await Promise.all([
+            page.waitForResponse(response => response.url().endsWith('/ledger/valuations')),
+            form.locator('button[type="submit"]').click(),
+        ]);
     }
-    await form.locator('button[type="submit"]').click();
 
     const panel = page.locator('#market-valuations');
-    const row = panel.locator('[data-positions] li');
+    const rows = panel.locator('[data-positions] li');
+    const row = rows.filter({ hasText: 'XX0000000025' });
     const status = panel.getByRole('status');
     const refresh = panel.getByRole('button', { name: 'Обновить котировки' });
     const interval = panel.locator('[data-interval]');
     await row.waitFor();
     const lastQuote = await row.innerText();
+    const lastPortfolio = await rows.allTextContents();
+    assert.equal(lastPortfolio.length, 2);
+    assert.match(lastPortfolio.join('\n'), /XX0000000017.*Оценка: 240 RUB/);
     for (const detail of [
         'XX0000000025', 'Синтетические данные (формат MOEX)', 'DEMO-B', '95 % от номинала',
         'Дата торгов: 2026-11-27', 'Номинал: 1000 RUB', 'НКД за единицу: 10 RUB',
@@ -43,27 +53,43 @@ test('synthetic valuation refresh retains the last dated quote on failure and re
 
     const endpoint = '**/ledger/valuations';
     let attempts = 0;
-    await page.route(endpoint, route => {
+    let holdRequest;
+    const pending = new Promise(resolve => { holdRequest = resolve; });
+    await page.route(endpoint, async route => {
         attempts++;
-        return attempts === 1 ? route.fulfill({ status: 503 }) : route.continue();
+        if (attempts === 1) {
+            holdRequest(route);
+            return;
+        }
+        const response = await route.fetch();
+        // Simulate a serial portfolio lookup whose successful response exceeds ten seconds.
+        await delay(11_000);
+        await route.fulfill({ response });
     });
-    await refresh.click();
-    await status.filter({ hasText: 'Показаны последние полученные данные' }).waitFor();
-    assert.equal(await row.innerText(), lastQuote);
-    await refresh.click();
-    await status.filter({ hasText: 'Котировки проверены' }).waitFor();
-    assert.equal(attempts, 2);
 
     await page.clock.install();
     await interval.selectOption('1');
+    await page.clock.fastForward(60_000);
+    const request = await pending;
+    await status.filter({ hasText: 'Обновление котировок' }).waitFor();
+    await page.clock.fastForward(120_000);
+    assert.equal(attempts, 1);
+    assert.equal(await refresh.isDisabled(), true);
+    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+
+    await request.fulfill({ status: 503 });
+    await status.filter({ hasText: 'Показаны последние полученные данные' }).waitFor();
+    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+
     const updated = page.waitForResponse(response => response.url().endsWith('/ledger/valuations'));
     await page.clock.fastForward(60_000);
     assert.equal((await updated).status(), 200);
     await status.filter({ hasText: 'Котировки проверены' }).waitFor();
-    assert.equal(attempts, 3);
+    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+    assert.equal(attempts, 2);
     await interval.selectOption('0');
     await page.clock.fastForward(120_000);
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 2);
 });
 
 test('manual and scheduled refresh render advancing dated quotes from the valuation endpoint', async t => {

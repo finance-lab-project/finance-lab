@@ -52,7 +52,6 @@
             const response = await fetch(panel.dataset.url, {
                 cache: 'no-store',
                 headers: { Accept: 'application/json' },
-                signal: AbortSignal.timeout(10000),
             });
             if (!response.ok) throw new Error('Quote request failed');
             const data = await response.json();
