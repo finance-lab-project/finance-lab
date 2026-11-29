@@ -9,7 +9,7 @@ ON CONFLICT DO NOTHING;
 WITH historical_parts AS (
     SELECT owner, category, sum(actual / 1000000000) AS billions, sum(actual % 1000000000) AS rubles
       FROM category_month
-     WHERE period BETWEEN '2026-01' AND '2026-12' AND category IN ('housing', 'food')
+     WHERE period BETWEEN '2026-01' AND '2026-12' AND category IN ('housing', 'food') AND (actual <> 0 OR revision > 0)
      GROUP BY owner, category
 ), carried AS (
     SELECT owner, category, billions + rubles / 1000000000 AS billions, rubles % 1000000000 AS rubles
@@ -26,11 +26,12 @@ INSERT INTO planning_category (owner, since, category, name, kind, addition_orde
 SELECT m.owner, m.period, c.code, c.name,
        CASE WHEN c.code IN ('leisure', 'travel') THEN 'discretionary' ELSE 'essential' END,
        c.display_order,
-       CASE WHEN c.code IN ('housing', 'food') THEN 'annual'
+       CASE WHEN c.code IN ('housing', 'food') THEN CASE WHEN h.category IS NULL THEN 'amount' ELSE 'annual' END
             WHEN c.code = 'health' THEN 'amount' ELSE 'fraction' END,
        CASE WHEN c.code IN ('housing', 'food') THEN
-                CASE WHEN h.billions = 0 THEN CAST(h.rubles AS TEXT)
-                     WHEN h.billions < 0 THEN printf('-%lld%09lld', -h.billions, abs(h.rubles))
+                CASE WHEN h.category IS NULL THEN CAST(m.plan AS TEXT)
+                     WHEN h.billions < 0 OR (h.billions = 0 AND h.rubles < 0) THEN '0'
+                     WHEN h.billions = 0 THEN CAST(h.rubles AS TEXT)
                      WHEN h.billions > 0 THEN printf('%lld%09lld', h.billions, h.rubles) END
             WHEN c.code = 'leisure' THEN '3/5' WHEN c.code = 'travel' THEN '2/5'
             ELSE CAST(m.plan AS TEXT) END,

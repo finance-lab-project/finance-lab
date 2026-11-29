@@ -1,7 +1,9 @@
 package org.financelab.budget;
 
+import jakarta.servlet.Filter;
 import jakarta.servlet.SessionTrackingMode;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -11,6 +13,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,14 +24,24 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.web.csrf.DefaultCsrfToken;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.context.WebApplicationContext;
@@ -37,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class MarchBudgetTest {
@@ -96,6 +112,11 @@ class MarchBudgetTest {
                     .isEqualTo("288000");
             assertThat(jdbc.sql(planningValue).param("legacy-owner").query(String.class).single())
                     .isEqualTo("18446744073709791614");
+            var preview = settingsPreview(reopened, "legacy-owner");
+            assertThat(preview.fields()).singleElement().satisfies(food -> {
+                assertThat(food.annual()).isEqualTo("18446744073709791614");
+                assertThat(food.amount()).isEqualTo("1537228672809149301");
+            });
             var owner = signedIn(reopened, "owner-a");
             for (String period : periods) {
                 var month = owner.get("/months/" + period);
@@ -104,6 +125,34 @@ class MarchBudgetTest {
                         .isEqualTo("9 223 372 036 854 775 807 ₽");
             }
         }
+    }
+
+    @Test
+    void legacySettingsKeepJanuaryPlanWithoutHistoryAndRespectRecordedZero() throws Exception {
+        try (var app = start()) {
+            var jdbc = app.getBean(JdbcClient.class);
+            for (String owner : List.of("absent", "zero")) {
+                jdbc.sql("INSERT INTO category_month VALUES (?, '2027-01', 'food', 7000, 0, 0)").param(owner).update();
+                int revision = owner.equals("zero") ? 1 : 0;
+                jdbc.sql("INSERT INTO category_month VALUES (?, '2026-12', 'food', 7000, 0, ?)").params(owner, revision).update();
+            }
+        }
+        try (var reopened = start()) {
+            var absent = settingsPreview(reopened, "absent").fields().getFirst();
+            assertThat(absent.amount()).isEqualTo("7000");
+            assertThat(absent.annual()).isEmpty();
+            var zero = settingsPreview(reopened, "zero").fields().getFirst();
+            assertThat(zero.amount()).isEqualTo("0");
+            assertThat(zero.annual()).isEqualTo("0");
+        }
+    }
+
+    private static PlanCalculator.Preview settingsPreview(ConfigurableApplicationContext app, String owner) throws Exception {
+        var response = mockMvc(app).perform(get("/settings").principal(() -> owner)
+                        .requestAttr("_csrf", new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "fixture")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var form = Jsoup.parse(response.getContentAsString(StandardCharsets.UTF_8)).expectFirst("#plan-form");
+        return JSON.readValue(form.attr("data-initial"), PlanCalculator.Preview.class);
     }
 
     @Test
@@ -158,6 +207,227 @@ class MarchBudgetTest {
     }
 
     @Test
+    void migratesLegacyPilotDataAtomicallyAndKeepsItAcrossUsernameChanges() throws Exception {
+        var source = new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite"));
+        new ResourceDatabasePopulator(new ClassPathResource("sql/pilot-v0.4.0.sql"))
+                .execute(source);
+        var jdbc = JdbcClient.create(source);
+        var tables = List.of("category_month", "month_actuals", "month_figure_recording", "planning_settings",
+                "planning_category", "investment_account", "savings_product", "investment_month", "fire_goal",
+                "fire_account", "cash_reconciliation", "cash_movement");
+        var before = tables.stream().map(table -> jdbc.sql("SELECT * FROM " + table + " ORDER BY rowid")
+                .query().listOfRows()).toList();
+
+        jdbc.sql("""
+                CREATE TRIGGER interrupt_migration BEFORE UPDATE OF owner ON cash_movement
+                BEGIN SELECT RAISE(ABORT, 'synthetic migration failure'); END
+                """).update();
+        assertThatThrownBy(() -> startPilot(mockPilot(), "synthetic-pilot-password"))
+                .hasStackTraceContaining("synthetic migration failure");
+        for (int i = 0; i < tables.size(); i++) {
+            assertThat(jdbc.sql("SELECT * FROM " + tables.get(i) + " ORDER BY rowid").query().listOfRows())
+                    .isEqualTo(before.get(i));
+        }
+        jdbc.sql("DROP TRIGGER interrupt_migration").update();
+        jdbc.sql("INSERT INTO category_month_inherited_plan VALUES ('pilot-owner', '2027-02', 'food')").update();
+        jdbc.sql("INSERT INTO planning_category_rollover_copy VALUES ('pilot-owner', '2027-01', 'food')").update();
+        jdbc.sql("INSERT INTO planning_automatic_category_rate VALUES ('pilot-owner', '2027-01', 'food')").update();
+        jdbc.sql("INSERT INTO category_plan_inception VALUES ('pilot-owner', 'food', '2027-01')").update();
+
+        var migrated = before.stream().map(rows -> rows.stream().map(row -> {
+            var expected = new HashMap<>(row);
+            if ("pilot-owner".equals(expected.get("owner"))) {
+                expected.put("owner", PilotIdentity.ID);
+            }
+            return expected;
+        }).toList()).toList();
+        for (String login : List.of("pilot-owner", "renamed-pilot", "renamed-pilot")) {
+            String password = login + "-synthetic-password";
+            try (var app = login.equals("pilot-owner") ? startPilot(mockPilot(), password)
+                    : startPilot(mockPilot(), password, "--budget.pilot-username=" + login)) {
+                for (int i = 0; i < tables.size(); i++) {
+                    assertThat(jdbc.sql("SELECT * FROM " + tables.get(i) + " ORDER BY rowid").query().listOfRows())
+                            .isEqualTo(migrated.get(i));
+                }
+                for (String table : List.of("category_month_inherited_plan", "planning_category_rollover_copy",
+                        "planning_automatic_category_rate", "category_plan_inception")) {
+                    assertThat(jdbc.sql("SELECT owner FROM " + table).query(String.class).single()).isEqualTo(PilotIdentity.ID);
+                }
+                assertThat(jdbc.sql("PRAGMA foreign_key_check").query().listOfRows()).isEmpty();
+                var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                        .addFilters(app.getBean("springSecurityFilterChain", Filter.class)).build();
+                if (!login.equals("pilot-owner")) {
+                    pilotLogin(mvc, "pilot-owner", "pilot-owner-synthetic-password")
+                            .andExpect(status().isFound()).andExpect(redirectedUrl("/login?error"));
+                }
+                var session = (MockHttpSession) pilotLogin(mvc, login, password)
+                        .andExpect(status().isFound()).andExpect(redirectedUrl("/"))
+                        .andReturn().getRequest().getSession(false);
+                Document history = Jsoup.parse(mvc.perform(get("/history/2027-02").session(session))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+                assertThat(history.expectFirst("#income").val()).isEqualTo(Rubles.number(90000));
+                assertThat(history.expectFirst("#contributions").val()).isEqualTo(Rubles.number(19000));
+                mvc.perform(post("/fire/goals/income").session(session)
+                        .param("_csrf", csrf(history)).param("amount", "5000"))
+                        .andExpect(status().isFound()).andExpect(redirectedUrl("/fire"));
+                assertThat(jdbc.sql("SELECT owner FROM fire_goal WHERE kind = 'income'")
+                        .query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            }
+        }
+    }
+
+    @Test
+    void reconcilesBudgetCardsWithoutChangingActualsOrCategoryCarry() throws Exception {
+        String referenceDate = "2027-03-15";
+        var reconciliation = Map.of("referenceDate", referenceDate, "cardBalance", "100 000");
+        try (var app = startCashTest("2027-03")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO month_actuals VALUES
+                        ('owner-a', '2027-02', 10000, 5000, 0),
+                        ('owner-a', '2027-03', 20000, 10000, 0)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                        ('owner-a', '2027-02', 'food', 18000, 15000),
+                        ('owner-a', '2027-03', 'food', 60000, 50000)
+                    """).update();
+            jdbc.sql("INSERT INTO investment_account VALUES (1, 'owner-a', 'Вклад')").update();
+            jdbc.sql("INSERT INTO investment_month VALUES (1, '2027-03', 250000, 1000)").update();
+            jdbc.sql("INSERT INTO fire_account VALUES (1)").update();
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            Document before = reviewPage(mvc, MARCH);
+            assertThat(before.select("#cash-opening")).isEmpty();
+            var form = before.expectFirst("#cash-reconciliation-form");
+            cashPost(mvc, form, Map.of("referenceDate", "2027-04-01", "cardBalance", "100000"))
+                    .andExpect(status().is(422));
+            cashPost(mvc, form, reconciliation).andExpect(status().isFound());
+            Document reconciled = reviewPage(mvc, MARCH);
+            assertCash(reconciled, "150 000 ₽", "100 000 ₽");
+            for (String selector : List.of("#actual-income", "#actual-contributions", "#spending",
+                    "#row-food .buffer", "#row-food .plan")) {
+                assertThat(reconciled.expectFirst(selector).text()).isEqualTo(before.expectFirst(selector).text());
+            }
+            assertThat(reviewPage(mvc, "/fire").expectFirst("#fire-capital").text()).isEqualTo("250 000 ₽");
+            var edit = reviewPage(mvc, EDIT).expectFirst("#month-form");
+            cashPost(mvc, edit, Map.of("amount-food", "55000", "correctionDate", referenceDate))
+                    .andExpect(status().is(422));
+            cashPost(mvc, edit, Map.of("amount-food", "55000", "correctionDate", "2027-03-10"))
+                    .andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "100 000 ₽");
+            cashPost(mvc, reviewPage(mvc, EDIT).expectFirst("#month-form"), Map.of("amount-food", "60000"))
+                    .andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "95 000 ₽");
+            cashPost(mvc, form, reconciliation).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "95 000 ₽");
+            assertThat(mvc.perform(get(MARCH).principal(() -> "owner-b")).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString()).doesNotContain("cash-reference-date");
+        }
+        try (var restarted = startCashTest("2027-04")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) restarted).build();
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "95 000 ₽");
+            assertThat(reviewPage(mvc, "/fire").expectFirst("#income-total").text()).isEqualTo("1 000 ₽");
+            String history = "/history/2027-03";
+            cashPost(mvc, reviewPage(mvc, history).expectFirst("#history-form"),
+                    Map.of("amount-food", "65000", "correctionDate", "2027-03-10")).andExpect(status().isFound());
+            Document corrected = reviewPage(mvc, MARCH);
+            assertCash(corrected, "160 000 ₽", "95 000 ₽");
+            assertThat(corrected.expectFirst("#spending").text()).isEqualTo("65 000 ₽");
+            assertThat(corrected.expectFirst("#row-food .buffer").text()).isEqualTo("3 000 ₽");
+            cashPost(mvc, reviewPage(mvc, "/months/2027-04?edit=true").expectFirst("#month-form"),
+                    Map.of("income", "2000")).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, "/months/2027-04"), "160 000 ₽", "97 000 ₽");
+        }
+    }
+
+    @Test
+    void distinguishesEarlierMonthCorrectionsFromNewExpenses() throws Exception {
+        try (var app = startCashTest("2027-03")) {
+            var food = new PlanDraft.Row("", "Продукты", "essential", "amount", "60000");
+            var plan = PlanCalculator.evaluate(new PlanDraft("60000", "amount", "0", List.of(food)));
+            assertThat(app.getBean(PlanStore.class).save("owner-a", YearMonth.of(2027, 3), 0, plan)).isTrue();
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            String history = "/history/2027-02";
+            var initial = reviewPage(mvc, history).expectFirst("#history-form");
+            String spendingField = initial.expectFirst("input[name^=amount-]").attr("name");
+            cashPost(mvc, initial, Map.of(spendingField, "50000")).andExpect(status().isFound());
+            var form = reviewPage(mvc, MARCH).expectFirst("#cash-reconciliation-form");
+            var reconciliation = Map.of("referenceDate", "2027-03-15", "cardBalance", "100000");
+            cashPost(mvc, form, reconciliation).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "150 000 ₽", "100 000 ₽");
+
+            var februaryForm = reviewPage(mvc, history).expectFirst("#history-form");
+            var correctionDate = februaryForm.expectFirst("#correctionDate");
+            assertThat(correctionDate.attr("min")).isEqualTo("2027-02-01");
+            assertThat(correctionDate.attr("max")).isEqualTo("2027-02-28");
+            cashPost(mvc, februaryForm, Map.of(spendingField, "55000", "correctionDate", "2027-03-10"))
+                    .andExpect(status().is(422));
+            cashPost(mvc, februaryForm, Map.of(spendingField, "55000", "correctionDate", "2027-02-10"))
+                    .andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "100 000 ₽");
+
+            cashPost(mvc, reviewPage(mvc, history).expectFirst("#history-form"), Map.of(spendingField, "60000"))
+                    .andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "95 000 ₽");
+            cashPost(mvc, form, reconciliation).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "155 000 ₽", "95 000 ₽");
+        }
+    }
+
+    @Test
+    void backdatedReconciliationSeparatesAlreadyRecordedLaterSpending() throws Exception {
+        try (var app = startCashTest("2027-03")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual)
+                    VALUES ('owner-a', '2027-03', 'food', 60000, 50000)
+                    """).update();
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            cashPost(mvc, reviewPage(mvc, EDIT).expectFirst("#month-form"), Map.of("amount-food", "55000"))
+                    .andExpect(status().isFound());
+            var form = reviewPage(mvc, MARCH).expectFirst("#cash-reconciliation-form");
+            var backdated = Map.of("referenceDate", "2027-03-15", "cardBalance", "100000");
+            cashPost(mvc, form, backdated).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "150 000 ₽", "95 000 ₽");
+            cashPost(mvc, form, Map.of("referenceDate", "2027-03-31", "cardBalance", "95000"))
+                    .andExpect(status().isFound());
+            assertThat(reviewPage(mvc, MARCH).expectFirst("#cash-opening").text()).isEqualTo("150 000 ₽");
+            cashPost(mvc, form, backdated).andExpect(status().isFound());
+            assertCash(reviewPage(mvc, MARCH), "150 000 ₽", "95 000 ₽");
+            cashPost(mvc, form, Map.of("referenceDate", "2027-03-15", "cardBalance", "105000"))
+                    .andExpect(status().isFound());
+            Document updated = reviewPage(mvc, MARCH);
+            assertThat(updated.expectFirst("#cash-opening").text()).isEqualTo("155 000 ₽");
+            assertThat(updated.expectFirst("#cash-balance").text()).isEqualTo("100 000 ₽");
+        }
+    }
+
+    private ConfigurableApplicationContext startCashTest(String month) {
+        return new SpringApplicationBuilder(FinanceLabApplication.class).profiles("fixture")
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()))
+                .run("--spring.datasource.url=jdbc:sqlite:" + directory.resolve("cash.sqlite"),
+                        "--budget.current-month=" + month,
+                        "--budget.owner-a-password=fixture-owner-a", "--budget.owner-b-password=fixture-owner-b",
+                        "--spring.main.banner-mode=off", "--logging.level.root=WARN");
+    }
+
+    private static ResultActions cashPost(MockMvc mvc, Element form, Map<String, String> edits) throws Exception {
+        var fields = new LinkedMultiValueMap<String, String>();
+        for (var input : form.select("input[name]:not([disabled])")) {
+            fields.set(input.attr("name"), input.val());
+        }
+        edits.forEach(fields::set);
+        return mvc.perform(post(form.attr("action")).principal(() -> "owner-a").params(fields));
+    }
+
+    private static void assertCash(Document page, String opening, String balance) {
+        assertThat(page.expectFirst("#cash-reference-date").text()).isEqualTo("2027-03-15");
+        assertThat(page.expectFirst("#cash-reference-balance").text()).isEqualTo("100 000 ₽");
+        assertThat(page.expectFirst("#cash-opening").text()).isEqualTo(opening);
+        assertThat(page.expectFirst("#cash-balance").text()).isEqualTo(balance);
+    }
+
+    @Test
     void savedReplacementSurvivesRefreshRepeatAndRestart() throws Exception {
         try (var app = start()) {
             var desktop = signedIn(app, "owner-a");
@@ -185,6 +455,79 @@ class MarchBudgetTest {
     }
 
     @Test
+    void productNavigationShowsPeerLinksAndMarksTheCurrentSectionOnDeepLinks() throws Exception {
+        try (var app = start()) {
+            var owner = signedIn(app, "owner-a");
+            assertThat(owner.get("/fire").html().expectFirst("nav.product-nav a").attr("href")).isEqualTo(MARCH);
+            var observation = YearMonth.of(2027, 2);
+            var investments = app.getBean(InvestmentStore.class);
+            assertThat(investments.addAccount("owner-a", "FIRE navigation")).isTrue();
+            var fire = app.getBean(FireStore.class);
+            long accountId = fire.accounts("owner-a").stream()
+                    .filter(account -> account.name().equals("FIRE navigation")).findFirst().orElseThrow().id();
+            assertThat(investments.saveMonth("owner-a", accountId, observation,
+                    new InvestmentStore.Figures(1000, 0))).isTrue();
+            fire.saveAccounts("owner-a", List.of(accountId));
+            var budgetPages = List.of(MARCH, "/years/2027", "/settings", "/history/2027-02");
+            var budgetLabels = List.of("Месяц", "Итоги", "Настройки", "Ввод истории");
+            var budgetLinkTargets = List.of(
+                    List.of("/years/2027", "/settings", "/history/2027-02"),
+                    List.of(MARCH, "/settings", "/history"),
+                    List.of(MARCH, "/years/2027", "/history"),
+                    List.of("/", "/years/2027", "/settings"));
+            var paths = List.of(MARCH, "/years/2027", "/settings", "/history/2027-02",
+                    "/investments/2027-02", "/fire");
+            for (String path : paths) {
+                var page = owner.get(path);
+                assertThat(page.status()).as(path).isEqualTo(200);
+                var html = page.html();
+                var sections = html.select("nav.product-nav > a[href]:not([tabindex])");
+                assertThat(sections.eachText()).containsExactly("Бюджет", "Инвестиции", "FIRE");
+                var currentSection = sections.select("[aria-current]");
+                assertThat(currentSection).hasSize(1);
+                int budgetPage = budgetPages.indexOf(path);
+                if (budgetPage >= 0) {
+                    assertThat(currentSection.eachText()).containsExactly("Бюджет");
+                    assertThat(currentSection.attr("aria-current")).isEqualTo("location");
+                    assertThat(html.select(".budget-nav > *").eachText()).containsExactlyElementsOf(budgetLabels);
+                    assertThat(html.select(".budget-nav [aria-current=page]").eachText())
+                            .containsExactly(budgetLabels.get(budgetPage));
+                    assertThat(html.select(".budget-nav > a[href]:not([aria-current])").eachAttr("href"))
+                            .as("Inactive Budget links on %s", path)
+                            .containsExactlyElementsOf(budgetLinkTargets.get(budgetPage));
+                    assertThat(sections.get(1).attr("href")).isEqualTo("/investments");
+                } else {
+                    assertThat(currentSection.attr("aria-current")).isEqualTo("page");
+                    assertThat(currentSection.attr("href")).isEqualTo(path);
+                    assertThat(html.select(".budget-nav")).isEmpty();
+                }
+                assertThat(sections.get(2).attr("href")).isEqualTo("/fire");
+                if (path.equals("/fire")) {
+                    String displayedMonth = html.expectFirst("#observation-month time").attr("datetime");
+                    assertThat(displayedMonth).isEqualTo(observation.toString());
+                    String budgetTarget = sections.get(0).attr("href");
+                    assertThat(budgetTarget).isEqualTo("/months/" + displayedMonth);
+                    var budget = owner.get(budgetTarget);
+                    assertThat(budget.status()).isEqualTo(200);
+                    assertThat(budget.html().select("nav.product-nav [aria-current=location]").eachText())
+                            .containsExactly("Бюджет");
+
+                    String investmentTarget = sections.get(1).attr("href");
+                    assertThat(investmentTarget).isEqualTo("/investments");
+                    var redirect = owner.get(investmentTarget);
+                    assertThat(redirect.status()).isEqualTo(302);
+                    String investmentPath = URI.create(redirect.location()).getPath();
+                    assertThat(investmentPath).isEqualTo("/investments/2027-03");
+                    var investmentPage = owner.get(investmentPath);
+                    assertThat(investmentPage.status()).isEqualTo(200);
+                    assertThat(investmentPage.html().select("nav.product-nav [aria-current=page]").eachText())
+                            .containsExactly("Инвестиции");
+                }
+            }
+        }
+    }
+
+    @Test
     void investmentMonthsKeepOwnerFiguresAndBudgetAcrossSessionsAndRestart() throws Exception {
         String february = "/investments/2027-02";
         String march = "/investments/2027-03";
@@ -194,19 +537,34 @@ class MarchBudgetTest {
             var phone = signedIn(app, "owner-a");
             assertThat(desktop.save(desktop.get(EDIT).html(), Map.of("income", "12345", "contributions", "4567"))
                     .status()).isEqualTo(302);
-            assertThat(desktop.get(MARCH).html().expectFirst("aside a[href=/investments]").text())
-                    .isEqualTo("Инвестиции");
             assertThat(desktop.get("/investments?year=2027&month=2").status()).isEqualTo(302);
 
-            for (String name : List.of("Учебный вклад", "Учебный брокерский счёт")) {
-                var addAccount = desktop.get(february).html().expectFirst("#add-investment-account");
-                assertThat(desktop.postForm(addAccount, Map.of("name", name)).status()).isEqualTo(302);
-            }
+            var addAccount = desktop.get(february).html().expectFirst("#add-investment-account");
+            assertThat(addAccount.select("select[name=kind] option").eachText())
+                    .containsExactly("Инвестиционный счёт", "Вклад", "Накопительный счёт");
+            assertThat(desktop.postForm(addAccount, Map.of("name", "Учебный вклад", "kind", "DEPOSIT")).status())
+                    .isEqualTo(302);
+            assertThat(desktop.postForm(addAccount, Map.of("name", "Учебные сбережения", "kind", "SAVINGS")).status())
+                    .isEqualTo(302);
+            assertThat(desktop.postForm(addAccount, Map.of("name", "Учебный брокерский счёт")).status())
+                    .isEqualTo(302);
+            var duplicate = desktop.postForm(addAccount, Map.of("name", "Учебный вклад", "kind", "SAVINGS"));
+            assertThat(duplicate.status()).isEqualTo(422);
+            assertThat(duplicate.html().expectFirst("select[name=kind] option[selected]").val()).isEqualTo("SAVINGS");
+            assertThat(desktop.postForm(addAccount, Map.of("name", "Недопустимый тип", "kind", "OTHER")).status())
+                    .isEqualTo(400);
+
             var accounts = desktop.get(february).html().select(".investment-account");
-            assertThat(accounts.select("legend").eachText()).containsExactly("Учебный вклад", "Учебный брокерский счёт");
+            assertThat(accounts.select("legend").eachText())
+                    .containsExactly("Учебный вклад", "Учебные сбережения", "Учебный брокерский счёт");
+            assertThat(accounts.getFirst().text()).contains("Вклад", "Остаток на конец месяца");
+            assertThat(accounts.get(1).text()).contains("Накопительный счёт", "Остаток на конец месяца");
+            assertThat(accounts.getLast().text()).contains("Инвестиционный счёт", "Стоимость на конец месяца");
+            assertThat(desktop.postForm(accounts.get(1), Map.of("closingValue", "20000", "creditedIncome", "200"))
+                    .status()).isEqualTo(302);
             assertInvestmentFigures(accounts.getFirst(), "", "");
             assertThat(accounts.getFirst().text()).contains("Нет записи за этот месяц.");
-            var coupon = Map.of("closingValue", "101 500", "creditedIncome", "1500");
+            var coupon = Map.of("closingValue", "101\u00a0500\u00a0₽", "creditedIncome", "1\u00a0500\u00a0₽");
             assertThat(desktop.postForm(accounts.getFirst(), coupon).status()).isEqualTo(302);
             assertThat(desktop.postForm(accounts.getLast(), Map.of("closingValue", "40000", "creditedIncome", "0"))
                     .status()).isEqualTo(302);
@@ -235,12 +593,15 @@ class MarchBudgetTest {
                     .isEqualTo(404);
             assertInvestmentFigures(desktop.get(february).html().expectFirst(".investment-account"), "102 000", "1 700");
             assertThat(app.getBean(JdbcClient.class).sql("SELECT count(*) FROM investment_month")
-                    .query(Long.class).single()).isEqualTo(2);
+                    .query(Long.class).single()).isEqualTo(3);
         }
         try (var restarted = start()) {
             var owner = signedIn(restarted, "owner-a");
             var accounts = owner.get(february).html().select(".investment-account");
             assertInvestmentFigures(accounts.getFirst(), "102 000", "1 700");
+            assertThat(accounts.getFirst().text()).contains("Вклад");
+            assertThat(accounts.get(1).text()).contains("Накопительный счёт");
+            assertInvestmentFigures(accounts.get(1), "20 000", "200");
             assertInvestmentFigures(accounts.getLast(), "40 000", "0");
             assertInvestmentFigures(owner.get(march).html().expectFirst(".investment-account"), "", "");
             Document budget = owner.get(EDIT).html();
@@ -396,6 +757,37 @@ class MarchBudgetTest {
     }
 
     @Test
+    void formattedMoneyRoundTripsAndHistoryDistinguishesBlankFromExplicitZero() throws Exception {
+        try (var app = start()) {
+            var owner = signedIn(app, "owner-a");
+            Document edit = owner.get(EDIT).html();
+            assertThat(edit.expectFirst("#income[data-money]").attr("inputmode")).isEqualTo("decimal");
+            assertThat(edit.select("#percent-food[data-money]")).isEmpty();
+
+            var rejected = owner.save(edit, Map.of("income", "30\u00a0000,01\u00a0₽", "contributions", ""));
+            assertThat(rejected.status()).isEqualTo(422);
+            assertThat(rejected.html().expectFirst("#income").val()).isEqualTo("30\u00a0000,01\u00a0₽");
+            assertThat(rejected.html().expectFirst("#contributions").val()).isEmpty();
+            assertThat(owner.save(rejected.html(), Map.of("income", "30\u00a0000\u00a0₽",
+                    "contributions", "0\u00a0₽")).status()).isEqualTo(302);
+            assertThat(owner.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("30 000 ₽");
+            var malformed = owner.save(owner.get(EDIT).html(), Map.of("income", "1\u00a00003 00\u00a0₽"));
+            assertThat(malformed.status()).isEqualTo(422);
+            assertThat(malformed.html().expectFirst("#error-income").text()).contains("целых рублях");
+
+            String past = "/history/2026-11";
+            Document history = owner.get(past).html();
+            var health = history.expectFirst("#amount-health[data-money]");
+            assertThat(health.attr("placeholder")).isEqualTo("0");
+            assertThat(health.val()).isEmpty();
+            assertThat(owner.saveHistory(history, Map.of("amount-health", "0\u00a0₽")).status()).isEqualTo(302);
+            Document saved = owner.get(past).html();
+            assertThat(saved.expectFirst("#amount-health").val()).isEqualTo("0");
+            assertThat(saved.expectFirst("#amount-leisure").val()).isEmpty();
+        }
+    }
+
+    @Test
     void aFailedCategoryWriteRollsBackTheWholeMonth() throws Exception {
         try (var app = start()) {
             var month = java.time.YearMonth.of(2027, 3);
@@ -447,15 +839,16 @@ class MarchBudgetTest {
             Page page = owner.get(path);
             assertThat(page.status()).isEqualTo(200);
             Document report = page.html();
-            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Январь — февраль 2027");
+            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Март 2026 — Февраль 2027");
             assertThat(report.expectFirst("#buffer-cutoff").text()).contains("1 марта 2027 года");
             assertThat(report.select("#year-income, #year-spending, #year-contributions").eachText())
-                    .containsExactly("250 000 ₽", "131 000 ₽", "90 000 ₽");
-            assertThat(report.select("#average-income, #average-spending, #average-contributions").eachText())
-                    .containsExactly("100 000 ₽", "55 500 ₽", "40 000 ₽");
+                    .containsExactly("131 000 ₽", "250 000 ₽", "90 000 ₽");
+            assertThat(report.expectFirst("#year-spending-deviation").text()).isEqualTo("−589 000 ₽");
+            assertThat(report.select("#average-income .average, #average-spending .average, #average-contributions .average").eachText())
+                    .containsExactly("100 000 ₽", "40 250 ₽", "40 000 ₽");
             assertThat(report.expectFirst("#year-buffer").text()).isEqualTo("−5 000 ₽");
             assertThat(report.select("#row-food td").eachText())
-                    .containsExactly("288 000 ₽", "54 000 ₽", "24 000 ₽", "−2 000 ₽");
+                    .containsExactly("288 000 ₽", "54 000 ₽", "−234 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
             assertThat(report.select("#year-months tbody tr")).hasSize(12);
             var march = report.expectFirst("#year-months tr:has(a[href='" + MARCH + "'])");
             assertThat(march.select("td").eachText()).containsExactly("50 000 ₽", "20 000 ₽", "10 000 ₽");
@@ -464,34 +857,1238 @@ class MarchBudgetTest {
             assertThat(owner.save(owner.get(EDIT).html(), "25 000").status()).isEqualTo(302);
             report = owner.get(path).html();
             assertThat(report.expectFirst("#year-spending").text()).isEqualTo("150 000 ₽");
-            assertThat(report.expectFirst("#average-spending").text()).isEqualTo("55 500 ₽");
+            assertThat(report.expectFirst("#average-spending .average").text()).isEqualTo("40 250 ₽");
             assertThat(report.expectFirst("#year-buffer").text()).isEqualTo("−5 000 ₽");
             assertThat(report.select("#row-food td").eachText())
-                    .containsExactly("288 000 ₽", "73 000 ₽", "24 000 ₽", "−2 000 ₽");
+                    .containsExactly("288 000 ₽", "73 000 ₽", "−215 000 ₽", "24 000 ₽ 12 из 12 мес.", "−2 000 ₽");
             assertThat(other.get(path).html().expectFirst("#year-spending").text()).isEqualTo("131 000 ₽");
+
+            assertThat(owner.save(owner.get(EDIT).html(), "800 000").status()).isEqualTo(302);
+            Document overspent = owner.get(path).html();
+            assertThat(overspent.expectFirst("#year-spending-deviation").text()).isEqualTo("+205 000 ₽");
+            assertThat(overspent.expectFirst("#row-food .deviation").text()).isEqualTo("+560 000 ₽");
         }
     }
 
     @Test
-    void pastYearCountsMissingMonthsAndJanuaryHasNoAverage() throws Exception {
-        try (var app = start(true, "2028-01")) {
+    void periodPickersUseAutomaticNavigationAndKeepEditorPrompts() throws Exception {
+        try (var app = start()) {
             var owner = signedIn(app, "owner-a");
-            assertThat(owner.get("/years?year=2027").status()).isEqualTo(302);
-            assertThat(owner.get("/years/0").status()).isEqualTo(400);
-            Document previous = owner.get("/years/2027").html();
-            assertThat(previous.expectFirst("#average-period").text()).isEqualTo("Январь — декабрь 2027");
+            for (var route : Map.of(EDIT, "/months", "/history/2027-02", "/history",
+                    "/years/2027", "/years", "/investments/2027-03", "/investments").entrySet()) {
+                var page = owner.get(route.getKey()).html();
+                var picker = page.expectFirst("#period-picker");
+                assertThat(page.select("script[defer][src=/period-picker.js]")).hasSize(1);
+                assertThat(picker.attr("action")).isEqualTo(route.getValue());
+                assertThat(picker.attr("method")).isEqualTo("get");
+                assertThat(picker.select("button, input[type=submit]")).isEmpty();
+                var year = picker.expectFirst("input[name=year][inputmode=numeric][required]");
+                assertThat(year.attr("pattern")).isEqualTo("[0-9]{4}");
+                assertThat(year.val()).isEqualTo("2027");
+                if (!route.getValue().equals("/years")) {
+                    assertThat(picker.select("select[name=month] option")).hasSize(12);
+                }
+                if (route.getValue().equals("/history")) {
+                    assertThat(picker.attr("data-latest-period")).isEqualTo("2027-02");
+                }
+                if (route.getKey().equals(EDIT) || route.getValue().equals("/history")) {
+                    assertThat(page.select("#unsaved-dialog button").eachAttr("value"))
+                            .contains("stay", "discard", "save");
+                }
+            }
+        }
+    }
+
+    @Test
+    void yearProjectsSparseMonthlyRatesWithoutRecordingMissingMonths() {
+        try (var app = start(false, "2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                        ('owner-a', '2027-11', 'food', 30000, 25000),
+                        ('owner-a', '2027-12', 'food', 30000, 27000),
+                        ('owner-b', '2027-01', 'food', 30000, 0),
+                        ('owner-b', '2027-07', 'food', 35000, 0)
+                    """).update();
+            var store = app.getBean(MonthStore.class);
+            YearMonth january = YearMonth.of(2028, 1);
+            var late = store.readYear("owner-a", 2027, january);
+            assertThat(late.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+            assertThat(late.categories()).singleElement().satisfies(category -> {
+                assertThat(category.plan()).isEqualTo(late.spendingPlan());
+                assertThat(category.actual()).isEqualTo(BigInteger.valueOf(52000));
+                assertThat(category.buffer()).isEqualTo(BigInteger.valueOf(8000));
+            });
+            assertThat(late.months().getFirst().actuals()).isEqualTo(YearReport.Actuals.ZERO);
+            assertThat(store.readYear("owner-b", 2027, january).spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
+            assertThat(jdbc.sql("SELECT count(*) FROM category_month").query(Long.class).single()).isEqualTo(4L);
+            assertThat(jdbc.sql("SELECT count(*) FROM month_actuals").query(Long.class).single()).isZero();
+        }
+    }
+
+    @Test
+    void yearUsesLatestMonthlyRateBeforeJanuaryWithoutRecordingProjections() {
+        try (var app = start(false, "2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                        ('owner-a', '2026-11', 'food', 20000, 20000),
+                        ('owner-a', '2026-12', 'food', 30000, 25000),
+                        ('owner-a', '2027-07', 'food', 35000, 27000),
+                        ('owner-b', '2026-12', 'food', 45000, 45000)
+                    """).update();
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2028, 1));
+
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
+            assertThat(report.categories()).singleElement().satisfies(category -> {
+                assertThat(category.plan()).isEqualTo(report.spendingPlan());
+                assertThat(category.actual()).isEqualTo(BigInteger.valueOf(27000));
+            });
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(13000));
+            assertThat(report.months()).filteredOn(month -> month.period().getMonthValue() != 7)
+                    .extracting(YearReport.Month::actuals).containsOnly(YearReport.Actuals.ZERO);
+            assertThat(jdbc.sql("SELECT count(*) FROM category_month").query(Long.class).single()).isEqualTo(4L);
+            assertThat(jdbc.sql("SELECT count(*) FROM month_actuals").query(Long.class).single()).isZero();
+        }
+    }
+
+    @Test
+    void upgradeKeepsAmbiguousLegacyZeroRateUntilOwnerCorrectsIt() throws Exception {
+        var december = YearMonth.of(2027, 12);
+        try (var app = startCashTest(december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("DROP TABLE category_month_inherited_plan").update();
+            seedMonth(jdbc, "2027-08", "food", 0, 500, 1);
+            seedMonth(jdbc, "2027-11", "food", 30000, 0, 0);
+            seedMonth(jdbc, "2027-12", "food", 30000, 0, 0);
+        }
+        try (var app = startCashTest(december.toString())) {
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.readYear("owner-a", 2027, december).spendingPlan()).isEqualTo(BigInteger.valueOf(60000));
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/history/2027-08").expectFirst("#history-form");
+            assertThat(form.expectFirst("#plan-food").val()).isEqualTo("0");
+            cashPost(mvc, form, Map.of("plan-food", "30000")).andExpect(status().isFound());
+        }
+        try (var app = startCashTest(december.toString())) {
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2027, december);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+            assertThat(report.categories()).singleElement().satisfies(food ->
+                    assertThat(food.actual()).isEqualTo(BigInteger.valueOf(500)));
+        }
+    }
+
+    @Test
+    void earlierHistoryDoesNotMoveReservedCategoryInception() throws Exception {
+        try (var app = startCashTest("2027-08")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 100000, '0/1', 1),
+                                                         ('owner-a', '2027-07', 100000, '0/1', 2)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-07', 'health', 'Health', 'essential', 1, 'amount', '1000', 1000)
+                    """).update();
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/history/2027-06").expectFirst("#history-form");
+            assertThat(form.expectFirst("#plan-health").val()).isEmpty();
+            cashPost(mvc, form, Map.of("amount-health", "200")).andExpect(status().isFound());
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2027, 8));
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(year.categories()).singleElement().satisfies(health -> {
+                assertThat(health.plan()).isEqualTo(year.spendingPlan());
+                assertThat(health.actual()).isEqualTo(BigInteger.valueOf(200));
+            });
+
+            form = reviewPage(mvc, "/history/2027-06").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("plan-health", "1000")).andExpect(status().isFound());
+            var updated = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2027, 8));
+            assertThat(updated.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(updated.categories()).singleElement().satisfies(health -> {
+                assertThat(health.plan()).isEqualTo(updated.spendingPlan());
+                assertThat(health.actual()).isEqualTo(BigInteger.valueOf(200));
+            });
+        }
+    }
+
+    @Test
+    void firstSettingsSaveStartsNewCategoryInItsCreationMonth() {
+        YearMonth july = YearMonth.of(2027, 7);
+        try (var app = start(false, july.toString())) {
+            var draft = new PlanDraft("100000", "fraction", "0/1", List.of(
+                    new PlanDraft.Row("", "Books", "essential", "amount", "1000")));
+            assertThat(app.getBean(PlanStore.class).save("owner-a", july, 0, PlanCalculator.evaluate(draft))).isTrue();
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2027, july);
+            assertThat(report.categories()).singleElement().satisfies(row -> {
+                assertThat(row.plan()).isEqualTo(BigInteger.valueOf(6000));
+                assertThat(row.actual()).isZero();
+                assertThat(row.buffer()).isZero();
+            });
+            assertThat(report.months().subList(0, 6)).extracting(YearReport.Month::actuals)
+                    .containsOnly(YearReport.Actuals.ZERO);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT period FROM category_month")
+                    .query(String.class).single()).isEqualTo("2027-07");
+            assertThat(jdbc.sql("SELECT count(*) FROM cash_movement").query(Long.class).single()).isZero();
+
+            var store = app.getBean(MonthStore.class);
+            var june = july.minusMonths(1);
+            var history = store.readHistory("owner-a", june);
+            String code = report.categories().getFirst().code();
+            assertThat(store.replaceHistory("owner-a", june, history, 0L, 0L,
+                    List.of(new MonthStore.HistoricalEdit(code, 1000, 200, true, true)), null)).isTrue();
+            var updated = store.readYear("owner-a", 2027, july);
+            assertThat(updated.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(updated.categories().getFirst().actual()).isEqualTo(BigInteger.valueOf(200));
+            assertThat(updated.totalBuffer()).isEqualTo(BigInteger.valueOf(800));
+        }
+    }
+
+    @Test
+    void historyFormPreservesEffectiveRateForActualOnlyEntriesAndAcceptsExplicitZero() throws Exception {
+        YearMonth july = YearMonth.of(2027, 7);
+        YearMonth october = YearMonth.of(2027, 10);
+        var draft = new PlanDraft("100000", "fraction", "0/1", List.of(
+                new PlanDraft.Row("", "Books", "essential", "amount", "1000")));
+        try (var app = start(false, july.toString())) {
+            assertThat(app.getBean(PlanStore.class).save("owner-a", july, 0, PlanCalculator.evaluate(draft))).isTrue();
+        }
+
+        try (var app = start(false, october.toString())) {
+            var owner = signedIn(app, "owner-a");
+            var store = app.getBean(MonthStore.class);
+            String code = store.readYear("owner-a", 2027, october).categories().getFirst().code();
+            String planKey = "plan-" + code;
+            String actualKey = "amount-" + code;
+            String august = "/history/2027-08";
+            var form = owner.get(august).html();
+            assertThat(form.expectFirst("#" + planKey).val()).isEmpty();
+            assertThat(owner.saveHistory(form, Map.of(actualKey, "200")).status()).isEqualTo(302);
+            var report = store.readYear("owner-a", 2027, october);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(report.categories()).singleElement().satisfies(row -> {
+                assertThat(row.plan()).isEqualTo(report.spendingPlan());
+                assertThat(row.actual()).isEqualTo(BigInteger.valueOf(200));
+            });
+
+            assertThat(owner.saveHistory(owner.get(august).html(), Map.of(planKey, "0")).status()).isEqualTo(302);
+            assertThat(owner.saveHistory(owner.get("/history/2027-09").html(),
+                    Map.of(actualKey, "100")).status()).isEqualTo(302);
+            assertThat(store.readYear("owner-a", 2027, october).spendingPlan()).isEqualTo(BigInteger.valueOf(1000));
+        }
+    }
+
+    @Test
+    void laterActualSavedBeforeHistoricalRateChangeDoesNotEndThatRate() throws Exception {
+        YearMonth september = YearMonth.of(2027, 9);
+        try (var app = start(false, september.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 100000, '0/1', 1)").update();
+            seedFoodRate(jdbc, "2027-01", 30000);
+
+            var owner = signedIn(app, "owner-a");
+            String august = "/history/2027-08";
+            String july = "/history/2027-07";
+            assertThat(owner.saveHistory(owner.get(august).html(), Map.of("amount-food", "1000")).status())
+                    .isEqualTo(302);
+            assertThat(owner.saveHistory(owner.get(july).html(), Map.of("plan-food", "35000")).status())
+                    .isEqualTo(302);
+
+            var store = app.getBean(MonthStore.class);
+            var report = store.readYear("owner-a", 2027, september);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
+            assertThat(report.categories()).singleElement().satisfies(food -> {
+                assertThat(food.plan()).isEqualTo(report.spendingPlan());
+                assertThat(food.actual()).isEqualTo(BigInteger.valueOf(1000));
+            });
+
+            var savedAugust = owner.get(august).html();
+            assertThat(savedAugust.expectFirst("#plan-food").val()).isEmpty();
+            assertThat(owner.saveHistory(savedAugust, Map.of("amount-food", "1200")).status()).isEqualTo(302);
+            assertThat(store.readYear("owner-a", 2027, september).spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
+
+            assertThat(owner.saveHistory(owner.get(august).html(), Map.of("plan-food", "0")).status())
+                    .isEqualTo(302);
+            assertThat(store.readYear("owner-a", 2027, september).spendingPlan()).isEqualTo(BigInteger.valueOf(215000));
+        }
+    }
+
+    @Test
+    void historyFormBackfillsFirstLegacyRateForEarlierActual() throws Exception {
+        YearMonth december = YearMonth.of(2027, 12);
+        try (var app = start(false, december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES ('owner-a', '2027-11', 100000, '0/1', 1)
+                    """).update();
+            seedFoodRate(jdbc, "2027-11", 30000);
+            var owner = signedIn(app, "owner-a");
+            var store = app.getBean(MonthStore.class);
+            String october = "/history/2027-10";
+            var form = owner.get(october).html();
+            assertThat(form.expectFirst("#plan-food").val()).isEmpty();
+            assertThat(owner.saveHistory(form, Map.of("amount-food", "200")).status()).isEqualTo(302);
+
+            var report = store.readYear("owner-a", 2027, december);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+            assertThat(report.categories()).singleElement().satisfies(row -> {
+                assertThat(row.plan()).isEqualTo(report.spendingPlan());
+                assertThat(row.actual()).isEqualTo(BigInteger.valueOf(200));
+                assertThat(row.buffer()).isEqualTo(BigInteger.valueOf(-200));
+            });
+            assertThat(store.read("owner-a", december.minusMonths(1)).categories()).singleElement()
+                    .satisfies(row -> assertThat(row.buffer()).isEqualTo(BigInteger.valueOf(-200)));
+
+            assertThat(owner.saveHistory(owner.get(october).html(), Map.of("plan-food", "0")).status())
+                    .isEqualTo(302);
+            assertThat(store.readYear("owner-a", 2027, december).spendingPlan())
+                    .isEqualTo(BigInteger.valueOf(60000));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void backdatedDecemberRateCarriesThroughAlreadyOpenedJanuaryAndTheFollowingYear(int correctionMonth) throws Exception {
+        var january = YearMonth.of(2028, 1);
+        var current = YearMonth.of(2028, correctionMonth);
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 32000, '0/1', 1)").update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a','2027-01','travel','Travel','discretionary',1,'fraction','1/1',30000),
+                        ('owner-a','2027-01','food','Food','essential',2,'amount','1000',1000),
+                        ('owner-a','2027-01','health','Health','essential',3,'amount','1000',1000)
+                    """).update();
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isEqualTo(BigInteger.valueOf(384000));
+            var mvc = mockMvc(app);
+            var januaryForm = reviewPage(mvc, "/months/2028-01?edit=true").expectFirst("#month-form");
+            cashPost(mvc, januaryForm, Map.of("amount-travel", "800")).andExpect(status().isFound());
+            var december = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, december, Map.of("plan-travel", "35000", "amount-travel", "24000")).andExpect(status().isFound());
+            assertThat(store.read("owner-a", january).categories()).filteredOn(r -> r.code().equals("travel"))
+                    .singleElement().satisfies(travel -> assertThat(travel.plan()).isEqualTo(35000L));
+        }
+        try (var app = startCashTest(current.toString())) {
+            var store = app.getBean(MonthStore.class);
+            var jdbc = app.getBean(JdbcClient.class);
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("amount-food", "24000", "amount-health", "0")).andExpect(status().isFound());
+            assertThat(store.readYear("owner-a", 2028, january).categories()).filteredOn(r -> r.code().equals("travel"))
+                    .singleElement().satisfies(r -> assertThat(r.plan()).isEqualTo(BigInteger.valueOf(420000)));
+            assertThat(store.read("owner-a", current).categories()).filteredOn(r -> r.code().equals("travel")).singleElement()
+                    .satisfies(travel -> {
+                        assertThat(travel.plan()).isEqualTo(35000L);
+                        assertThat(travel.buffer()).isEqualTo(BigInteger.valueOf(correctionMonth == 1 ? 11000 : 40200));
+                    });
+            assertThat(jdbc.sql("""
+                    SELECT plan, actual FROM category_month WHERE owner = 'owner-a'
+                      AND period = '2028-01' AND category = 'travel'
+                    """).query((rs, row) -> List.of(rs.getLong(1), rs.getLong(2))).single())
+                    .containsExactly(30000L, 800L);
+        }
+        try (var app = startCashTest("2029-01")) {
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2029, YearMonth.of(2029, 1));
+            assertThat(report.categories()).filteredOn(r -> r.code().equals("travel"))
+                    .singleElement().satisfies(r -> assertThat(r.plan()).isEqualTo(BigInteger.valueOf(420000)));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, none", "true, none", "true, unchanged", "true, rename"})
+    void decemberOverrideSurvivesAutomaticEssentialRateRefresh(boolean backdated, String januaryEdit) throws Exception {
+        boolean saveJanuarySettings = !januaryEdit.equals("none");
+        var january = YearMonth.of(2028, 1);
+        try (var app = startCashTest(saveJanuarySettings ? "2028-01" : "2028-02")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 30000, ?, 1)")
+                    .param(saveJanuarySettings ? "1/1" : "0/1").update();
+            seedFoodRate(jdbc, "2027-01", 30000);
+            var mvc = mockMvc(app);
+            if (backdated) {
+                seedMonth(jdbc, "2027-12", "food", 30000, 12000, 1);
+                jdbc.sql("INSERT INTO category_month_inherited_plan VALUES ('owner-a', '2027-12', 'food')")
+                        .update();
+                assertFood(reviewPage(mvc, "/months/2028-01"), "1 000", "18 000");
+                if (saveJanuarySettings) {
+                    var plans = app.getBean(PlanStore.class);
+                    var settings = plans.read("owner-a", january);
+                    var draft = settings.draft();
+                    var row = draft.rows().getFirst();
+                    String name = januaryEdit.equals("rename") ? "Groceries" : row.name();
+                    var edited = new PlanDraft.Row(row.code(), name, row.group(), row.unit(), row.value());
+                    draft = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(), List.of(edited));
+                    var save = new SettingsController.Save(january.toString(), settings.revision(), draft);
+                    mvc.perform(post("/settings").principal(() -> "owner-a")
+                            .contentType("application/json").content(JSON.writeValueAsString(save)))
+                            .andExpect(status().isNoContent());
+                    assertThat(plans.read("owner-a", january).draft().rows().getFirst().name()).isEqualTo(name);
+                }
+            } else {
+                seedMonth(jdbc, "2027-12", "food", 35000, 24000, 1);
+                assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
+            }
+            var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("plan-food", "35000", "amount-food", "24000")).andExpect(status().isFound());
+            var december = reviewPage(mvc, "/months/2027-12");
+            assertFood(december, "35 000", "0");
+            assertThat(december.expectFirst("#row-food .actual").text()).isEqualTo("24 000 ₽");
+            assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2028, january);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(report.categories()).singleElement().satisfies(food -> {
+                assertThat(food.plan()).isEqualTo(report.spendingPlan());
+                assertThat(food.actual()).isZero();
+            });
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-12");
+            assertThat(jdbc.sql("SELECT amount FROM cash_movement").query(Long.class).list())
+                    .containsExactlyElementsOf(backdated ? List.of(-12000L) : List.of());
+        }
+        if (januaryEdit.equals("rename")) {
+            try (var restarted = startCashTest(january.toString())) {
+                var food = restarted.getBean(MonthStore.class).read("owner-a", january).categories().getFirst();
+                assertThat(food.name()).isEqualTo("Groceries");
+                assertThat(food.plan()).isEqualTo(35000);
+                assertThat(food.buffer()).isEqualTo(BigInteger.valueOf(11000));
+                assertThat(food.actualRecorded()).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void historyOnlyCategoryCanBeEditedAfterOpeningTheNextYear() throws Exception {
+        try (var app = startCashTest("2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2027-11", "food", 30000, 30000, 0);
+            var mvc = mockMvc(app);
+            assertFood(reviewPage(mvc, "/months/2028-01"), "30 000", "0");
+            var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            assertThat(form.expectFirst("#plan-food").val()).isEmpty();
+            assertThat(form.expectFirst("#amount-food").val()).isEmpty();
+            cashPost(mvc, form, Map.of("plan-food", "35000", "amount-food", "24000")).andExpect(status().isFound());
+            assertFood(reviewPage(mvc, "/months/2027-12"), "35 000", "0");
+            assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2028, YearMonth.of(2028, 1));
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(year.categories()).singleElement().satisfies(food -> assertThat(food.actual()).isZero());
+            assertThat(jdbc.sql("SELECT period FROM category_month ORDER BY period").query(String.class).list())
+                    .containsExactly("2027-11", "2027-12");
+            assertThat(jdbc.sql("SELECT period, amount FROM cash_movement").query((rs, row) ->
+                    List.of(rs.getString("period"), rs.getString("amount"))).single())
+                    .containsExactly("2027-12", "-24000");
+        }
+    }
+
+    @Test
+    void editingIncomeKeepsAnUntouchedHistoryOnlyCategoryProjected() throws Exception {
+        try (var app = startCashTest("2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2027-12", "travel", 35000, 24000, 0);
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/months/2028-01?edit=true").expectFirst("#month-form");
+            assertThat(form.expectFirst("#row-travel .plan").text()).isEqualTo("35 000 ₽");
+            assertThat(form.expectFirst("#row-travel .buffer").text()).isEqualTo("11 000 ₽");
+            assertThat(form.expectFirst("#amount-travel").val()).isEmpty();
+            cashPost(mvc, form, Map.of("income", "1000")).andExpect(status().isFound());
+            assertThat(jdbc.sql("SELECT count(*) FROM category_month WHERE owner = 'owner-a' AND period = '2028-01'")
+                    .query(Integer.class).single()).isZero();
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2028, YearMonth.of(2028, 2));
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+        }
+    }
+
+    @Test
+    void sameMonthSettingsPreserveExplicitRatesAndTheHistoryForm() throws Exception {
+        var january = YearMonth.of(2028, 1);
+        try (var app = startCashTest("2028-02")) {
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                        ('owner-a', '2028-01', 'food', 0, 2300), ('owner-a', '2028-01', 'health', 1000, 100)
+                    """).update();
+            var settings = new PlanDraft("100000", "fraction", "0/1", List.of(
+                    new PlanDraft.Row("food", "Food", "essential", "amount", "30000"),
+                    new PlanDraft.Row("health", "Health", "essential", "amount", "2000")));
+            assertThat(app.getBean(PlanStore.class).save("owner-a", january, 0,
+                    PlanCalculator.evaluate(settings))).isTrue();
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2028, january.plusMonths(1));
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(12000));
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/history/2028-01").expectFirst("#history-form");
+            assertThat(form.expectFirst("#plan-food").val()).isEqualTo("0");
+            assertThat(form.expectFirst("#plan-health").val().replace("\u00a0", "")).isEqualTo("1000");
+            assertThat(form.expectFirst("#amount-food").val().replace("\u00a0", "")).isEqualTo("2300");
+        }
+    }
+
+    @Test
+    void savingDecemberSettingsPreservesLaterExplicitLegacyRates() {
+        var december = YearMonth.of(2027, 12);
+        try (var app = start(false, december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2028-01", "food", 0, 2300, 0);
+            seedMonth(jdbc, "2028-07", "food", 1000, 100, 0);
+            var settings = new PlanDraft("100000", "fraction", "0/1", List.of(
+                    new PlanDraft.Row("food", "Food", "essential", "amount", "30000")));
+            assertThat(app.getBean(PlanStore.class).save("owner-a", december, 0,
+                    PlanCalculator.evaluate(settings))).isTrue();
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2028, december);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(year.categories()).singleElement().satisfies(food ->
+                    assertThat(food.actual()).isEqualTo(BigInteger.valueOf(2400)));
+        }
+    }
+
+    @Test
+    void januaryRolloverAndHistoryCorrectionPreserveExplicitLegacyZero() throws Exception {
+        YearMonth january = YearMonth.of(2028, 1);
+        try (var app = start(false, january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-12', 100000, '0/1', 1)").update();
+            seedFoodRate(jdbc, "2027-12", 30000);
+            seedMonth(jdbc, "2027-12", "food", 30000, 120000, 0);
+            seedMonth(jdbc, "2028-01", "food", 0, 2300, 0);
+
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isZero();
+
+            var owner = signedIn(app, "owner-a");
+            String december = "/history/2027-12";
+            assertThat(owner.saveHistory(owner.get(december).html(), Map.of("amount-food", "144000")).status())
+                    .isEqualTo(302);
+            assertThat(app.getBean(PlanStore.class).read("owner-a", january).draft().rows())
+                    .singleElement().satisfies(food -> assertThat(food.value()).isEqualTo("12000"));
+
+            var report = store.readYear("owner-a", 2028, january);
+            assertThat(report.categories()).singleElement().satisfies(food -> {
+                assertThat(food.plan()).isZero();
+                assertThat(food.actual()).isEqualTo(BigInteger.valueOf(2300));
+            });
+            assertThat(report.spendingPlan()).isZero();
+            assertThat(jdbc.sql("""
+                    SELECT plan, actual FROM category_month
+                     WHERE owner = 'owner-a' AND period = '2028-01' AND category = 'food'
+                    """).query((rs, i) -> List.of(rs.getLong(1), rs.getLong(2))).single())
+                    .containsExactly(0L, 2300L);
+        }
+    }
+
+    @Test
+    void laterSettingsCannotEraseAnEarlierLegacyPlan() {
+        try (var app = start(false, "2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2027-11", "food", 30000, 100, 0);
+            seedMonth(jdbc, "2027-12", "food", 30000, 150, 0);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES
+                      ('owner-a', '2027-05', 100000, '0/1', 1), ('owner-a', '2028-01', 100000, '0/1', 2)
+                    """).update();
+            seedFoodRate(jdbc, "2028-01", 32000);
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2028, 1));
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+        }
+    }
+
+    @Test
+    void projectsRatesThroughTheLastSupportedDecember() {
+        try (var app = start(false, "2027-03")) {
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual)
+                    VALUES ('owner-a', '9999-11', 'food', 30000, 0), ('owner-a', '9999-12', 'food', 35000, 0)
+                    """).update();
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 9999, YearMonth.of(2027, 3));
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(365000));
+        }
+    }
+
+    @Test
+    void historicalRateSupersedesOlderSettingsUntilTheNextDatedRate() throws Exception {
+        try (var app = startCashTest("2027-08")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 100000, '0/1', 1)
+                    """).update();
+            seedFoodRate(jdbc, "2027-01", 30000);
+            seedMonth(jdbc, "2027-07", "food", 35000, 27000, 0);
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2027, 12));
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
+
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/months/2027-08?edit=true");
+            var fields = monthFields(form);
+            fields.put("amount-food", "1000");
+            var request = post("/months/2027-08").principal(() -> "owner-a");
+            fields.forEach(request::param);
+            mvc.perform(request).andExpect(status().isFound());
+            assertThat(jdbc.sql("SELECT plan FROM category_month WHERE owner = 'owner-a' AND period = '2027-08'")
+                    .query(Long.class).single()).isEqualTo(35000L);
+            assertThat(app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2027, 8)).spendingPlan())
+                    .isEqualTo(BigInteger.valueOf(390000));
+        }
+    }
+
+    @Test
+    void monthlyCategoryRateContinuesAcrossAnotherCategorySettingsAndJanuary() {
+        YearMonth december = YearMonth.of(2027, 12);
+        try (var app = start(false, december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2027-11", "food", 30000, 24000, 0);
+            var draft = new PlanDraft("100000", "fraction", "0/1", List.of(
+                    new PlanDraft.Row("", "Books", "essential", "amount", "1000")));
+            assertThat(app.getBean(PlanStore.class).save("owner-a", december, 0, PlanCalculator.evaluate(draft))).isTrue();
+            var store = app.getBean(MonthStore.class);
+            var year = store.readYear("owner-a", 2027, december);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(361000));
+            assertThat(year.categories()).filteredOn(row -> row.code().equals("food")).singleElement()
+                    .satisfies(food -> assertThat(food.plan()).isEqualTo(BigInteger.valueOf(360000)));
+            var next = store.readYear("owner-a", 2028, december.plusMonths(1));
+            assertThat(next.spendingPlan()).isEqualTo(BigInteger.valueOf(372000));
+            assertThat(jdbc.sql("SELECT count(*) FROM category_month").query(Integer.class).single()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void januaryCopyPreservesLaterHistoricalRateForTheSameCategory() {
+        YearMonth january = YearMonth.of(2028, 1);
+        YearMonth february = january.plusMonths(1);
+        try (var app = start(false, february.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 30000, '0/1', 1)").update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
+                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
+
+            var store = app.getBean(MonthStore.class);
+            var report = store.readYear("owner-a", 2028, january);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(report.categories()).singleElement().satisfies(leisure -> {
+                assertThat(leisure.plan()).isEqualTo(report.spendingPlan());
+                assertThat(leisure.actual()).isZero();
+            });
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(35000 - 24000));
+            assertThat(jdbc.sql("SELECT count(*) FROM category_month").query(Integer.class).single()).isEqualTo(1);
+
+            var plans = app.getBean(PlanStore.class);
+            var settings = plans.read("owner-a", january);
+            assertThat(plans.save("owner-a", january, settings.revision(),
+                    PlanCalculator.evaluate(settings.draft()))).isTrue();
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(35000));
+            var afterSave = store.readYear("owner-a", 2028, february);
+            assertThat(afterSave.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(afterSave.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(store.read("owner-a", february).categories()).singleElement()
+                    .satisfies(leisure -> assertThat(leisure.buffer()).isEqualTo(BigInteger.valueOf(11000)));
+
+            settings = plans.read("owner-a", january);
+            var draft = settings.draft();
+            var fixed = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(),
+                    List.of(new PlanDraft.Row("leisure", "Leisure", "essential", "amount", "30000")));
+            var fixedPlan = PlanCalculator.evaluate(fixed);
+            assertThat(fixedPlan.error()).isNull();
+            assertThat(plans.save("owner-a", january, settings.revision(), fixedPlan)).isTrue();
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(30000));
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+
+            settings = plans.read("owner-a", january);
+            draft = settings.draft();
+            var changed = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(),
+                    List.of(draft.rows().getFirst().withValue("amount", "28000")));
+            assertThat(plans.save("owner-a", january, settings.revision(), PlanCalculator.evaluate(changed))).isTrue();
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(28000));
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan())
+                    .isEqualTo(BigInteger.valueOf(336000));
+        }
+    }
+
+    @Test
+    void firstKnownRateProjectsBackToRecordedCategoryStart() {
+        var december = YearMonth.of(2027, 12);
+        try (var app = startCashTest(december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO category_plan_inception VALUES ('owner-a', 'health', '2027-07')").update();
+            seedMonth(jdbc, "2027-11", "health", 1000, 250, 1);
+
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, december);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(year.categories()).singleElement().satisfies(row -> {
+                assertThat(row.plan()).isEqualTo(year.spendingPlan());
+                assertThat(row.actual()).isEqualTo(BigInteger.valueOf(250));
+            });
+            assertThat(year.totalBuffer()).isEqualTo(BigInteger.valueOf(750));
+            assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-11");
+        }
+    }
+
+    @Test
+    void februarySettingsChangePreservesAnotherCategoryInheritedRate() {
+        YearMonth february = YearMonth.of(2028, 2);
+        try (var app = start(false, february.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 31000, '0/1', 1)").update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
+                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 2, 'annual', '12000', 1000)
+                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
+
+            var plans = app.getBean(PlanStore.class);
+            var settings = plans.read("owner-a", february);
+            var draft = settings.draft();
+            var changed = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(),
+                    draft.rows().stream().map(row -> row.code().equals("food")
+                            ? row.withValue("annual", "12001") : row).toList());
+            var preview = PlanCalculator.evaluate(changed);
+            assertThat(preview.error()).isNull();
+            assertThat(plans.save("owner-a", february, settings.revision(), preview)).isTrue();
+
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", february).categories()).filteredOn(row -> row.code().equals("leisure"))
+                    .singleElement().satisfies(leisure -> {
+                        assertThat(leisure.plan()).isEqualTo(35000);
+                        assertThat(leisure.actualRecorded()).isFalse();
+                        assertThat(leisure.buffer()).isEqualTo(BigInteger.valueOf(11000));
+                    });
+            var report = store.readYear("owner-a", 2028, february);
+            assertThat(report.categories()).filteredOn(row -> row.code().equals("leisure")).singleElement()
+                    .satisfies(leisure -> assertThat(leisure.plan()).isEqualTo(BigInteger.valueOf(420000)));
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(432000));
+            assertThat(jdbc.sql("SELECT period FROM category_month WHERE owner = 'owner-a' AND category = 'leisure'")
+                    .query(String.class).list()).containsExactly("2027-12");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3, 4})
+    void legacyJanuarySavesPreserveStoredRateUntilCorrectedInHistory(int januaryRevision) throws Exception {
+        YearMonth january = YearMonth.of(2028, 1);
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES
+                        ('owner-a', '2027-01', 30000, '0/1', 1),
+                        ('owner-a', '2028-01', 30000, '0/1', ?)
+                    """).param(januaryRevision).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
+                        ('owner-a', '2028-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
+                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
+            seedMonth(jdbc, "2028-01", "leisure", 30000, 0, 0);
+
+            jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+        }
+        var february = january.plusMonths(1);
+        try (var app = startCashTest(february.toString())) {
+            assertLegacyJanuaryRate(app.getBean(MonthStore.class), january, february);
+        }
+        try (var app = startCashTest(february.toString())) {
+            assertLegacyJanuaryRate(app.getBean(MonthStore.class), january, february);
+            assertThat(app.getBean(JdbcClient.class).sql("SELECT actual FROM category_month WHERE owner = 'owner-a' ORDER BY period")
+                    .query(Long.class).list()).containsExactly(24000L, 0L);
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/history/2028-01").expectFirst("#history-form");
+            assertThat(form.expectFirst("#plan-leisure").val().replace("\u00a0", "")).isEqualTo("30000");
+            assertThat(form.expectFirst("#amount-leisure").val()).isEmpty();
+            cashPost(mvc, form, Map.of("plan-leisure", "35000")).andExpect(status().isFound());
+        }
+        try (var app = startCashTest(february.toString())) {
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(35000));
+            assertThat(store.readYear("owner-a", 2028, february).spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT actual FROM category_month WHERE owner = 'owner-a' ORDER BY period")
+                    .query(Long.class).list()).containsExactly(24000L, 0L);
+            assertThat(store.read("owner-a", january).categories()).singleElement()
+                    .satisfies(row -> assertThat(row.actualRecorded()).isFalse());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void backdatedDecemberOverrideReplacesRecalculatedLegacyJanuaryRateAfterUpgrade(boolean hasSnapshotMarkers) throws Exception {
+        var january = YearMonth.of(2028, 1);
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES
+                        ('owner-a', '2027-01', 30000, '0/1', 1),
+                        ('owner-a', '2028-01', 30000, '0/1', 2)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000),
+                        ('owner-a', '2028-01', 'food', 'Food', 'essential', 1, 'amount', '1000', 1000)
+                    """).update();
+            seedMonth(jdbc, "2027-12", "food", 30000, 12000, 1);
+            jdbc.sql("DROP TABLE planning_automatic_category_rate").update();
+            if (hasSnapshotMarkers) {
+                jdbc.sql("CREATE TABLE planning_automatic_rollover (owner TEXT, since TEXT, PRIMARY KEY (owner, since))").update();
+                jdbc.sql("INSERT INTO planning_automatic_rollover VALUES ('owner-a', '2028-01')").update();
+            } else {
+                jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+            }
+        }
+        try (var app = startCashTest(january.toString())) {
+            var mvc = mockMvc(app);
+            assertFood(reviewPage(mvc, "/months/2028-01"), "1 000", "18 000");
+
+            var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("plan-food", "35000", "amount-food", "24000")).andExpect(status().isFound());
+
+            assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2028, january);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(report.categories()).singleElement().satisfies(food -> {
+                assertThat(food.plan()).isEqualTo(report.spendingPlan());
+                assertThat(food.actual()).isZero();
+            });
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT period FROM category_month WHERE owner = 'owner-a'")
+                    .query(String.class).single()).isEqualTo("2027-12");
+            assertThat(jdbc.sql("SELECT amount FROM cash_movement WHERE owner = 'owner-a'")
+                    .query(Long.class).single()).isEqualTo(-12000L);
+        }
+    }
+
+    @Test
+    void untouchedLegacyJanuaryCopyUsesDecemberOverride() throws Exception {
+        YearMonth january = YearMonth.of(2028, 1);
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES
+                        ('owner-a', '2027-01', 30000, '0/1', 1),
+                        ('owner-a', '2028-01', 30000, '0/1', 2)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
+                        ('owner-a', '2028-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
+                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
+
+            jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+        }
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(35000));
+            var year = store.readYear("owner-a", 2028, january);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(year.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-12");
+            var mvc = mockMvc(app);
+            var form = reviewPage(mvc, "/months/2028-01?edit=true").expectFirst("#month-form");
+            cashPost(mvc, form, Map.of("amount-leisure", "800")).andExpect(status().isFound());
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+
+            jdbc.sql("DELETE FROM category_month WHERE owner = 'owner-a' AND period = '2028-01'").update();
+
+            seedMonth(jdbc, "2028-01", "leisure", 0, 0, 0);
+            assertThat(store.read("owner-a", january).totalPlan()).isZero();
+            assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isZero();
+        }
+    }
+
+    @Test
+    void januaryReportShowsHistoryOnlyCategoryWithoutRecordingTheProjection() {
+        YearMonth january = YearMonth.of(2028, 1);
+        try (var app = start(false, january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            seedMonth(jdbc, "2027-12", "food", 35000, 24000, 0);
+
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", january).categories()).singleElement().satisfies(food -> {
+                assertThat(food.code()).isEqualTo("food");
+                assertThat(food.plan()).isEqualTo(35000);
+                assertThat(food.actual()).isZero();
+                assertThat(food.actualRecorded()).isFalse();
+                assertThat(food.buffer()).isEqualTo(BigInteger.valueOf(11000));
+            });
+            var year = store.readYear("owner-a", 2028, january);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(year.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-12");
+            for (String table : List.of("month_actuals", "planning_category", "cash_movement")) {
+                assertThat(jdbc.sql("SELECT count(*) FROM " + table).query(Integer.class).single()).isZero();
+            }
+        }
+    }
+
+    @Test
+    void yearUsesEffectiveSettingsAndRespectsCategoryInception() {
+        try (var app = start(false, "2028-01")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings (owner, since, income, target, revision) VALUES
+                        ('owner-a', '2027-03', 100000, '2/5', 1),
+                        ('owner-a', '2027-07', 100000, '2/5', 2)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category (owner, since, category, name, kind, addition_order, unit, value, plan)
+                    VALUES
+                        ('owner-a', '2027-03', 'food', 'Продукты', 'essential', 1, 'amount', '30000', 30000),
+                        ('owner-a', '2027-07', 'food', 'Продукты', 'essential', 1, 'amount', '35000', 35000),
+                        ('owner-a', '2027-07', 'health', 'Здоровье', 'essential', 2, 'amount', '1000', 1000)
+                    """).update();
+            var store = app.getBean(MonthStore.class);
+            YearMonth january = YearMonth.of(2028, 1);
+            var previous = store.readYear("owner-a", 2027, january);
+            assertThat(previous.categories()).extracting(YearReport.Category::plan)
+                    .containsExactly(BigInteger.valueOf(390000), BigInteger.valueOf(6000));
+            assertThat(previous.spendingPlan()).isEqualTo(BigInteger.valueOf(396000));
+            var rollover = store.readYear("owner-a", 2028, january);
+            assertThat(rollover.spendingPlan()).isEqualTo(BigInteger.valueOf(432000));
+            assertThat(rollover.totalBuffer()).isZero();
+        }
+    }
+
+    private static void seedMonth(JdbcClient jdbc, String period, String category, long plan, long actual, int revision) {
+        jdbc.sql("INSERT INTO category_month (owner, period, category, plan, actual, revision) VALUES ('owner-a', ?, ?, ?, ?, ?)")
+                .params(period, category, plan, actual, revision).update();
+    }
+
+    private static void seedFoodRate(JdbcClient jdbc, String period, long amount) {
+        jdbc.sql("""
+                INSERT INTO planning_category VALUES ('owner-a', ?, 'food', 'Food', 'essential', 1, 'amount', ?, ?)
+                """).params(period, Long.toString(amount), amount).update();
+    }
+
+    private static void assertLegacyJanuaryRate(MonthStore store, YearMonth january, YearMonth february) {
+        assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(30000));
+        var report = store.readYear("owner-a", january.getYear(), february);
+        assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+        assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(41000));
+    }
+
+    private static MockMvc mockMvc(ConfigurableApplicationContext app) {
+        return MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+    }
+
+    @Test
+    void pastYearEndsInDecemberAndJanuaryUsesThePreviousTwelveMonths() throws Exception {
+        try (var app = startReportTest("demo", "2028-01")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            mvc.perform(get("/years").param("year", "2027")).andExpect(status().isFound());
+            mvc.perform(get("/years/0").principal(() -> "owner-a")).andExpect(status().isBadRequest());
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                        ('owner-a', '2027-04', 'health', 0, 0),
+                        ('owner-a', '2027-04', 'travel', 0, 0)
+                    """).update();
+            Document previous = reviewPage(mvc, "/years/2027");
+            assertThat(previous.expectFirst("#average-period").text()).isEqualTo("Январь 2027 — Декабрь 2027");
             assertThat(previous.expectFirst("#year-spending").text()).isEqualTo("131 000 ₽");
-            assertThat(previous.select("#average-income, #average-spending, #average-contributions").eachText())
-                    .containsExactly("20 833 ₽", "10 917 ₽", "7 500 ₽");
+            assertThat(previous.select("#average-income .average, #average-spending .average, #average-contributions .average").eachText())
+                    .containsExactly("83 333 ₽", "43 667 ₽", "30 000 ₽");
             assertThat(previous.expectFirst("#buffer-cutoff").text()).contains("1 января 2028 года");
             assertThat(previous.expectFirst("#year-buffer").text()).isEqualTo("35 000 ₽");
             assertThat(previous.expectFirst("#row-food .buffer").text()).isEqualTo("16 000 ₽");
 
-            Document january = owner.get("/years/2028").html();
-            assertThat(january.expectFirst("#average-period").text()).isEqualTo("Нет завершённых месяцев");
-            assertThat(january.select("#average-income, #average-spending, #average-contributions")).isEmpty();
-            assertThat(january.expectFirst("#row-food .average").text()).isEqualTo("—");
+            assertThat(previous.expectFirst("#row-health [data-label=Среднее]").text()).isEqualTo("1 000 ₽ 3 из 12 мес.");
+            assertThat(previous.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("3 667 ₽ 3 из 12 мес.");
+
+            Document january = reviewPage(mvc, "/years/2028");
+            assertThat(january.expectFirst("#average-period").text()).isEqualTo(previous.expectFirst("#average-period").text());
+            assertThat(january.expectFirst("#average-spending").text()).isEqualTo("43 667 ₽ 3 из 12 мес.");
+            assertThat(january.expectFirst("#row-food .average").text()).isEqualTo("18 000 ₽");
             assertThat(january.expectFirst("#year-buffer").text()).isEqualTo("35 000 ₽");
+        }
+    }
+
+    @Test
+    void historicalAveragesKeepDecemberCutoffAfterJanuary() throws Exception {
+        try (var app = startReportTest("demo", "2028-02")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO month_actuals (owner, period, income, contributions, revision)
+                    VALUES ('owner-a', '2028-01', 900000, 90000, 1)
+                    """).update();
+
+            Document current = reviewPage(mvc, "/years/2028");
+            assertThat(current.expectFirst("#average-period").text()).isEqualTo("Февраль 2027 — Январь 2028");
+            assertThat(current.expectFirst("#average-income").text()).isEqualTo("350 667 ₽ 3 из 12 мес.");
+
+            Document previous = reviewPage(mvc, "/years/2027");
+            assertThat(previous.expectFirst("#average-period").text()).isEqualTo("Январь 2027 — Декабрь 2027");
+            assertThat(previous.expectFirst("#average-income").text()).isEqualTo("83 333 ₽ 3 из 12 мес.");
+            assertThat(previous.expectFirst("#average-contributions").text()).isEqualTo("30 000 ₽ 3 из 12 мес.");
+        }
+    }
+
+    @Test
+    void staleMonthTabKeepsItsDraftAfterAnotherTabRecordsZero() throws Exception {
+        try (var app = startReportTest("fixture", "2027-03")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var first = reviewPage(mvc, EDIT).expectFirst("#month-form");
+            var second = reviewPage(mvc, EDIT).expectFirst("#month-form");
+            assertThat(second.expectFirst("#income").val()).isEmpty();
+            cashPost(mvc, first, Map.of("income", "0")).andExpect(status().isFound());
+
+            var response = cashPost(mvc, second, Map.of("contributions", "123"))
+                    .andExpect(status().isConflict()).andReturn().getResponse();
+            var conflict = Jsoup.parse(response.getContentAsString(StandardCharsets.UTF_8));
+            assertThat(conflict.expectFirst("#income").val()).isEmpty();
+            assertThat(conflict.expectFirst("#contributions").val()).isEqualTo("123");
+            assertThat(revision(conflict)).isNotEqualTo(second.expectFirst("input[name=revision]").val())
+                    .isEqualTo(revision(reviewPage(mvc, EDIT)));
+        }
+    }
+
+    @Test
+    void historyAndReportUseTheMoscowMonthAtRollover() throws Exception {
+        // At 21:30 UTC on November 30, Moscow has already reached December 1.
+        var rollover = reportTest("fixture").initializers(context -> {
+            var web = (GenericWebApplicationContext) context;
+            web.registerBean("rolloverPeriod", BudgetPeriod.class, () -> new BudgetPeriod("2026-11") {
+                @Override
+                YearMonth currentInMoscow() {
+                    return YearMonth.from(todayInMoscow());
+                }
+
+                @Override
+                LocalDate todayInMoscow() {
+                    return LocalDate.of(2026, 12, 1);
+                }
+            }, definition -> definition.setPrimary(true));
+        });
+        try (var app = startReportTest(rollover, "2026-11")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var selection = mvc.perform(get("/history").principal(() -> "owner-a"))
+                    .andExpect(status().isFound()).andReturn().getResponse();
+            assertThat(selection.getRedirectedUrl()).isEqualTo("/history/2026-11");
+            var form = reviewPage(mvc, "/history/2026-11").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("income", "30000")).andExpect(status().isFound());
+            var report = reviewPage(mvc, "/years/2026");
+            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Декабрь 2025 — Ноябрь 2026");
+            assertThat(report.expectFirst("#average-income").text()).isEqualTo("30 000 ₽ 1 из 12 мес.");
+            mvc.perform(get("/history/2026-12").principal(() -> "owner-a")).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void legacyDemoKeepsUnprovenZeroesMissingUntilConfirmedInHistory() throws Exception {
+        var source = new DriverManagerDataSource(reportDatabaseUrl());
+        var schema = new ClassPathResource("sql/init/schema.sql").getContentAsString(StandardCharsets.UTF_8);
+        // The original catalogue and actuals tables precede the recording table.
+        var legacySchema = schema.substring(0, schema.indexOf("CREATE TABLE IF NOT EXISTS month_figure_recording"));
+        new ResourceDatabasePopulator(new ByteArrayResource(legacySchema.getBytes(StandardCharsets.UTF_8)))
+                .execute(source);
+        var jdbc = JdbcClient.create(source);
+        jdbc.sql("""
+                INSERT INTO month_actuals (owner, period, income, contributions, revision) VALUES
+                    ('owner-a', '2027-02', 0, 0, 1),
+                    ('owner-a', '2027-03', 0, 0, 2)
+                """).update();
+        jdbc.sql("""
+                WITH RECURSIVE months(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM months WHERE n < 11)
+                INSERT INTO category_month (owner, period, category, plan, actual)
+                SELECT 'owner-a', printf('2026-%02d', n), 'food', 24000, 24000 FROM months
+                UNION ALL
+                SELECT 'owner-a', printf('2026-%02d', n), 'housing', 12000, 12000 FROM months
+                """).update();
+        jdbc.sql("""
+                INSERT INTO category_month (owner, period, category, plan, actual) VALUES
+                    ('owner-a', '2026-11', 'travel', 8000, 0),
+                    ('owner-a', '2026-12', 'food', 22000, 25000),
+                    ('owner-a', '2026-12', 'housing', 12000, 24000),
+                    ('owner-a', '2027-01', 'housing', 13000, 12000),
+                    ('owner-a', '2027-01', 'food', 24000, 25000),
+                    ('owner-a', '2027-01', 'health', 3000, 1000),
+                    ('owner-a', '2027-01', 'leisure', 12000, 10000),
+                    ('owner-a', '2027-01', 'travel', 8000, 5000),
+                    ('owner-a', '2027-02', 'housing', 13000, 13000),
+                    ('owner-a', '2027-02', 'food', 24000, 23000),
+                    ('owner-a', '2027-02', 'health', 3000, 2000),
+                    ('owner-a', '2027-02', 'leisure', 12000, 14000),
+                    ('owner-a', '2027-02', 'travel', 8000, 6000),
+                    ('owner-a', '2027-03', 'housing', 13000, 13000),
+                    ('owner-a', '2027-03', 'food', 24000, 6000),
+                    ('owner-a', '2027-03', 'health', 3000, 0),
+                    ('owner-a', '2027-03', 'leisure', 12000, 1000),
+                    ('owner-a', '2027-03', 'travel', 8000, 0),
+                    ('owner-b', '2026-12', 'food', 22000, 24000),
+                    ('owner-b', '2026-12', 'housing', 12000, 24000),
+                    ('owner-b', '2027-03', 'health', 3000, 0),
+                    ('owner-b', '2027-03', 'travel', 8000, 0)
+                """).update();
+        try (var app = startReportTest("demo", "2027-04")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var report = reviewPage(mvc, "/years/2027");
+            assertThat(report.select("#average-income, #average-contributions").eachText())
+                    .containsExactly("Нет данных 0 из 12 мес.", "Нет данных 0 из 12 мес.");
+            assertThat(report.expectFirst("#row-health [data-label=Среднее]").text()).isEqualTo("1 500 ₽ 2 из 12 мес.");
+            assertThat(report.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("5 500 ₽ 2 из 12 мес.");
+            var form = reviewPage(mvc, "/history/2027-03").expectFirst("#history-form");
+            assertThat(form.expectFirst("#income").val()).isEmpty();
+            assertThat(form.expectFirst("#contributions").val()).isEmpty();
+            assertThat(form.expectFirst("#amount-health").val()).isEmpty();
+            assertThat(form.expectFirst("#amount-travel").val()).isEmpty();
+            cashPost(mvc, form, Map.of("income", "0", "contributions", "0", "amount-health", "0", "amount-travel", "0"))
+                    .andExpect(status().isFound());
+        }
+        try (var app = startReportTest("demo", "2027-04")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var report = reviewPage(mvc, "/years/2027");
+            assertThat(report.select("#average-income, #average-contributions").eachText())
+                    .containsExactly("0 ₽ 1 из 12 мес.", "0 ₽ 1 из 12 мес.");
+            assertThat(report.expectFirst("#row-health [data-label=Среднее]").text()).isEqualTo("1 000 ₽ 3 из 12 мес.");
+            assertThat(report.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("3 667 ₽ 3 из 12 мес.");
+            var unseededReport = Jsoup.parse(mvc.perform(get("/years/2027").principal(() -> "owner-b"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(unseededReport.expectFirst("#row-health [data-label=Среднее]").text())
+                    .isEqualTo("Нет данных 0 из 12 мес.");
+            assertThat(unseededReport.expectFirst("#row-travel [data-label=Среднее]").text())
+                    .isEqualTo("Нет данных 0 из 12 мес.");
+        }
+    }
+
+    @Test
+    void freshDemoIncludesBothRecordedMarchZeroes() throws Exception {
+        try (var app = startReportTest("demo", "2027-04")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var report = reviewPage(mvc, "/years/2027");
+            assertThat(report.select("#average-income, #average-contributions").eachText())
+                    .containsExactly("83 333 ₽ 3 из 12 мес.", "30 000 ₽ 3 из 12 мес.");
+            assertThat(report.expectFirst("#row-health [data-label=Среднее]").text()).isEqualTo("1 000 ₽ 3 из 12 мес.");
+            assertThat(report.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("3 667 ₽ 3 из 12 мес.");
+        }
+    }
+
+    @Test
+    void rollingPeriodLinksExactlyTheMonthsWithRecordedActuals() throws Exception {
+        try (var app = startReportTest("fixture", "2026-11")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO month_actuals (owner, period, income, contributions, revision) VALUES
+                        ('owner-a', '2025-12', 30000, 0, 1),
+                        ('owner-a', '2026-02', 0, 5000, 1)
+                    """).update();
+            seedMonth(jdbc, "2026-03", "food", 0, 4000, 1);
+
+            Document report = reviewPage(mvc, "/years/2026");
+            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Ноябрь 2025 — Октябрь 2026");
+            assertThat(report.select("#average-months a").eachAttr("href"))
+                    .containsExactly("/months/2025-12", "/months/2026-02", "/months/2026-03");
+        }
+    }
+
+    @Test
+    void rollingAveragesIncludeRecordedZeroesAndExcludeGapsAndLegacyDefaults() throws Exception {
+        try (var app = startReportTest("fixture", "2026-11")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO month_actuals (owner, period, income, contributions, revision) VALUES
+                        ('owner-a', '2025-10', 90000, 9000, 1),
+                        ('owner-a', '2025-11', 30000, 3000, 1),
+                        ('owner-a', '2026-02', 0, 0, 1),
+                        ('owner-a', '2026-05', 50000, 5000, 1),
+                        ('owner-a', '2026-06', 0, 0, 2),
+                        ('owner-a', '2026-10', 40000, 4000, 1),
+                        ('owner-a', '2026-11', 90000, 9000, 1),
+                        ('owner-b', '2026-08', 90000, 9000, 1)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual, revision) VALUES
+                        ('owner-a', '2025-11', 'food', 0, 30000, 0),
+                        ('owner-a', '2026-02', 'food', 0, 0, 0),
+                        ('owner-a', '2026-05', 'food', 0, 50000, 1),
+                        ('owner-a', '2026-06', 'food', 10000, 0, 0),
+                        ('owner-a', '2026-06', 'travel', 10000, 0, 0),
+                        ('owner-a', '2026-07', 'food', 9000, 0, 0),
+                        ('owner-a', '2026-10', 'food', 0, 40000, 1),
+                        ('owner-a', '2026-10', 'health', 0, 0, 1),
+                        ('owner-a', '2026-11', 'food', 0, 90000, 1)
+                    """).update();
+
+            Document history = reviewPage(mvc, "/history/2026-02");
+            assertThat(history.expectFirst("#amount-food").val()).isEmpty();
+            mvc.perform(post("/history/2026-02").principal(() -> "owner-a")
+                    .param("revision", revision(history))
+                    .param("planRevision", history.expectFirst("input[name=planRevision]").val())
+                    .param("income", "0").param("contributions", "0")
+                    .param("plan-food", "0").param("amount-food", "0"))
+                    .andExpect(status().isFound());
+
+            Document report = reviewPage(mvc, "/years/2026");
+            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Ноябрь 2025 — Октябрь 2026");
+            assertThat(report.expectFirst("#average-income").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(report.expectFirst("#average-spending").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(report.expectFirst("#average-contributions").text()).isEqualTo("3 000 ₽ 4 из 12 мес.");
+            assertThat(report.expectFirst("#row-food [data-label=Среднее]").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(report.expectFirst("#row-health [data-label=Среднее]").text()).isEqualTo("0 ₽ 1 из 12 мес.");
+
+            assertThat(report.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("Нет данных 0 из 12 мес.");
+
+            Document month = reviewPage(mvc, "/months/2026-06?edit=true");
+            assertThat(month.expectFirst("#amount-travel").val()).isEmpty();
+            var fields = monthFields(month);
+            assertThat(fields).containsEntry("income", "").containsEntry("contributions", "");
+            fields.put("amount-travel", "0");
+            var request = post("/months/2026-06").principal(() -> "owner-a");
+            fields.forEach(request::param);
+            mvc.perform(request).andExpect(status().isFound());
+            Document updated = reviewPage(mvc, "/years/2026");
+            assertThat(updated.expectFirst("#row-travel [data-label=Среднее]").text()).isEqualTo("0 ₽ 1 из 12 мес.");
+            assertThat(updated.expectFirst("#row-food [data-label=Среднее]").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(updated.expectFirst("#average-spending").text()).isEqualTo("24 000 ₽ 5 из 12 мес.");
+
+            assertThat(updated.expectFirst("#average-income").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(updated.expectFirst("#average-contributions").text()).isEqualTo("3 000 ₽ 4 из 12 мес.");
+
+            Document planOnly = reviewPage(mvc, "/history/2026-07");
+            assertThat(planOnly.expectFirst("#income").val()).isEmpty();
+            assertThat(planOnly.expectFirst("#contributions").val()).isEmpty();
+            mvc.perform(post("/history/2026-07").principal(() -> "owner-a")
+                    .param("revision", revision(planOnly))
+                    .param("planRevision", planOnly.expectFirst("input[name=planRevision]").val())
+                    .param("income", "").param("contributions", "").param("plan-food", "10000"))
+                    .andExpect(status().isFound());
+            assertThat(reviewPage(mvc, "/history/2026-07").expectFirst("#plan-food").val()).isEqualTo("10 000");
+            assertThat(reviewPage(mvc, "/investments/2026-07").expectFirst("#budget-contributions").text())
+                    .isEqualTo("Нет записи в бюджете");
+            updated = reviewPage(mvc, "/years/2026");
+            assertThat(updated.expectFirst("#average-income").text()).isEqualTo("30 000 ₽ 4 из 12 мес.");
+            assertThat(updated.expectFirst("#average-contributions").text()).isEqualTo("3 000 ₽ 4 из 12 мес.");
+            assertThat(updated.expectFirst("#average-spending").text()).isEqualTo("24 000 ₽ 5 из 12 мес.");
+
+            month = reviewPage(mvc, "/months/2026-06?edit=true");
+            fields = monthFields(month);
+            fields.put("income", "0");
+            var zeroIncome = post("/months/2026-06").principal(() -> "owner-a");
+            fields.forEach(zeroIncome::param);
+            mvc.perform(zeroIncome).andExpect(status().isFound());
+            updated = reviewPage(mvc, "/years/2026");
+            assertThat(updated.expectFirst("#average-income").text()).isEqualTo("24 000 ₽ 5 из 12 мес.");
+            assertThat(updated.expectFirst("#average-contributions").text()).isEqualTo("3 000 ₽ 4 из 12 мес.");
+
+            planOnly = reviewPage(mvc, "/history/2026-07");
+            mvc.perform(post("/history/2026-07").principal(() -> "owner-a")
+                    .param("revision", revision(planOnly))
+                    .param("planRevision", planOnly.expectFirst("input[name=planRevision]").val())
+                    .param("income", "").param("contributions", "0").param("plan-food", "10000"))
+                    .andExpect(status().isFound());
+            assertThat(reviewPage(mvc, "/investments/2026-07").expectFirst("#budget-contributions").text())
+                    .isEqualTo("0 ₽");
+            updated = reviewPage(mvc, "/years/2026");
+            assertThat(updated.expectFirst("#average-income").text()).isEqualTo("24 000 ₽ 5 из 12 мес.");
+            assertThat(updated.expectFirst("#average-contributions").text()).isEqualTo("2 400 ₽ 5 из 12 мес.");
+
+            Document empty = reviewPage(mvc, "/years/2024");
+            assertThat(empty.expectFirst("#average-period").text()).isEqualTo("Январь 2024 — Декабрь 2024");
+            assertThat(empty.select("#average-income, #average-spending, #average-contributions").eachText())
+                    .containsExactly("Нет данных 0 из 12 мес.", "Нет данных 0 из 12 мес.", "Нет данных 0 из 12 мес.");
         }
     }
 
@@ -618,7 +2215,7 @@ class MarchBudgetTest {
             PlanDraft draft = settingsDraft(form);
             assertThat(draft.rows()).extracting(PlanDraft.Row::name)
                     .containsExactly("Жильё", "Продукты", "Здоровье", "Развлечения", "Путешествия");
-            var invalid = new java.util.ArrayList<>(draft.rows());
+            var invalid = new ArrayList<>(draft.rows());
             invalid.set(4, invalid.get(4).withValue("poolPercent", "50"));
             Page rejected = desktop.plan(form, new PlanDraft("100000", "incomePercent", "40", invalid));
             assertThat(rejected.status()).isEqualTo(422);
@@ -648,6 +2245,44 @@ class MarchBudgetTest {
             Document otherReport = other.get("/years/2027").html();
             assertThat(otherReport.expectFirst("#year-planned-spending").text()).isEqualTo("720 000 ₽");
             assertThat(otherReport.expectFirst("#year-planned-investments").text()).isEqualTo("480 000 ₽");
+        }
+    }
+
+    @Test
+    void monthlyInvestmentPlanShowsTargetOnlyWhenFundingFallsShort() throws Exception {
+        try (var app = new SpringApplicationBuilder(FinanceLabApplication.class).profiles("demo")
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()))
+                .run("--budget.current-month=2027-03",
+                        "--spring.datasource.url=jdbc:sqlite:" + directory.resolve("budget.sqlite"),
+                        "--budget.owner-a-password=fixture-owner-a", "--budget.owner-b-password=fixture-owner-b",
+                        "--spring.main.banner-mode=off", "--logging.level.root=WARN")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            Document funded = reviewPage(mvc, MARCH);
+            assertThat(funded.select("#plan-target, #investment-shortfall")).isEmpty();
+            String investmentPlan = "dl[aria-labelledby=investment-plan-heading]";
+            assertThat(funded.select(investmentPlan + " > div > dd").eachText()).containsExactly("40 000 ₽");
+            assertThat(funded.select("#summary-heading + dl #actual-contributions").eachText())
+                    .containsExactly("10 000 ₽");
+            assertThat(funded.select("dl[aria-describedby=investment-shortfall]")).isEmpty();
+
+            Document settings = Jsoup.parse(mvc.perform(get("/settings").principal(() -> "owner-a")
+                            .requestAttr("_csrf", new DefaultCsrfToken("X-CSRF-TOKEN", "_csrf", "fixture")))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+            var form = settings.expectFirst("#plan-form");
+            var draft = new PlanDraft("65000", "amount", "40000", settingsDraft(settings).rows());
+            var save = new SettingsController.Save(form.attr("data-period"), Long.parseLong(form.attr("data-revision")), draft);
+            mvc.perform(post("/settings").principal(() -> "owner-a")
+                            .contentType("application/json").content(JSON.writeValueAsString(save)))
+                    .andExpect(status().isNoContent());
+
+            Document shortfall = reviewPage(mvc, MARCH);
+            assertThat(shortfall.expectFirst("#investment-shortfall").text())
+                    .isEqualTo("После необходимых расходов до инвестиционной цели не хватает 15 000 ₽.");
+            assertThat(shortfall.select(investmentPlan + "[aria-describedby=investment-shortfall] > div > dd").eachText())
+                    .containsExactly("40 000 ₽", "25 000 ₽");
+            assertThat(shortfall.select("#summary-heading + dl #actual-contributions").eachText())
+                    .containsExactly("10 000 ₽");
+            assertThat(shortfall.select("#plan-shortfall")).isEmpty();
         }
     }
 
@@ -721,7 +2356,7 @@ class MarchBudgetTest {
             assertThat(draft.expectFirst("#plan-food").val()).isEqualTo("22 000");
             assertThat(draft.expectFirst("#amount-food").val()).isEqualTo("24 000");
             assertThat(draft.select(".history-share").eachText()).hasSize(10).containsOnly("—");
-            assertThat(draft.expectFirst("#income").val()).isEqualTo("0");
+            assertThat(draft.expectFirst("#income").val()).isEmpty();
             assertThat(owner.saveHistory(draft, Map.of("amount-food", "36 000", "contributions", "2500")).status())
                     .isEqualTo(302);
             assertThat(owner.saveHistory(draft, Map.of("amount-food", "48000")).status()).isEqualTo(409);
@@ -743,7 +2378,7 @@ class MarchBudgetTest {
             assertFood(owner.get("/months/2027-02").html(), "24 000", "−15 000");
             Document updatedReport = owner.get("/years/2027").html();
             assertThat(updatedReport.select("#row-food td").eachText())
-                    .containsExactly("298 000 ₽", "54 000 ₽", "24 000 ₽", "−14 000 ₽");
+                    .containsExactly("298 000 ₽", "54 000 ₽", "−244 000 ₽", "25 000 ₽ 12 из 12 мес.", "−14 000 ₽");
             assertFood(signedIn(app, "owner-b").get(MARCH).html(), "24 000", "−2 000");
         }
         try (var app = start()) {
@@ -824,6 +2459,30 @@ class MarchBudgetTest {
     }
 
     @Test
+    void savedPriorYearExpensesRecalculateAllocationAndPreserveHistoricalActuals() throws Exception {
+        try (var app = start(false)) {
+            var owner = signedIn(app, "owner-a");
+            var draft = new PlanDraft("101", "incomePercent", "50", List.of(
+                    new PlanDraft.Row("", "Продукты", "essential", "amount", "40"),
+                    new PlanDraft.Row("", "Досуг", "discretionary", "poolPercent", "60"),
+                    new PlanDraft.Row("", "Поездки", "discretionary", "poolPercent", "40")));
+            assertThat(owner.plan(owner.get("/settings").html(), draft).status()).isEqualTo(204);
+            String food = settingsDraft(owner.get("/settings").html()).rows().getFirst().code();
+            String december = "/history/2026-12";
+            assertThat(owner.get(MARCH).html().expectFirst("#row-" + food + " .plan").text()).isEqualTo("40 ₽");
+            assertThat(owner.saveHistory(owner.get(december).html(), Map.of("amount-" + food, "366")).status())
+                    .isEqualTo(302);
+
+            Document march = owner.get(MARCH).html();
+            assertThat(march.expectFirst("#plan-income").text()).isEqualTo("101 ₽");
+            assertThat(march.select(".plan").eachText()).containsExactly("31 ₽", "11 ₽", "8 ₽");
+            assertAllocations(march, "51", "19");
+            assertThat(owner.get("/months/2026-12").html().expectFirst("#row-" + food + " .actual").text())
+                    .isEqualTo("366 ₽");
+        }
+    }
+
+    @Test
     void explicitlySavedZeroExpensesCountAtRolloverAndAfterHistorySave() throws Exception {
         var draft = new PlanDraft("10000", "incomePercent", "40", List.of(
                 new PlanDraft.Row("", "Транспорт", "essential", "amount", "1000"),
@@ -857,10 +2516,10 @@ class MarchBudgetTest {
         try (var app = start(false)) {
             var owner = signedIn(app, "owner-a");
             Document settings = owner.get("/settings").html();
-            var food = new PlanDraft.Row("", "Продукты", "essential", "amount", "4000");
+            var food = new PlanDraft.Row("", "Продукты", "essential", "amount", "4\u00a0000\u00a0₽");
             var health = new PlanDraft.Row("", "Здоровье", "essential", "amount", "1000");
             var leisure = new PlanDraft.Row("", "Досуг", "discretionary", "poolPercent", "100");
-            assertThat(owner.plan(settings, new PlanDraft("10000", "incomePercent", "40", List.of(food, health, leisure)))
+            assertThat(owner.plan(settings, new PlanDraft("10\u00a0000\u00a0₽", "incomePercent", "40", List.of(food, health, leisure)))
                     .status()).isEqualTo(204);
             String code = settingsDraft(owner.get("/settings").html()).rows().getFirst().code();
             String planKey = "plan-" + code;
@@ -889,7 +2548,7 @@ class MarchBudgetTest {
                     """).update();
             var decemberAmounts = Map.of(planKey, "10000", actualKey, "23994", "income", "60000");
             assertThat(owner.saveHistory(draft, decemberAmounts).status()).isEqualTo(500);
-            assertThat(owner.get(december).html().expectFirst("#income").val()).isEqualTo("0");
+            assertThat(owner.get(december).html().expectFirst("#income").val()).isEmpty();
             assertThat(owner.get(december).html().expectFirst("#" + planKey).val()).isEmpty();
             assertThat(owner.get(MARCH).html().expectFirst(row + " .plan").text()).isEqualTo("1 001 ₽");
             assertThat(owner.get(MARCH).html().expectFirst(row + " .buffer").text()).isEqualTo("−2 006 ₽");
@@ -927,6 +2586,26 @@ class MarchBudgetTest {
         assertThat(month.expectFirst("#plan-pool").wholeText()).isEqualTo(discretionary + " ₽");
     }
 
+    private ConfigurableApplicationContext startReportTest(String profile, String currentMonth) {
+        return startReportTest(reportTest(profile), currentMonth);
+    }
+
+    private ConfigurableApplicationContext startReportTest(SpringApplicationBuilder builder, String currentMonth) {
+        return builder.run("--budget.current-month=" + currentMonth,
+                "--spring.datasource.url=" + reportDatabaseUrl(),
+                "--budget.owner-a-password=fixture-owner-a", "--budget.owner-b-password=fixture-owner-b",
+                "--spring.main.banner-mode=off", "--logging.level.root=WARN");
+    }
+
+    private SpringApplicationBuilder reportTest(String profile) {
+        return new SpringApplicationBuilder(FinanceLabApplication.class).profiles(profile)
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()));
+    }
+
+    private String reportDatabaseUrl() {
+        return "jdbc:sqlite:" + directory.resolve("report.sqlite");
+    }
+
     private ConfigurableApplicationContext start() {
         return start(true);
     }
@@ -946,11 +2625,29 @@ class MarchBudgetTest {
     }
 
     private ConfigurableApplicationContext startPilot(String password) {
-        return new SpringApplicationBuilder(FinanceLabApplication.class).run(
+        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password);
+    }
+
+    private SpringApplicationBuilder mockPilot() {
+        return new SpringApplicationBuilder(FinanceLabApplication.class)
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()));
+    }
+
+    private static ResultActions pilotLogin(MockMvc mvc, String username, String password) throws Exception {
+        var session = new MockHttpSession();
+        var login = mvc.perform(get("/login").session(session)).andExpect(status().isOk()).andReturn();
+        return mvc.perform(post("/login").session(session).param("username", username).param("password", password)
+                .param("_csrf", csrf(Jsoup.parse(login.getResponse().getContentAsString(StandardCharsets.UTF_8)))));
+    }
+
+    private ConfigurableApplicationContext startPilot(SpringApplicationBuilder builder, String password, String... options) {
+        var arguments = new ArrayList<>(List.of(
                 "--budget.current-month=2027-03", "--server.port=0", "--server.address=127.0.0.1",
                 "--BUDGET_DB=" + directory.resolve("pilot.sqlite"),
                 "--BUDGET_PILOT_PASSWORD_HASH=" + new BCryptPasswordEncoder().encode(password),
-                "--spring.main.banner-mode=off", "--logging.level.root=WARN");
+                "--spring.main.banner-mode=off", "--logging.level.root=WARN"));
+        arguments.addAll(List.of(options));
+        return builder.run(arguments.toArray(String[]::new));
     }
 
     static Browser signedIn(ConfigurableApplicationContext app, String name) throws Exception {
@@ -993,7 +2690,7 @@ class MarchBudgetTest {
         return fields;
     }
 
-    record Page(int status, Document html) { }
+    record Page(int status, Document html, String location) { }
 
     static class Browser {
         private final URI base;
@@ -1060,7 +2757,8 @@ class MarchBudgetTest {
 
         private Page request(HttpRequest request) throws IOException, InterruptedException {
             var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            return new Page(response.statusCode(), Jsoup.parse(response.body()));
+            return new Page(response.statusCode(), Jsoup.parse(response.body()),
+                    response.headers().firstValue("Location").orElse(""));
         }
     }
 }
