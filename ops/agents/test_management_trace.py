@@ -1,11 +1,15 @@
 """Replay the management comparison's synthetic issue through the status publisher."""
+import datetime as dt
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 import board_status
+import owner_view
 import worker
 
 
@@ -44,6 +48,12 @@ class ManagementTraceTests(unittest.TestCase):
                 board_status.transition(state, stage, reason, action, persist, pr, number)
                 board_status.deliver(state, persist, github, worker.REPO, worker.OWNER, number)
 
+            def decision_queue():
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    owner_view.render(path.parent, [number], dt.datetime.now(dt.timezone.utc))
+                return output.getvalue().split("Human decisions\n")[1].strip()
+
             publish("working", "Claimed synthetic issue.", "Implement rounding.")
             publish("review", "Patch ready.", "Review rounding.")
             state["blocked"] = state["spec"]
@@ -52,8 +62,10 @@ class ManagementTraceTests(unittest.TestCase):
             persist()
             state = worker.prepare_status(issue)
             self.assertEqual(["POST", "PATCH", "PATCH"], writes)
+            self.assertIn("Owner supplies precision.", decision_queue())
             issue["body"] += " Use two decimal places."
             state = worker.prepare_status(issue)
+            self.assertEqual("None reported", decision_queue())
             self.assertNotIn("blocked", state)
             self.assertEqual("queued", state["progress"]["stage"])
             self.assertNotIn("Precision unspecified.", comments[0]["body"])
