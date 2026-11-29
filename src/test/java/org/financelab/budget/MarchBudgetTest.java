@@ -1391,6 +1391,49 @@ class MarchBudgetTest {
     }
 
     @Test
+    void backdatedDecemberOverrideReplacesRecalculatedLegacyJanuaryRateAfterUpgrade() throws Exception {
+        var january = YearMonth.of(2028, 1);
+        try (var app = startCashTest(january.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO planning_settings VALUES
+                        ('owner-a', '2027-01', 30000, '0/1', 1),
+                        ('owner-a', '2028-01', 30000, '0/1', 2)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000),
+                        ('owner-a', '2028-01', 'food', 'Food', 'essential', 1, 'amount', '1000', 1000)
+                    """).update();
+            jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 30000, 12000, 1)")
+                    .update();
+            jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+            jdbc.sql("DROP TABLE planning_automatic_rollover").update();
+        }
+        try (var app = startCashTest(january.toString())) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            assertFood(reviewPage(mvc, "/months/2028-01"), "1 000", "18 000");
+
+            var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, form, Map.of("plan-food", "35000", "amount-food", "24000")).andExpect(status().isFound());
+
+            assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
+            var report = app.getBean(MonthStore.class).readYear("owner-a", 2028, january);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(420000));
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(11000));
+            assertThat(report.categories()).singleElement().satisfies(food -> {
+                assertThat(food.plan()).isEqualTo(report.spendingPlan());
+                assertThat(food.actual()).isZero();
+            });
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT period FROM category_month WHERE owner = 'owner-a'")
+                    .query(String.class).single()).isEqualTo("2027-12");
+            assertThat(jdbc.sql("SELECT amount FROM cash_movement WHERE owner = 'owner-a'")
+                    .query(Long.class).single()).isEqualTo(-12000L);
+        }
+    }
+
+    @Test
     void untouchedLegacyJanuaryCopyUsesDecemberOverride() throws Exception {
         YearMonth january = YearMonth.of(2028, 1);
         try (var app = startCashTest(january.toString())) {

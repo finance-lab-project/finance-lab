@@ -109,14 +109,27 @@ SELECT p.owner, p.since, p.category FROM planning_category p
                     AND m.period = p.since AND m.category = p.category)
 ON CONFLICT DO NOTHING;
 
-DROP TABLE temp.migrate_legacy_rollover;
-
 CREATE TABLE IF NOT EXISTS planning_automatic_rollover (
     owner TEXT NOT NULL,
     since TEXT NOT NULL,
     PRIMARY KEY (owner, since),
     FOREIGN KEY (owner, since) REFERENCES planning_settings(owner, since)
 ) STRICT;
+
+-- Automatic rollover can recalculate essential rates, so identify the settings
+-- snapshot independently of whether any individual category rate was copied.
+INSERT INTO planning_automatic_rollover (owner, since)
+SELECT jan.owner, jan.since FROM planning_settings jan
+  JOIN planning_settings prev ON prev.owner = jan.owner AND prev.since = (
+      SELECT max(since) FROM planning_settings WHERE owner = jan.owner AND since < jan.since
+  )
+ WHERE EXISTS (SELECT 1 FROM migrate_legacy_rollover) AND substr(jan.since, 6, 2) = '01'
+   AND jan.revision = prev.revision + 1
+   AND jan.income = prev.income AND jan.target = prev.target
+   AND NOT EXISTS (SELECT 1 FROM category_month m WHERE m.owner = jan.owner AND m.period = jan.since)
+ON CONFLICT DO NOTHING;
+
+DROP TABLE temp.migrate_legacy_rollover;
 
 -- A backdated history edit must preserve a category's already established start.
 CREATE TABLE IF NOT EXISTS category_plan_inception (
