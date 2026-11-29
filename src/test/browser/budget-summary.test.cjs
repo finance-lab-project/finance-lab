@@ -11,6 +11,21 @@ for (const mobile of [false, true]) {
         await signIn(page);
         await page.goto('/years/2027');
 
+        const actualTotal = page.locator('#year-spending');
+        assert.ok(await actualTotal.isVisible(), 'actual spending total is visible');
+        const bounds = await actualTotal.boundingBox();
+        const viewport = page.viewportSize();
+        assert.ok(bounds.x >= 0 && bounds.y >= 0 &&
+            bounds.x + bounds.width <= viewport.width &&
+            bounds.y + bounds.height <= viewport.height,
+        'actual spending total fits in the initial viewport');
+        const fontSize = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+        const actualSize = await fontSize(actualTotal);
+        for (const selector of ['#year-planned-spending', '#year-spending-deviation span']) {
+            assert.ok(actualSize > await fontSize(page.locator(selector)),
+                'actual spending uses larger text than ' + selector);
+        }
+
         const amount = async selector => rubles(await page.locator(selector).innerText());
         const spending = await amount('#year-spending');
         const plan = await amount('#year-planned-spending');

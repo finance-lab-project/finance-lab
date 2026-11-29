@@ -1849,6 +1849,25 @@ class MarchBudgetTest {
     }
 
     @Test
+    void rollingPeriodLinksExactlyTheMonthsWithRecordedActuals() throws Exception {
+        try (var app = startReportTest("fixture", "2026-11")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("""
+                    INSERT INTO month_actuals (owner, period, income, contributions, revision) VALUES
+                        ('owner-a', '2025-12', 30000, 0, 1),
+                        ('owner-a', '2026-02', 0, 5000, 1)
+                    """).update();
+            seedMonth(jdbc, "2026-03", "food", 0, 4000, 1);
+
+            Document report = reviewPage(mvc, "/years/2026");
+            assertThat(report.expectFirst("#average-period").text()).isEqualTo("Ноябрь 2025 — Октябрь 2026");
+            assertThat(report.select("#average-months a").eachAttr("href"))
+                    .containsExactly("/months/2025-12", "/months/2026-02", "/months/2026-03");
+        }
+    }
+
+    @Test
     void rollingAveragesIncludeRecordedZeroesAndExcludeGapsAndLegacyDefaults() throws Exception {
         try (var app = startReportTest("fixture", "2026-11")) {
             var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
