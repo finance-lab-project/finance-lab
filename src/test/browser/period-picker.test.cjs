@@ -1,0 +1,55 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { demoPage, signIn } = require('./fixture.cjs');
+
+test('keyboard selects a month and Back restores the starting page', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+    const month = page.locator('#period-picker [name=month]');
+    await month.focus();
+    await Promise.all([page.waitForURL('**/months/2027-04'), page.keyboard.press('ArrowDown')]);
+    assert.ok(await page.locator('#month-form').isVisible());
+    await page.goBack();
+    assert.equal(new URL(page.url()).pathname, '/months/2027-03');
+    assert.equal(await month.inputValue(), '3');
+});
+
+test('touch year field waits for all four digits', async t => {
+    const page = await demoPage(t, true);
+    await signIn(page);
+    await page.goto('/years/2027');
+    const year = page.locator('#period-picker [name=year]');
+    await year.tap();
+    await year.fill('2');
+    assert.equal(await year.inputValue(), '2');
+    assert.equal(new URL(page.url()).pathname, '/years/2027');
+    await Promise.all([page.waitForURL('**/years/2026'), year.pressSequentially('026')]);
+    assert.ok(await page.locator('main').isVisible());
+});
+
+for (const editor of ['months', 'history']) {
+    test(editor + ' keeps, discards and saves an edit before changing period', async t => {
+        const page = await demoPage(t);
+        await signIn(page);
+        const start = '/' + editor + '/2025-03' + (editor === 'months' ? '?edit=true' : '');
+        const next = '**/' + editor + '/2025-04';
+        const income = page.locator('input[name=income]');
+        const month = page.locator('#period-picker select[name=month]');
+        await page.goto(start);
+        const initial = await income.inputValue();
+        const updated = initial.replace(/\D/g, '') === '23456' ? '34567' : '23456';
+        await income.fill(updated);
+        await month.selectOption('4');
+        await page.locator('dialog[open] button[value=stay][autofocus]').click();
+        assert.equal((await income.inputValue()).replace(/\D/g, ''), updated);
+        await month.selectOption('4');
+        await Promise.all([page.waitForURL(next), page.locator('dialog[open] button[value=discard]').click()]);
+        await page.goto(start);
+        assert.equal(await income.inputValue(), initial);
+        await income.fill(updated);
+        await month.selectOption('4');
+        await Promise.all([page.waitForURL(next), page.locator('dialog[open] button[value=save]').click()]);
+        await page.goto(start);
+        assert.equal((await income.inputValue()).replace(/\D/g, ''), updated);
+    });
+}
