@@ -28,10 +28,12 @@ import org.springframework.web.server.ResponseStatusException;
 class InvestmentLedgerController {
     private final InvestmentLedger ledger;
     private final InstrumentCatalogue catalogue;
+    private final MarketValuations valuations;
 
-    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue) {
+    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations) {
         this.ledger = ledger;
         this.catalogue = catalogue;
+        this.valuations = valuations;
     }
 
     @GetMapping("/instruments")
@@ -41,6 +43,17 @@ class InvestmentLedgerController {
         ledger.accountName(PilotIdentity.ownerId(principal), accountId)
                 .orElseThrow(InvestmentLedgerController::notFound);
         return catalogue.search(q);
+    }
+
+    @GetMapping("/valuations")
+    @ResponseBody
+    List<MarketValuations.Position> valuations(Principal principal, @PathVariable long accountId,
+                                              HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        if (!valuations.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        response.setHeader("Cache-Control", "no-store");
+        return valuations.current(ledger.read(owner, accountId));
     }
 
     @GetMapping
@@ -84,6 +97,7 @@ class InvestmentLedgerController {
         model.addAttribute("ledgerPath", path);
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
+        model.addAttribute("valuationsAvailable", valuations.available());
         model.addAttribute("newFields", draftId == null && model.containsAttribute("draft")
                 ? model.getAttribute("draft") : Map.of("currency", "RUB"));
         return "investment-ledger";
