@@ -1247,6 +1247,48 @@ class MarchBudgetTest {
         }
     }
 
+    @Test
+    void februarySettingsChangePreservesAnotherCategoryInheritedRate() {
+        YearMonth february = YearMonth.of(2028, 2);
+        try (var app = start(false, february.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 31000, '0/1', 1)").update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                        ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
+                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 2, 'annual', '12000', 1000)
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO category_month (owner, period, category, plan, actual)
+                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000)
+                    """).update();
+
+            var plans = app.getBean(PlanStore.class);
+            var settings = plans.read("owner-a", february);
+            var draft = settings.draft();
+            var changed = new PlanDraft(draft.income(), draft.targetUnit(), draft.targetValue(),
+                    draft.rows().stream().map(row -> row.code().equals("food")
+                            ? row.withValue("annual", "12001") : row).toList());
+            var preview = PlanCalculator.evaluate(changed);
+            assertThat(preview.error()).isNull();
+            assertThat(plans.save("owner-a", february, settings.revision(), preview)).isTrue();
+
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", february).categories()).filteredOn(row -> row.code().equals("leisure"))
+                    .singleElement().satisfies(leisure -> {
+                        assertThat(leisure.plan()).isEqualTo(35000);
+                        assertThat(leisure.actualRecorded()).isFalse();
+                        assertThat(leisure.buffer()).isEqualTo(11000);
+                    });
+            var report = store.readYear("owner-a", 2028, february);
+            assertThat(report.categories()).filteredOn(row -> row.code().equals("leisure")).singleElement()
+                    .satisfies(leisure -> assertThat(leisure.plan()).isEqualTo(BigInteger.valueOf(420000)));
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(432000));
+            assertThat(jdbc.sql("SELECT period FROM category_month WHERE owner = 'owner-a' AND category = 'leisure'")
+                    .query(String.class).list()).containsExactly("2027-12");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {3, 4})
     void legacyJanuarySavesPreserveStoredRateUntilCorrectedInHistory(int januaryRevision) throws Exception {

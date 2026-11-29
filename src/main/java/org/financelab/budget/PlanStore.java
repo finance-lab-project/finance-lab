@@ -130,16 +130,17 @@ class PlanStore {
         PlanDraft draft = plan.draft();
         record Rate(String group, String unit, String value, long amount) {}
         Map<String, Rate> previousRates = new HashMap<>();
+        // A proven rollover copy can remain inherited in a later settings snapshot.
         jdbc.sql("""
                 SELECT p.category, p.kind, p.unit, p.value, p.plan FROM planning_category p
                  WHERE p.owner = :owner AND p.since = (
                      SELECT max(since) FROM planning_category WHERE owner = :owner AND since <= :since
                  ) AND (
                      (p.since < :since AND NOT :recordMonth)
-                     OR (p.since = :since AND EXISTS (
+                     OR EXISTS (
                          SELECT 1 FROM planning_category_rollover_copy c WHERE c.owner = p.owner
                            AND c.since = p.since AND c.category = p.category
-                     ))
+                     )
                  )
                 """).param("owner", owner).param("since", since).param("recordMonth", recordMonth)
                 .query(rs -> {
