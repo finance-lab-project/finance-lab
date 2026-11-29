@@ -1,5 +1,5 @@
 SELECT p.category, c.name, p.plan,
-       CASE WHEN p.ordinal = 1 AND p.start IS NULL THEN :january
+       CASE WHEN p.ordinal = 1 THEN max(coalesce(p.start, :january), :january)
             ELSE max(p.period, :january) END AS first_month,
        p.until AS next_month
   FROM periods p JOIN category c ON c.code = p.category

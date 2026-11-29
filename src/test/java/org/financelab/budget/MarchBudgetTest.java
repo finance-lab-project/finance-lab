@@ -1214,6 +1214,25 @@ class MarchBudgetTest {
         }
     }
 
+    @Test
+    void firstKnownRateProjectsBackToRecordedCategoryStart() {
+        var december = YearMonth.of(2027, 12);
+        try (var app = startCashTest(december.toString())) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO category_plan_inception VALUES ('owner-a', 'health', '2027-07')").update();
+            jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-11', 'health', 1000, 250, 1)").update();
+
+            var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, december);
+            assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
+            assertThat(year.categories()).singleElement().satisfies(row -> {
+                assertThat(row.plan()).isEqualTo(year.spendingPlan());
+                assertThat(row.actual()).isEqualTo(BigInteger.valueOf(250));
+            });
+            assertThat(year.totalBuffer()).isEqualTo(BigInteger.valueOf(750));
+            assertThat(jdbc.sql("SELECT period FROM category_month").query(String.class).single()).isEqualTo("2027-11");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {3, 4})
     void legacyJanuarySavesPreserveStoredRateUntilCorrectedInHistory(int januaryRevision) throws Exception {
@@ -1247,6 +1266,13 @@ class MarchBudgetTest {
             assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(41000));
         }
         try (var app = startCashTest(february.toString())) {
+            var store = app.getBean(MonthStore.class);
+            assertThat(store.read("owner-a", january).totalPlan()).isEqualTo(BigInteger.valueOf(30000));
+            var report = store.readYear("owner-a", 2028, february);
+            assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
+            assertThat(report.totalBuffer()).isEqualTo(BigInteger.valueOf(41000));
+            assertThat(app.getBean(JdbcClient.class).sql("SELECT actual FROM category_month WHERE owner = 'owner-a' ORDER BY period")
+                    .query(Long.class).list()).containsExactly(24000L, 0L);
             var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
             var form = reviewPage(mvc, "/history/2028-01").expectFirst("#history-form");
             assertThat(form.expectFirst("#plan-leisure").val().replace("\u00a0", "")).isEqualTo("30000");
