@@ -900,9 +900,12 @@ class MarchBudgetTest {
         }
     }
 
-    @Test
-    void backdatedDecemberRateCarriesThroughAlreadyOpenedJanuaryAndTheFollowingYear() throws Exception {
-        try (var app = startCashTest("2028-01")) {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void backdatedDecemberRateCarriesThroughAlreadyOpenedJanuaryAndTheFollowingYear(int correctionMonth) throws Exception {
+        var january = YearMonth.of(2028, 1);
+        var current = YearMonth.of(2028, correctionMonth);
+        try (var app = startCashTest(january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 32000, '0/1', 1)").update();
             jdbc.sql("""
@@ -912,17 +915,28 @@ class MarchBudgetTest {
                         ('owner-a','2027-01','health','Health','essential',3,'amount','1000',1000)
                     """).update();
             var store = app.getBean(MonthStore.class);
-            var january = YearMonth.of(2028, 1);
             assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isEqualTo(BigInteger.valueOf(384000));
             var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
             var januaryForm = reviewPage(mvc, "/months/2028-01?edit=true").expectFirst("#month-form");
             cashPost(mvc, januaryForm, Map.of("amount-travel", "800")).andExpect(status().isFound());
+            var december = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
+            cashPost(mvc, december, Map.of("plan-travel", "35000", "amount-travel", "24000")).andExpect(status().isFound());
+            assertThat(store.read("owner-a", january).categories()).filteredOn(r -> r.code().equals("travel"))
+                    .singleElement().satisfies(travel -> assertThat(travel.plan()).isEqualTo(35000L));
+        }
+        try (var app = startCashTest(current.toString())) {
+            var store = app.getBean(MonthStore.class);
+            var jdbc = app.getBean(JdbcClient.class);
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
             var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
-            cashPost(mvc, form, Map.of("plan-travel", "35000", "amount-food", "24000", "amount-health", "0")).andExpect(status().isFound());
+            cashPost(mvc, form, Map.of("amount-food", "24000", "amount-health", "0")).andExpect(status().isFound());
             assertThat(store.readYear("owner-a", 2028, january).categories()).filteredOn(r -> r.code().equals("travel"))
                     .singleElement().satisfies(r -> assertThat(r.plan()).isEqualTo(BigInteger.valueOf(420000)));
-            assertThat(store.read("owner-a", january).categories()).filteredOn(r -> r.code().equals("travel")).singleElement()
-                    .satisfies(travel -> assertThat(travel.plan()).isEqualTo(35000L));
+            assertThat(store.read("owner-a", current).categories()).filteredOn(r -> r.code().equals("travel")).singleElement()
+                    .satisfies(travel -> {
+                        assertThat(travel.plan()).isEqualTo(35000L);
+                        assertThat(travel.buffer()).isEqualTo(correctionMonth == 1 ? 11000L : 40200L);
+                    });
             assertThat(jdbc.sql("""
                     SELECT plan, actual FROM category_month WHERE owner = 'owner-a'
                       AND period = '2028-01' AND category = 'travel'
