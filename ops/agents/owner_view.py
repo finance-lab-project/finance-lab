@@ -12,7 +12,7 @@ def responsible(event):
     return event.get("unblocker") or board_status.UNBLOCKER[event["stage"]]
 
 
-def operator_event(issue):
+def published_event(issue):
     path = worker.endpoint(f"issues/{issue['number']}/comments")
     pages = json.loads(worker.gh("api", "--paginate", "--slurp", path))
     for page in pages:
@@ -24,12 +24,16 @@ def operator_event(issue):
             stage = re.search(r"^\*\*Sprint status · ([\w-]+)\*\*$", current, re.M)
             if not stage or stage[1] not in board_status.COLUMNS:
                 continue
-            reason = current[stage.end():].split("Next action:", 1)[0].strip()
+            reason = re.split(r"^Next action:|^Responsible:", current[stage.end():], maxsplit=1, flags=re.M)[0].strip()
+            recorded = re.search(r"^Finance Lab sprint controller · (\d{4}-\d{2}-\d{2}T[0-9:+.Z-]+)$", current, re.M)
+
             def field(label):
                 match = re.search(r"^" + label + r": (.+)$", current, re.M)
-                return match[1].strip() if match else "See issue status comment"
-            pr = re.search(r"\[Pull request\]\((https://[^)]+)\)", current, re.I)
-            return dict(stage=stage[1], at=comment["updated_at"], actor=worker.OWNER,
+                return match[1].strip() if match else "See " + comment.get("html_url", issue.get("html_url", "issue status comment"))
+
+            pr = re.search(r"\[(?:Pull request|PR #\d+)\]\((https://[^)]+)\)", current, re.I)
+            return dict(stage=stage[1], at=recorded[1] if recorded else comment["updated_at"],
+                        actor="Finance Lab sprint controller" if recorded else worker.OWNER,
                         reason=reason, next_action=field("Next action"), unblocker=field("Responsible"),
                         pr=pr[1] if pr else None)
     return None
@@ -45,7 +49,17 @@ def show_event(event):
         print(f"  {pr}  {pr}/checks")
 
 
-def render(root, numbers, now, timeline=None, operators=None):
+def latest_product_event(local, published):
+    if not local or not published:
+        return local or published
+
+    def reported_at(event):
+        return dt.datetime.fromisoformat(event["at"].replace("Z", "+00:00"))
+
+    return published if reported_at(published) > reported_at(local) else local
+
+
+def render(root, numbers, now, timeline=None, operators=None, published=None):
     heartbeat = root / "heartbeat.json"
     if heartbeat.exists():
         at = dt.datetime.fromisoformat(json.loads(heartbeat.read_text())["at"])
@@ -59,15 +73,16 @@ def render(root, numbers, now, timeline=None, operators=None):
         path = root / f"{number}.json"
         state = json.loads(path.read_text()) if path.exists() else {}
         is_operator = number in (operators or {})
-        event = operators[number] if is_operator else state.get("progress")
+        local = state.get("progress")
+        event = operators[number] if is_operator else latest_product_event(local, (published or {}).get(number))
         print(f"\nhttps://github.com/{worker.REPO}/issues/{number}")
         if timeline is not None:
             for prior in state.get("history", []):
                 show_event(prior)
         if is_operator:
             print("  Operator status from issue comment. Operator heartbeat unavailable.")
-            if timeline is not None and state.get("progress"):
-                show_event(state["progress"])
+        if timeline is not None and local and event is not local:
+            show_event(local)
         if not event:
             print("  Awaiting controller report")
             continue
@@ -84,6 +99,7 @@ def main():
     parser.add_argument("--timeline", type=int, help="View retained reports for one issue")
     args = parser.parse_args()
     operators = {}
+    published = {}
     if args.timeline is None:
         pages = json.loads(worker.gh("api", "--paginate", "--slurp", worker.endpoint(
             f"issues?state=open&creator={worker.OWNER}&per_page=100")))
@@ -94,8 +110,8 @@ def main():
                 for lane in worker.START_FIELDS:
                     if worker.eligible(issue, today, lane):
                         numbers.append(issue["number"])
-                        if lane != "product":
-                            operators[issue["number"]] = operator_event(issue)
+                        reports = published if lane == "product" else operators
+                        reports[issue["number"]] = published_event(issue)
                         break
     else:
         if args.timeline < 1:
@@ -103,10 +119,10 @@ def main():
         numbers = [args.timeline]
         issue = worker.api(worker.endpoint(f"issues/{args.timeline}"))
         headings = worker.START_HEADING.findall((issue.get("body") or "").replace("\r", ""))
-        if issue["user"]["login"] == worker.OWNER and headings in (
-                [worker.START_FIELDS["infrastructure"]], [worker.START_FIELDS["release"]]):
-            operators[args.timeline] = operator_event(issue)
-    render(worker.ROOT, numbers, dt.datetime.now(dt.timezone.utc), args.timeline, operators)
+        if issue["user"]["login"] == worker.OWNER and len(headings) == 1:
+            reports = published if headings == [worker.START_FIELDS["product"]] else operators
+            reports[args.timeline] = published_event(issue)
+    render(worker.ROOT, numbers, dt.datetime.now(dt.timezone.utc), args.timeline, operators, published)
 
 
 if __name__ == "__main__":

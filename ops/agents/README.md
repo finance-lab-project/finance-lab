@@ -59,9 +59,10 @@ rm "$HOME/Library/LaunchAgents/com.finance-lab.sprint-worker.plist"
 ## Product-owner view
 
 On the worker Mac, run `python3 ops/agents/owner_view.py` from a trusted checkout.
-It lists due issues across all three lanes. Product reports come from the private checkpoints
-used to publish project 11. Infrastructure and release reports come from the existing owner
-status comment. Its update time identifies the latest report. Operator heartbeat and earlier
+The installer also puts `owner_view.py` beside the worker in its private `bin` directory.
+It lists due issues across all three lanes. Product reports use the checkpoints that feed project 11 and the latest owner status comment.
+A newer published update can release a dependency between worker polls. Infrastructure and release reports
+use the owner status comment. Its update time identifies the latest report. Operator heartbeat and earlier
 operator transitions are unavailable from that comment. The final section collects outstanding human decisions.
 Use `python3 ops/agents/owner_view.py --timeline 84` for one issue's retained transitions,
 including after closure. Historical entries describe what the controller reported at the time.
