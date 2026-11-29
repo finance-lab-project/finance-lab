@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { baseURL, demoPage, signIn } = require('../browser/fixture.cjs');
 
 const event = process.env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH)) : {};
 const requested = process.env.RUN_LIGHTHOUSE === '1' ||
@@ -12,13 +11,45 @@ const requested = process.env.RUN_LIGHTHOUSE === '1' ||
 
 const baseline = {
     revision: 'f3db3f3609',
+    chrome: 'Google Chrome 158.0.8127.36',
+    lighthouse: '12.8.2',
+    runner: { platform: 'linux', distribution: 'ubuntu', version: '26.04', arch: 'x64' },
+    runnerImageVersion: '20261122.9.1',
     median: { performance: 1, accessibility: 1, 'best-practices': 0.96 },
 };
 const minimumMedian = { ...baseline.median, performance: 0.95 };
 const requiredPublic = ['/login', '/privacy'];
 
+function runnerEnvironment() {
+    const release = os.platform() === 'linux'
+        ? fs.readFileSync('/etc/os-release', 'utf8') : '';
+    const field = name => release.match(new RegExp('^' + name + '="?([^"\\r\\n]+)', 'm'))?.[1];
+    return { platform: os.platform(), distribution: field('ID'), version: field('VERSION_ID'), arch: os.arch() };
+}
+
+function assertComparable(candidate) {
+    assert.equal(candidate.chrome, baseline.chrome, 'Incompatible Chrome version for baseline comparison');
+    assert.equal(candidate.lighthouse, baseline.lighthouse, 'Incompatible Lighthouse version for baseline comparison');
+    assert.deepEqual(candidate.runner, baseline.runner, 'Incompatible runner for baseline comparison');
+}
+
+test('Lighthouse comparison rejects incompatible audit conditions', () => {
+    assert.doesNotThrow(() => assertComparable(baseline));
+    assert.throws(() => assertComparable({ ...baseline, chrome: 'different' }), /Incompatible Chrome/);
+    assert.throws(() => assertComparable({ ...baseline, lighthouse: 'different' }), /Incompatible Lighthouse/);
+    assert.throws(() => assertComparable({ ...baseline, runner: { ...baseline.runner, arch: 'arm64' } }),
+        /Incompatible runner/);
+});
+
 test('three Lighthouse passes per route and profile on the synthetic fixture', { skip: !requested }, async t => {
+    const { baseURL, demoPage, signIn } = require('../browser/fixture.cjs');
     const guest = await demoPage(t);
+    const robots = await guest.request.get('/robots.txt', { maxRedirects: 0 });
+    assert.equal(robots.status(), 200);
+    assert.match(robots.headers()['content-type'], /^text\/plain\b/);
+    const icon = await guest.request.get('/favicon.svg', { maxRedirects: 0 });
+    assert.equal(icon.status(), 200);
+    assert.match(icon.headers()['content-type'], /^image\/svg\+xml\b/);
     const publicRoutes = [];
     for (const route of [...requiredPublic, '/', '/demo']) {
         const expectedUrl = new URL(route, baseURL).href;
@@ -39,9 +70,12 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
     const authenticatedRoutes = ['/months/2027-03', '/years/2027', '/investments/2027-03', '/fire'];
     const results = { revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
         chrome: execFileSync(process.env.CHROME_BIN, ['--version'], {encoding: 'utf8'}).trim(),
-        runner: os.platform() + ' ' + os.release() + ' ' + os.arch(),
+        lighthouse: execFileSync('lighthouse', ['--version'], { encoding: 'utf8' }).trim(),
+        runner: runnerEnvironment(), runnerImageVersion: process.env.ImageVersion, kernel: os.release(),
         baseline, minimumMedian, unavailablePublicRoutes: ['/', '/demo'].filter(route => !publicRoutes.includes(route)),
         pages: [] };
+    fs.writeFileSync(artifact, JSON.stringify(results, null, 2));
+    assertComparable(results);
     const regressions = [];
     for (const route of [...authenticatedRoutes, ...publicRoutes]) {
         const isPublic = publicRoutes.includes(route);
@@ -50,6 +84,8 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
             const scores = [];
             const auditFindings = [];
             const categories = ['performance', 'accessibility', 'best-practices', ...(isPublic ? ['seo'] : [])];
+            const requiredAudits = isPublic ? ['robots-txt'] : ['errors-in-console'];
+            if (requiredPublic.includes(route)) requiredAudits.push('meta-description');
             for (let i = 0; i < 3; i++) {
                 const report = path.join(temp, 'page.json');
                 const args = [expectedUrl, '--quiet', '--output=json', '--output-path=' + report,
@@ -63,7 +99,7 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
                 const data = JSON.parse(fs.readFileSync(report));
                 assert.ok(!data.runtimeError, data.runtimeError?.message);
                 assert.equal(data.finalDisplayedUrl || data.finalUrl, expectedUrl);
-                results.lighthouse ??= data.lighthouseVersion;
+                assert.equal(data.lighthouseVersion, results.lighthouse, 'Unexpected Lighthouse report version');
                 const sample = Object.fromEntries(categories.map(c => [c, data.categories[c].score]));
                 assert.ok(Object.values(sample).every(Number.isFinite));
                 scores.push(sample);
@@ -76,8 +112,15 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
                             : [];
                     }),
                 ])));
-                if (requiredPublic.includes(route) && data.audits['meta-description']?.score !== 1) {
-                    regressions.push(`${route} ${profile} pass ${i + 1} failed the SEO meta-description audit`);
+                for (const id of requiredAudits) {
+                    const audit = data.audits[id];
+                    if (audit?.score === 1) continue;
+                    const sources = id === 'errors-in-console' ? (audit?.details?.items ?? []).map(item => {
+                        const url = URL.canParse(item.sourceLocation?.url) ? new URL(item.sourceLocation.url) : null;
+                        return url?.origin === new URL(baseURL).origin ? url.pathname : item.source;
+                    }) : [];
+                    regressions.push(`${route} ${profile} pass ${i + 1} failed ${id}` +
+                        (sources.length ? ' (' + [...new Set(sources)].join(', ') + ')' : ''));
                 }
             }
             const median = Object.fromEntries(categories.map(c => [c, scores.map(s => s[c]).sort((a,b) => a-b)[1]]));

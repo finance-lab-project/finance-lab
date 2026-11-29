@@ -38,7 +38,8 @@ class BudgetSecurityConfiguration {
     @Bean
     SecurityFilterChain budgetAccess(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(access -> access
-                        .requestMatchers("/budget.css", "/month.js", "/error", "/privacy").permitAll()
+                        .requestMatchers("/budget.css", "/month.js", "/error", "/privacy",
+                                "/favicon.svg", "/robots.txt").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(login -> login.loginPage("/login")
                         .defaultSuccessUrl("/", true).permitAll())
