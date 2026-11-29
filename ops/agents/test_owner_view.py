@@ -110,3 +110,19 @@ class OwnerViewTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     render(Path(tmp), [8], now, 8, {8: lane}, {8: old})
                 self.assertLess(out.getvalue().index("Edit issue."), out.getvalue().index("queued  (Todo)"))
+
+    def test_delayed_release_update_preserves_current_product_work_and_decisions(self):
+        release = dict(stage="queued", at="2026-11-29T15:00:00Z", lane="release", actor="operator",
+                       reason="Old release work.", next_action="Prepare release.")
+        now = dt.datetime.now(dt.timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for stage in ("working", "blocked"):
+                local = dict(stage=stage, at="2026-11-29T13:00:00+00:00", actor="worker",
+                             reason="Current product work.", next_action="Check product.")
+                (root / "8.json").write_text(json.dumps({"progress": local}))
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    render(root, [8], now, lanes={8: "product"}, published={8: release})
+                self.assertIn("Current product work.", out.getvalue())
+                self.assertNotIn("Prepare release.", out.getvalue())
+                self.assertEqual(stage == "blocked", "#8  Maintainer: Check product." in out.getvalue())

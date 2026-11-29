@@ -96,12 +96,8 @@ def render(root, numbers, now, timeline=None, lanes=None, published=None):
         history = state.get("history", [])
         remote = (published or {}).get(number)
         foreign = remote and remote.get("lane") and remote["lane"] != lane
-        if lane == "product":
-            event = latest_product_event(local, remote, history)
-        else:
-            event = remote
-        if foreign and event is remote:
-            event = None
+        current_report = None if foreign else remote
+        event = latest_product_event(local, current_report, history) if lane == "product" else current_report
         print(f"\nhttps://github.com/{worker.REPO}/issues/{number}")
         if timeline is not None:
             for prior in history:
