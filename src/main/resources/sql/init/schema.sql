@@ -130,6 +130,15 @@ SELECT jan.owner, jan.since, p.category FROM planning_settings jan
    AND NOT EXISTS (SELECT 1 FROM category_month m WHERE m.owner = jan.owner AND m.period = jan.since)
 ON CONFLICT DO NOTHING;
 
+-- Earlier snapshots recorded automatic provenance for all categories in a settings save.
+CREATE TABLE IF NOT EXISTS planning_automatic_rollover (
+    owner TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (owner, since)
+) STRICT;
+INSERT OR IGNORE INTO planning_automatic_category_rate (owner, since, category)
+SELECT p.owner, p.since, p.category FROM planning_automatic_rollover a
+  JOIN planning_category p ON p.owner = a.owner AND p.since = a.since;
+DROP TABLE planning_automatic_rollover;
+
 DROP TABLE temp.migrate_legacy_rollover;
 
 -- A backdated history edit must preserve a category's already established start.

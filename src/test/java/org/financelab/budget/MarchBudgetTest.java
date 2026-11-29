@@ -765,12 +765,9 @@ class MarchBudgetTest {
         try (var app = startCashTest(december.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("DROP TABLE category_month_inherited_plan").update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual, revision) VALUES
-                        ('owner-a', '2027-08', 'food', 0, 500, 1),
-                        ('owner-a', '2027-11', 'food', 30000, 0, 0),
-                        ('owner-a', '2027-12', 'food', 30000, 0, 0)
-                    """).update();
+            seedMonth(jdbc, "2027-08", "food", 0, 500, 1);
+            seedMonth(jdbc, "2027-11", "food", 30000, 0, 0);
+            seedMonth(jdbc, "2027-12", "food", 30000, 0, 0);
         }
         try (var app = startCashTest(december.toString())) {
             var store = app.getBean(MonthStore.class);
@@ -896,10 +893,7 @@ class MarchBudgetTest {
         try (var app = start(false, september.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 100000, '0/1', 1)").update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
-                    """).update();
+            seedFoodRate(jdbc, "2027-01", 30000);
 
             var owner = signedIn(app, "owner-a");
             String august = "/history/2027-08";
@@ -936,10 +930,7 @@ class MarchBudgetTest {
             jdbc.sql("""
                     INSERT INTO planning_settings VALUES ('owner-a', '2027-11', 100000, '0/1', 1)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                      ('owner-a', '2027-11', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
-                    """).update();
+            seedFoodRate(jdbc, "2027-11", 30000);
             var owner = signedIn(app, "owner-a");
             var store = app.getBean(MonthStore.class);
             String october = "/history/2027-10";
@@ -1023,15 +1014,10 @@ class MarchBudgetTest {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 30000, ?, 1)")
                     .param(saveJanuarySettings ? "1/1" : "0/1").update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
-                    """).update();
+            seedFoodRate(jdbc, "2027-01", 30000);
             var mvc = mockMvc(app);
             if (backdated) {
-                jdbc.sql("""
-                        INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 30000, 12000, 1)
-                        """).update();
+                seedMonth(jdbc, "2027-12", "food", 30000, 12000, 1);
                 jdbc.sql("INSERT INTO category_month_inherited_plan VALUES ('owner-a', '2027-12', 'food')")
                         .update();
                 assertFood(reviewPage(mvc, "/months/2028-01"), "1 000", "18 000");
@@ -1050,8 +1036,7 @@ class MarchBudgetTest {
                     assertThat(plans.read("owner-a", january).draft().rows().getFirst().name()).isEqualTo(name);
                 }
             } else {
-                jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 35000, 24000, 1)")
-                        .update();
+                seedMonth(jdbc, "2027-12", "food", 35000, 24000, 1);
                 assertFood(reviewPage(mvc, "/months/2028-01"), "35 000", "11 000");
             }
             var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
@@ -1086,10 +1071,7 @@ class MarchBudgetTest {
     void historyOnlyCategoryCanBeEditedAfterOpeningTheNextYear() throws Exception {
         try (var app = startCashTest("2028-01")) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a','2027-11','food',30000,30000)
-                    """).update();
+            seedMonth(jdbc, "2027-11", "food", 30000, 30000, 0);
             var mvc = mockMvc(app);
             assertFood(reviewPage(mvc, "/months/2028-01"), "30 000", "0");
             var form = reviewPage(mvc, "/history/2027-12").expectFirst("#history-form");
@@ -1113,10 +1095,7 @@ class MarchBudgetTest {
     void editingIncomeKeepsAnUntouchedHistoryOnlyCategoryProjected() throws Exception {
         try (var app = startCashTest("2028-01")) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a','2027-12','travel',35000,24000)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "travel", 35000, 24000, 0);
             var mvc = mockMvc(app);
             var form = reviewPage(mvc, "/months/2028-01?edit=true").expectFirst("#month-form");
             assertThat(form.expectFirst("#row-travel .plan").text()).isEqualTo("35 000 ₽");
@@ -1158,11 +1137,8 @@ class MarchBudgetTest {
         var december = YearMonth.of(2027, 12);
         try (var app = start(false, december.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
-                        ('owner-a', '2028-01', 'food', 0, 2300),
-                        ('owner-a', '2028-07', 'food', 1000, 100)
-                    """).update();
+            seedMonth(jdbc, "2028-01", "food", 0, 2300, 0);
+            seedMonth(jdbc, "2028-07", "food", 1000, 100, 0);
             var settings = new PlanDraft("100000", "fraction", "0/1", List.of(
                     new PlanDraft.Row("food", "Food", "essential", "amount", "30000")));
             assertThat(app.getBean(PlanStore.class).save("owner-a", december, 0,
@@ -1180,15 +1156,9 @@ class MarchBudgetTest {
         try (var app = start(false, january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a', '2027-12', 100000, '0/1', 1)").update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                        ('owner-a', '2027-12', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
-                    """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'food', 30000, 120000),
-                           ('owner-a', '2028-01', 'food', 0, 2300)
-                    """).update();
+            seedFoodRate(jdbc, "2027-12", 30000);
+            seedMonth(jdbc, "2027-12", "food", 30000, 120000, 0);
+            seedMonth(jdbc, "2028-01", "food", 0, 2300, 0);
 
             var store = app.getBean(MonthStore.class);
             assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isZero();
@@ -1218,18 +1188,13 @@ class MarchBudgetTest {
     void laterSettingsCannotEraseAnEarlierLegacyPlan() {
         try (var app = start(false, "2028-01")) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual) VALUES
-                      ('owner-a', '2027-11', 'food', 30000, 100), ('owner-a', '2027-12', 'food', 30000, 150)
-                    """).update();
+            seedMonth(jdbc, "2027-11", "food", 30000, 100, 0);
+            seedMonth(jdbc, "2027-12", "food", 30000, 150, 0);
             jdbc.sql("""
                     INSERT INTO planning_settings VALUES
                       ('owner-a', '2027-05', 100000, '0/1', 1), ('owner-a', '2028-01', 100000, '0/1', 2)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                      ('owner-a', '2028-01', 'food', 'Food', 'essential', 1, 'amount', '32000', 32000)
-                    """).update();
+            seedFoodRate(jdbc, "2028-01", 32000);
             var report = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2028, 1));
             assertThat(report.spendingPlan()).isEqualTo(BigInteger.valueOf(360000));
         }
@@ -1254,14 +1219,8 @@ class MarchBudgetTest {
             jdbc.sql("""
                     INSERT INTO planning_settings VALUES ('owner-a', '2027-01', 100000, '0/1', 1)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO planning_category VALUES
-                        ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000)
-                    """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-07', 'food', 35000, 27000)
-                    """).update();
+            seedFoodRate(jdbc, "2027-01", 30000);
+            seedMonth(jdbc, "2027-07", "food", 35000, 27000, 0);
             var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, YearMonth.of(2027, 12));
             assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(390000));
 
@@ -1284,10 +1243,7 @@ class MarchBudgetTest {
         YearMonth december = YearMonth.of(2027, 12);
         try (var app = start(false, december.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-11', 'food', 30000, 24000)
-                    """).update();
+            seedMonth(jdbc, "2027-11", "food", 30000, 24000, 0);
             var draft = new PlanDraft("100000", "fraction", "0/1", List.of(
                     new PlanDraft.Row("", "Books", "essential", "amount", "1000")));
             assertThat(app.getBean(PlanStore.class).save("owner-a", december, 0, PlanCalculator.evaluate(draft))).isTrue();
@@ -1313,10 +1269,7 @@ class MarchBudgetTest {
                     INSERT INTO planning_category VALUES
                         ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
 
             var store = app.getBean(MonthStore.class);
             var report = store.readYear("owner-a", 2028, january);
@@ -1366,7 +1319,7 @@ class MarchBudgetTest {
         try (var app = startCashTest(december.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
             jdbc.sql("INSERT INTO category_plan_inception VALUES ('owner-a', 'health', '2027-07')").update();
-            jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-11', 'health', 1000, 250, 1)").update();
+            seedMonth(jdbc, "2027-11", "health", 1000, 250, 1);
 
             var year = app.getBean(MonthStore.class).readYear("owner-a", 2027, december);
             assertThat(year.spendingPlan()).isEqualTo(BigInteger.valueOf(6000));
@@ -1390,10 +1343,7 @@ class MarchBudgetTest {
                         ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
                         ('owner-a', '2027-01', 'food', 'Food', 'essential', 2, 'annual', '12000', 1000)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
 
             var plans = app.getBean(PlanStore.class);
             var settings = plans.read("owner-a", february);
@@ -1437,11 +1387,8 @@ class MarchBudgetTest {
                         ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
                         ('owner-a', '2028-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000),
-                           ('owner-a', '2028-01', 'leisure', 30000, 0)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
+            seedMonth(jdbc, "2028-01", "leisure", 30000, 0, 0);
 
             jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
         }
@@ -1471,8 +1418,9 @@ class MarchBudgetTest {
         }
     }
 
-    @Test
-    void backdatedDecemberOverrideReplacesRecalculatedLegacyJanuaryRateAfterUpgrade() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void backdatedDecemberOverrideReplacesRecalculatedLegacyJanuaryRateAfterUpgrade(boolean hasSnapshotMarkers) throws Exception {
         var january = YearMonth.of(2028, 1);
         try (var app = startCashTest(january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
@@ -1486,10 +1434,14 @@ class MarchBudgetTest {
                         ('owner-a', '2027-01', 'food', 'Food', 'essential', 1, 'amount', '30000', 30000),
                         ('owner-a', '2028-01', 'food', 'Food', 'essential', 1, 'amount', '1000', 1000)
                     """).update();
-            jdbc.sql("INSERT INTO category_month VALUES ('owner-a', '2027-12', 'food', 30000, 12000, 1)")
-                    .update();
-            jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+            seedMonth(jdbc, "2027-12", "food", 30000, 12000, 1);
             jdbc.sql("DROP TABLE planning_automatic_category_rate").update();
+            if (hasSnapshotMarkers) {
+                jdbc.sql("CREATE TABLE planning_automatic_rollover (owner TEXT, since TEXT, PRIMARY KEY (owner, since))").update();
+                jdbc.sql("INSERT INTO planning_automatic_rollover VALUES ('owner-a', '2028-01')").update();
+            } else {
+                jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
+            }
         }
         try (var app = startCashTest(january.toString())) {
             var mvc = mockMvc(app);
@@ -1529,10 +1481,7 @@ class MarchBudgetTest {
                         ('owner-a', '2027-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000),
                         ('owner-a', '2028-01', 'leisure', 'Leisure', 'discretionary', 1, 'fraction', '1/1', 30000)
                     """).update();
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'leisure', 35000, 24000)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "leisure", 35000, 24000, 0);
 
             jdbc.sql("DROP TABLE planning_category_rollover_copy").update();
         }
@@ -1551,10 +1500,7 @@ class MarchBudgetTest {
 
             jdbc.sql("DELETE FROM category_month WHERE owner = 'owner-a' AND period = '2028-01'").update();
 
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2028-01', 'leisure', 0, 0)
-                    """).update();
+            seedMonth(jdbc, "2028-01", "leisure", 0, 0, 0);
             assertThat(store.read("owner-a", january).totalPlan()).isZero();
             assertThat(store.readYear("owner-a", 2028, january).spendingPlan()).isZero();
         }
@@ -1565,10 +1511,7 @@ class MarchBudgetTest {
         YearMonth january = YearMonth.of(2028, 1);
         try (var app = start(false, january.toString())) {
             var jdbc = app.getBean(JdbcClient.class);
-            jdbc.sql("""
-                    INSERT INTO category_month (owner, period, category, plan, actual)
-                    VALUES ('owner-a', '2027-12', 'food', 35000, 24000)
-                    """).update();
+            seedMonth(jdbc, "2027-12", "food", 35000, 24000, 0);
 
             var store = app.getBean(MonthStore.class);
             assertThat(store.read("owner-a", january).categories()).singleElement().satisfies(food -> {
@@ -1614,6 +1557,17 @@ class MarchBudgetTest {
             assertThat(rollover.spendingPlan()).isEqualTo(BigInteger.valueOf(432000));
             assertThat(rollover.totalBuffer()).isZero();
         }
+    }
+
+    private static void seedMonth(JdbcClient jdbc, String period, String category, long plan, long actual, int revision) {
+        jdbc.sql("INSERT INTO category_month (owner, period, category, plan, actual, revision) VALUES ('owner-a', ?, ?, ?, ?, ?)")
+                .params(period, category, plan, actual, revision).update();
+    }
+
+    private static void seedFoodRate(JdbcClient jdbc, String period, long amount) {
+        jdbc.sql("""
+                INSERT INTO planning_category VALUES ('owner-a', ?, 'food', 'Food', 'essential', 1, 'amount', ?, ?)
+                """).params(period, Long.toString(amount), amount).update();
     }
 
     private static void assertLegacyJanuaryRate(MonthStore store, YearMonth january, YearMonth february) {
