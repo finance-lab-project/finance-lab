@@ -6,7 +6,7 @@
     <title>Операции по счёту · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
     <script defer th:src="@{/instrument-search.js}"></script>
-    <script th:if="${valuationsAvailable}" defer th:src="@{/market-valuations.js}"></script>
+    <script defer th:src="@{/market-valuations.js}"></script>
 </head>
 <body>
 <header class="app-bar">
@@ -28,8 +28,7 @@
         </section>
         <section aria-labelledby="market-valuations-title">
             <h2 id="market-valuations-title">Рыночная оценка позиций</h2>
-            <p th:unless="${valuationsAvailable}">Источник котировок недоступен.</p>
-            <div th:if="${valuationsAvailable}" id="market-valuations"
+            <div id="market-valuations"
                  th:attr="data-url=@{${ledgerPath + '/valuations'}}">
                 <button type="button" data-refresh>Обновить котировки</button>
                 <label>Автообновление на этой странице

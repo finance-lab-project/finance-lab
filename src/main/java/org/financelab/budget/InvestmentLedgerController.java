@@ -51,7 +51,6 @@ class InvestmentLedgerController {
                                               HttpServletResponse response) {
         String owner = PilotIdentity.ownerId(principal);
         ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
-        if (!valuations.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         response.setHeader("Cache-Control", "no-store");
         return valuations.current(ledger.read(owner, accountId));
     }
@@ -97,7 +96,6 @@ class InvestmentLedgerController {
         model.addAttribute("ledgerPath", path);
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
-        model.addAttribute("valuationsAvailable", valuations.available());
         model.addAttribute("newFields", draftId == null && model.containsAttribute("draft")
                 ? model.getAttribute("draft") : Map.of("currency", "RUB"));
         return "investment-ledger";

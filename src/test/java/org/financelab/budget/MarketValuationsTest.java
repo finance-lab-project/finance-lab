@@ -5,11 +5,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.env.StandardEnvironment;
 
 class MarketValuationsTest {
     private static final String SHARE = "XX0000000017";
     private static final String BOND = "XX0000000025";
-    private final MarketValuations valuations = new MarketValuations(true);
+    private final MarketValuations valuations = new MarketValuations(true, new StandardEnvironment(), null);
 
     @Test
     void usesLatestEligibleTradeAcrossNonTradingDaysAndMarksStaleQuotes() {
@@ -47,13 +48,9 @@ class MarketValuationsTest {
     }
 
     @Test
-    void unknownInstrumentsAndDisabledSourceHaveNoQuote() {
+    void unknownSyntheticInstrumentsHaveNoQuote() {
         assertNull(position(List.of(trade("MANUAL", "2026-11-26", InvestmentLedger.Type.BUY, "1")),
                 "2026-11-28").value());
-        var disabled = new MarketValuations(false);
-        assertFalse(disabled.available());
-        assertNull(disabled.asOf(List.of(trade(BOND, "2026-11-26", InvestmentLedger.Type.BUY, "1")),
-                LocalDate.parse("2026-11-28")).getFirst().value());
     }
 
     private MarketValuations.Position position(List<InvestmentLedger.Entry> trades, String date) {

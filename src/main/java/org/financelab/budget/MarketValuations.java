@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -39,11 +41,13 @@ class MarketValuations {
 
     private final boolean synthetic;
 
-    MarketValuations(@Value("${budget.instrument-catalogue.synthetic:false}") boolean synthetic) {
-        this.synthetic = synthetic;
-    }
+    private final MoexQuotes moex;
 
-    boolean available() { return synthetic; }
+    MarketValuations(@Value("${budget.instrument-catalogue.synthetic:false}") boolean synthetic,
+                     Environment environment, MoexQuotes moex) {
+        this.synthetic = synthetic || environment.acceptsProfiles(Profiles.of("demo"));
+        this.moex = moex;
+    }
 
     List<Position> current(List<InvestmentLedger.Entry> entries) {
         return asOf(entries, LocalDate.now(MOSCOW));
@@ -62,9 +66,9 @@ class MarketValuations {
     }
 
     private Position value(String instrument, BigDecimal units, LocalDate date) {
-        Quote quote = (synthetic ? DEMO_QUOTES : List.<Quote>of()).stream()
+        Quote quote = synthetic ? DEMO_QUOTES.stream()
                 .filter(candidate -> candidate.instrument().equals(instrument) && !candidate.tradeDate().isAfter(date))
-                .max(Comparator.comparing(Quote::tradeDate)).orElse(null);
+                .max(Comparator.comparing(Quote::tradeDate)).orElse(null) : moex.latest(instrument, date);
         if (quote == null) {
             return new Position(instrument, display(units), null, null, null, null, null, null,
                     null, false, null, null, null, null);
@@ -74,7 +78,7 @@ class MarketValuations {
         BigDecimal value = quote.bond()
                 ? quote.accrued() == null ? null : clean.add(quote.accrued().multiply(units))
                 : clean;
-        return new Position(instrument, display(units), SYNTHETIC_SOURCE, quote.board(), quote.currency(),
+        return new Position(instrument, display(units), synthetic ? SYNTHETIC_SOURCE : "MOEX ISS", quote.board(), quote.currency(),
                 quote.bond() ? "% от номинала" : "за единицу", display(quote.price()), quote.tradeDate().toString(),
                 age, age > STALE_AFTER_DAYS, display(quote.nominal()), display(quote.accrued()),
                 quote.bond() ? display(clean) : null, display(value));
