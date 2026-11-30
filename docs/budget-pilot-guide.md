@@ -20,12 +20,15 @@ SQLite storage, the systemd unit, credential recovery and the two-device release
 
 ## Run the local fixture
 
-Use JDK 25 and Maven 3.9 or newer. From the repository root, build the
-application and set two distinct disposable passwords for the synthetic
-accounts `owner-a` and `owner-b`. The following example uses a POSIX shell.
+Use JDK 25, Maven 3.9 or newer and OpenSSL. From the repository root, run
+the Maven tests and package the application, then start it with a temporary
+SQLite database and two disposable accounts, `owner-a` and `owner-b`.
+The following example uses a POSIX shell.
 
 ```sh
-mvn verify
+mvn verify || exit 1
+fixture_dir="$(mktemp -d)" || exit 1
+export BUDGET_DB="$fixture_dir/fixture.sqlite"
 export BUDGET_OWNER_A_PASSWORD="$(openssl rand -hex 12)"
 export BUDGET_OWNER_B_PASSWORD="$(openssl rand -hex 12)"
 printf 'owner-a: %s\nowner-b: %s\n' "$BUDGET_OWNER_A_PASSWORD" "$BUDGET_OWNER_B_PASSWORD"
