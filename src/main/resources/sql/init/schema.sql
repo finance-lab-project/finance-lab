@@ -324,3 +324,9 @@ CREATE TABLE IF NOT EXISTS account_preferences (
     owner TEXT PRIMARY KEY,
     language TEXT NOT NULL CHECK (language IN ('ru', 'en'))
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS fire_exposure_mapping (
+    owner TEXT NOT NULL, instrument TEXT NOT NULL, effective TEXT NOT NULL,
+    source TEXT NOT NULL, direct TEXT NOT NULL, classes TEXT NOT NULL, factors TEXT NOT NULL,
+    PRIMARY KEY (owner, instrument, effective)
+);

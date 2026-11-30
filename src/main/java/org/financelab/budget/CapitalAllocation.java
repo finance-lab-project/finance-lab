@@ -1,0 +1,113 @@
+package org.financelab.budget;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+
+@Service
+class CapitalAllocation {
+    record Holding(String identifier, String currency, BigDecimal value, BigDecimal rubles, String tradeDate,
+                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash) {}
+
+    record Report(List<Holding> holdings, List<String> incompleteAccounts, BigDecimal valued, BigDecimal covered,
+                  int unpriced, int excluded, Map<String, BigDecimal> ownership, Map<String, BigDecimal> currencies,
+                  Map<String, BigDecimal> lookThrough, Map<String, BigDecimal> factors) {
+        public BigDecimal percent(BigDecimal value) {
+            return covered.signum() == 0 ? null : value.movePointRight(2).divide(covered, 2, RoundingMode.HALF_UP);
+        }
+    }
+
+    private final InvestmentLedger ledger;
+    private final MarketValuations markets;
+    private final ExchangeRates rates;
+    private final ExposureMappings mappings;
+    private final InstrumentCatalogue catalogue;
+
+    CapitalAllocation(InvestmentLedger ledger, MarketValuations markets, ExchangeRates rates,
+                      ExposureMappings mappings, InstrumentCatalogue catalogue) {
+        this.ledger = ledger;
+        this.markets = markets;
+        this.rates = rates;
+        this.mappings = mappings;
+        this.catalogue = catalogue;
+    }
+
+    Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
+        var entries = new ArrayList<InvestmentLedger.Entry>();
+        var incomplete = new ArrayList<String>();
+        for (var account : selected) {
+            var history = ledger.overviewHistory(owner, account.id(), date);
+            if (history.latestOpening() == null ? history.entries().isEmpty() : history.unknownOpeningComposition()) {
+                incomplete.add(account.name());
+                // An unitemized opening cannot be safely reconstructed from later trades alone.
+                continue;
+            }
+            entries.addAll(history.entries());
+        }
+        var cash = new LinkedHashMap<String, BigDecimal>();
+        for (var entry : entries) cash.merge(entry.currency(), entry.netCash(), BigDecimal::add);
+        var holdings = new ArrayList<Holding>();
+        cash.forEach((currency, amount) -> {
+            if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
+                    null, "cash", true, null, true));
+        });
+        var metadata = mappings.at(owner, date);
+        for (var position : markets.asOf(entries, date, true)) {
+            var mapping = metadata.get(position.instrument());
+            String direct = position.nominal() != null ? "bond" : catalogue.assetClass(position.instrument());
+            if (direct.equals("unknown") && mapping != null) direct = mapping.direct();
+            var value = position.value() == null ? null : new BigDecimal(position.value());
+            holdings.add(new Holding(position.instrument(), position.currency(), value,
+                    convert(position.currency(), value, date), position.tradeDate(), direct,
+                    !position.stale(), mapping, false));
+        }
+        return summarize(holdings, incomplete);
+    }
+
+    private BigDecimal convert(String currency, BigDecimal value, LocalDate date) {
+        if (value == null) return null;
+        var rate = rates.applicable(currency, date);
+        return rate == null ? null : rate.convert(value);
+    }
+
+    static Report summarize(List<Holding> holdings, List<String> incomplete) {
+        var ownership = new LinkedHashMap<String, BigDecimal>();
+        var currencies = new LinkedHashMap<String, BigDecimal>();
+        var lookThrough = new LinkedHashMap<String, BigDecimal>();
+        var factors = new LinkedHashMap<String, BigDecimal>();
+        BigDecimal covered = BigDecimal.ZERO, valued = BigDecimal.ZERO;
+        int unpriced = 0, excluded = 0;
+        for (var holding : holdings) {
+            var value = holding.rubles();
+            if (value == null) { unpriced++; continue; }
+            valued = valued.add(value);
+            if (!holding.eligible()) { excluded++; continue; }
+            covered = covered.add(value);
+            ownership.merge(holding.direct(), value, BigDecimal::add);
+            currencies.merge(holding.currency(), value, BigDecimal::add);
+            var mapping = holding.mapping();
+            if (holding.direct().equals("fund")) {
+                distribute(lookThrough, value, mapping == null ? Map.of() : mapping.classes());
+            } else {
+                lookThrough.merge(holding.direct(), value, BigDecimal::add);
+            }
+            distribute(factors, value, mapping == null ? Map.of() : mapping.factors());
+        }
+        return new Report(holdings, incomplete, valued, covered, unpriced, excluded, ownership, currencies, lookThrough, factors);
+    }
+
+    private static void distribute(Map<String, BigDecimal> totals, BigDecimal value, Map<String, BigDecimal> weights) {
+        var remainder = value;
+        for (var entry : weights.entrySet()) {
+            var part = value.multiply(entry.getValue()).movePointLeft(2);
+            totals.merge(entry.getKey(), part, BigDecimal::add);
+            remainder = remainder.subtract(part);
+        }
+        if (remainder.signum() != 0) totals.merge("unknown", remainder, BigDecimal::add);
+    }
+}

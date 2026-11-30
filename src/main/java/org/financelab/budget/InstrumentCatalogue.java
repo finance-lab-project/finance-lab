@@ -22,6 +22,12 @@ class InstrumentCatalogue {
         this.synthetic = synthetic;
     }
 
+    String assetClass(String identifier) {
+        if (!synthetic) return "unknown";
+        return DEMO.stream().filter(instrument -> instrument.isin().equals(identifier))
+                .map(instrument -> instrument.type().substring("ledger.".length())).findFirst().orElse("unknown");
+    }
+
     List<Instrument> search(String query) {
         if (!synthetic) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
