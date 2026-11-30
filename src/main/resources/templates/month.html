@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${title} · Finance Lab|">Месяц · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/period-picker.js}"></script>
+    <script defer th:src="@{/money.js}"></script>
     <script th:attr="data-save-unconfirmed=#{client.save-unconfirmed},
             data-month-session-ended=#{client.month-session-ended},
             data-month-save-failed=#{client.month-save-failed}" defer th:src="@{/month.js}"></script>
@@ -16,14 +18,14 @@
     <form th:action="@{/logout}" method="post"><button class="text-button" th:text="#{ui.sign-out}">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab" th:aria-label="#{ui.finance-lab-sections}">
-        <strong th:text="#{ui.budget}">Бюджет</strong>
-        <span class="selected" aria-current="page" th:text="#{ui.month}">Месяц</span>
-        <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
-        <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
-        <a class="nav-link" th:href="@{/history/{p}(p=${historyPeriod})}" th:text="#{ui.enter-history}">Ввод истории</a>
-        <a class="nav-link" th:href="@{/investments}" th:text="#{ui.investments}">Инвестиции</a>
-        <a class="nav-link" th:href="@{/fire}">FIRE</a>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('budget', @{/months/{p}(p=${period})})}"></nav>
+        <nav class="budget-nav" aria-label="Страницы бюджета" th:aria-label="#{nav.budget-pages}">
+            <span class="selected" aria-current="page" th:text="#{ui.month}">Месяц</span>
+            <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
+            <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
+            <a class="nav-link" th:href="@{/history/{p}(p=${historyPeriod})}" th:text="#{ui.enter-history}">Ввод истории</a>
+        </nav>
     </aside>
     <main id="month">
         <div class="period-bar">
@@ -36,8 +38,10 @@
                                     th:selected="${i.count == period.monthValue}"></option>
                         </select>
                     </label>
-                    <label><span th:remove="tag" th:text="#{ui.year}">Год</span> <input name="year" type="number" min="1" max="9999" required th:value="${period.year}"></label>
-                    <button type="submit" class="text-button" th:text="#{ui.go}">Перейти</button>
+                    <label><span th:remove="tag" th:text="#{ui.year}">Год</span>
+                        <input name="year" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                               required th:value="${#numbers.formatInteger(period.year, 4)}">
+                    </label>
                 </form>
             </div>
             <div class="actions">
@@ -69,11 +73,14 @@
                     <div><dt th:text="#{ui.essential-expenses}">Необходимые расходы</dt><dd id="plan-needs" th:text="${@rubles.display(allocation.needs())}"></dd></div>
                     <div><dt th:text="#{ui.discretionary-expenses}">Свободные расходы</dt><dd id="plan-pool" th:text="${@rubles.display(allocation.pool())}"></dd></div>
                 </dl>
-                <h2 class="subheading" th:text="#{ui.investments}">Инвестиции</h2>
-                <dl class="summary">
-                    <div><dt th:text="#{ui.target}">Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
+                <h2 class="subheading" id="investment-plan-heading" th:text="#{ui.investments}">Инвестиции</h2>
+                <dl class="summary" aria-labelledby="investment-plan-heading"
+                    th:attr="aria-describedby=${allocation.target() > allocation.investments() ? 'investment-shortfall' : null}">
+                    <div th:if="${allocation.target() > allocation.investments()}"><dt th:text="#{ui.target}">Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
                     <div><dt th:text="#{ui.planned}">По плану</dt><dd id="plan-investments" th:text="${@rubles.display(allocation.investments())}"></dd></div>
                 </dl>
+                <p th:if="${allocation.target() > allocation.investments()}" class="notice" id="investment-shortfall"
+                   th:text="|После необходимых расходов до инвестиционной цели не хватает ${@rubles.display(allocation.target() - allocation.investments())}.|"></p>
                 <p th:if="${allocation.shortfall().signum() > 0}" class="notice error" id="plan-shortfall"
                    th:text="#{plan.shortfall(${@rubles.display(allocation.shortfall())})}"></p>
             </section>
@@ -127,7 +134,7 @@
                         </td>
                         <td data-label="Остаток месяца" class="remainder" th:classappend="${row.remainder().signum() < 0} ? 'negative'"
                             th:text="${@rubles.display(row.remainder())}" th:data-label="#{ui.monthly-remainder}"></td>
-                        <td data-label="Буфер на начало месяца" class="buffer" th:classappend="${row.buffer() < 0} ? 'negative'"
+                        <td data-label="Буфер на начало месяца" class="buffer" th:classappend="${row.buffer().signum() < 0} ? 'negative'"
                             th:text="${@rubles.display(row.buffer())}" th:data-label="#{ui.opening-buffer}"></td>
                         <td data-label="Доступно с учётом буфера" class="available"
                             th:classappend="${row.available().signum() < 0} ? 'negative'"
@@ -166,5 +173,6 @@
         <th:block th:if="${editing}"><dialog th:replace="~{period-dialog :: unsaved}"></dialog></th:block>
     </main>
 </div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>

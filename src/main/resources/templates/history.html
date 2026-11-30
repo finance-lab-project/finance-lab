@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="#{ui.enter-history-finance-lab}">Ввод истории · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/period-picker.js}"></script>
+    <script defer th:src="@{/money.js}"></script>
     <script defer th:src="@{/month.js}"></script>
 </head>
 <body>
@@ -14,20 +16,21 @@
     <form th:action="@{/logout}" method="post"><button class="text-button" th:text="#{ui.sign-out}">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab" th:aria-label="#{ui.finance-lab-sections}">
-        <strong th:text="#{ui.budget}">Бюджет</strong>
-        <a class="nav-link" th:href="@{/}" th:text="#{ui.month}">Месяц</a>
-        <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
-        <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
-        <span class="selected" aria-current="page" th:text="#{ui.enter-history}">Ввод истории</span>
-        <a class="nav-link" th:href="@{/investments}" th:text="#{ui.investments}">Инвестиции</a>
-        <a class="nav-link" th:href="@{/fire}">FIRE</a>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('budget', @{/})}"></nav>
+        <nav class="budget-nav" aria-label="Страницы бюджета" th:aria-label="#{nav.budget-pages}">
+            <a class="nav-link" th:href="@{/}" th:text="#{ui.month}">Месяц</a>
+            <a class="nav-link" data-year-report th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
+            <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
+            <span class="selected" aria-current="page" th:text="#{ui.enter-history}">Ввод истории</span>
+        </nav>
     </aside>
     <main id="history">
         <div class="period-bar">
             <div>
                 <h1 th:text="#{ui.enter-history}">Ввод истории</h1>
-                <form id="period-picker" class="period-picker" th:action="@{/history}" method="get">
+                <form id="period-picker" class="period-picker" th:action="@{/history}" method="get"
+                      th:data-latest-period="${current.minusMonths(1)}">
                     <label><span th:remove="tag" th:text="#{ui.month}">Месяц</span>
                         <select name="month">
                             <option th:each="name, i : ${months}" th:value="${i.count}" th:text="${name}"
@@ -35,10 +38,9 @@
                         </select>
                     </label>
                     <label><span th:remove="tag" th:text="#{ui.year}">Год</span>
-                        <input name="year" type="number" min="1" th:max="${current.minusMonths(1).year}"
-                               required th:value="${period.year}">
+                        <input name="year" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                               required th:value="${#numbers.formatInteger(period.year, 4)}">
                     </label>
-                    <button type="submit" class="text-button" th:text="#{ui.go}">Перейти</button>
                 </form>
             </div>
             <div class="actions">
@@ -114,5 +116,6 @@
         <dialog th:replace="~{period-dialog :: unsaved}"></dialog>
     </main>
 </div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>

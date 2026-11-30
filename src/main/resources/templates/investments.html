@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="#{ui.investments-finance-lab}">Инвестиции · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/period-picker.js}"></script>
+    <script defer th:src="@{/money.js}"></script>
 </head>
 <body>
 <header class="app-bar">
@@ -13,14 +15,8 @@
     <form th:action="@{/logout}" method="post"><button class="text-button" th:text="#{ui.sign-out}">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab" th:aria-label="#{ui.finance-lab-sections}">
-        <strong th:text="#{ui.budget}">Бюджет</strong>
-        <a class="nav-link" th:href="@{/months/{p}(p=${period})}" th:text="#{ui.month}">Месяц</a>
-        <a class="nav-link" th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
-        <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
-        <a class="nav-link" th:href="@{/history}" th:text="#{ui.enter-history}">Ввод истории</a>
-        <span class="selected" aria-current="page" th:text="#{ui.investments}">Инвестиции</span>
-        <a class="nav-link" th:href="@{/fire}">FIRE</a>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('investments', @{/months/{p}(p=${period})})}"></nav>
     </aside>
     <main id="investments">
         <h1 th:text="#{ui.investments}">Инвестиции</h1>
@@ -31,8 +27,10 @@
                             th:selected="${i.count == period.monthValue}"></option>
                 </select>
             </label>
-            <label><span th:remove="tag" th:text="#{ui.year}">Год</span> <input name="year" type="number" min="1" max="9999" required th:value="${period.year}"></label>
-            <button type="submit" class="text-button" th:text="#{ui.go}">Перейти</button>
+            <label><span th:remove="tag" th:text="#{ui.year}">Год</span>
+                <input name="year" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+                       required th:value="${#numbers.formatInteger(period.year, 4)}">
+            </label>
         </form>
         <section aria-labelledby="investment-period">
             <h2 id="investment-period" th:text="${title}"></h2>
@@ -89,14 +87,14 @@
                     <p th:if="${savedAccount == account.id()}" class="notice" role="status" th:text="#{ui.data-saved}">Данные сохранены.</p>
                     <div class="field-grid">
                         <label><span th:text="${account.kind().name() == 'INVESTMENT' ? #messages.msg('ui.month-end-value') : #messages.msg('ui.month-end-balance')}"></span>
-                            <input type="text" inputmode="decimal" autocomplete="off" name="closingValue" required
+                            <input data-money type="text" inputmode="decimal" autocomplete="off" name="closingValue" required
                                    th:value="${editing ? draft.get('closingValue') : (figures == null ? '' : @rubles.number(figures.closingValue()))}"
                                    th:attr="aria-invalid=${valueError != null},aria-describedby=${valueError != null ? 'value-error-' + account.id() : null}">
                             <small th:if="${valueError != null}" th:id="|value-error-${account.id()}|"
                                    class="error" role="alert" th:text="${valueError}"></small>
                         </label>
                         <label><span th:remove="tag" th:text="#{ui.credited-income-79}">Зачисленный доход, ₽</span>
-                            <input type="text" inputmode="decimal" autocomplete="off" name="creditedIncome" required
+                            <input data-money type="text" inputmode="decimal" autocomplete="off" name="creditedIncome" required
                                    th:value="${editing ? draft.get('creditedIncome') : (figures == null ? '' : @rubles.number(figures.creditedIncome()))}"
                                    th:attr="aria-invalid=${incomeError != null},aria-describedby=${incomeError != null ? 'income-error-' + account.id() : 'investment-income-help'}">
                             <small th:if="${incomeError != null}" th:id="|income-error-${account.id()}|"
@@ -104,11 +102,14 @@
                         </label>
                     </div>
                     <button class="primary" type="submit" th:text="#{ui.save}">Сохранить</button>
+                    <a class="button secondary" data-investment-ledger
+                       th:href="@{/investments/{p}/accounts/{id}/ledger(p=${period},id=${account.id()})}" th:text="#{investments.ledger-link}">Операции по счёту</a>
                 </fieldset>
             </form>
             <p th:if="${accounts.isEmpty()}" class="hint" th:text="#{ui.add-an-account-to-record}">Добавьте счёт, чтобы записать его стоимость и зачисленный доход.</p>
         </section>
     </main>
 </div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>

@@ -47,7 +47,7 @@ class InterfaceLanguage {
                 Principal owner = request.getUserPrincipal();
                 String language = owner == null ? guest : jdbc.sql(
                         "SELECT language FROM account_preferences WHERE owner = :owner")
-                        .param("owner", owner.getName()).query(String.class).optional().orElse(guest);
+                        .param("owner", PilotIdentity.ownerId(owner)).query(String.class).optional().orElse(guest);
                 Locale locale = "en".equals(language) ? Locale.ENGLISH : RUSSIAN;
                 request.setAttribute(REQUEST_LOCALE, locale);
                 return locale;
@@ -71,7 +71,7 @@ class InterfaceLanguage {
             jdbc.sql("""
                     INSERT INTO account_preferences (owner, language) VALUES (:owner, :language)
                     ON CONFLICT (owner) DO UPDATE SET language = excluded.language
-                    """).param("owner", owner.getName()).param("language", language).update();
+                    """).param("owner", PilotIdentity.ownerId(owner)).param("language", language).update();
         }
         String cookie = ResponseCookie.from(COOKIE, language).path("/")
                 .httpOnly(true).secure(request.isSecure()).sameSite("Lax")

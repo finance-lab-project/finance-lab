@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>FIRE · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <script defer th:src="@{/money.js}"></script>
 </head>
 <body>
 <header class="app-bar">
@@ -13,14 +14,8 @@
     <form th:action="@{/logout}" method="post"><button class="text-button" th:text="#{ui.sign-out}">Выйти</button></form>
 </header>
 <div class="layout">
-    <aside aria-label="Разделы Finance Lab" th:aria-label="#{ui.finance-lab-sections}">
-        <strong th:text="#{ui.budget}">Бюджет</strong>
-        <a class="nav-link" th:href="@{/months/{p}(p=${period})}" th:text="#{ui.month}">Месяц</a>
-        <a class="nav-link" th:href="@{/years/{y}(y=${period.year})}" th:text="#{ui.summary}">Итоги</a>
-        <a class="nav-link" th:href="@{/settings}" th:text="#{ui.settings}">Настройки</a>
-        <a class="nav-link" th:href="@{/history}" th:text="#{ui.enter-history}">Ввод истории</a>
-        <a class="nav-link" th:href="@{/investments}" th:text="#{ui.investments}">Инвестиции</a>
-        <span class="selected" aria-current="page">FIRE</span>
+    <aside>
+        <nav th:replace="~{product-navigation :: sections('fire', @{/months/{p}(p=${observationMonth ?: period})})}"></nav>
     </aside>
     <main id="fire">
         <h1>FIRE</h1>
@@ -87,7 +82,7 @@
             <h2 id="fire-goals" th:text="#{ui.goals}">Цели</h2>
             <form id="capital-goal-form" th:action="@{/fire/goals/capital}" method="post">
                 <label class="setting-field"><span th:remove="tag" th:text="#{ui.capital-target-225}">Цель по капиталу, ₽</span>
-                    <input name="amount" type="text" inputmode="numeric" required
+                    <input data-money name="amount" type="text" inputmode="numeric" required
                            th:value="${capitalDraft != null ? capitalDraft : (capitalGoal == null ? '' : @rubles.number(capitalGoal))}"
                            th:attr="aria-invalid=${capitalError != null},aria-describedby=${capitalError != null ? 'capital-error' : null}">
                 </label>
@@ -96,7 +91,7 @@
             </form>
             <form id="income-goal-form" th:action="@{/fire/goals/income}" method="post">
                 <label class="setting-field"><span th:remove="tag" th:text="#{ui.monthly-passive-income-target}">Цель по пассивному доходу в месяц, ₽</span>
-                    <input name="amount" type="text" inputmode="numeric" required
+                    <input data-money name="amount" type="text" inputmode="numeric" required
                            th:value="${incomeDraft != null ? incomeDraft : (incomeGoal == null ? '' : @rubles.number(incomeGoal))}"
                            th:attr="aria-invalid=${incomeError != null},aria-describedby=${incomeError != null ? 'income-error' : null}">
                 </label>
@@ -120,5 +115,6 @@
         </section>
     </main>
 </div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>

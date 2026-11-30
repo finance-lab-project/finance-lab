@@ -43,13 +43,14 @@ class HistoryController {
         }
         response.setStatus(HttpStatus.BAD_REQUEST.value());
         model.addAttribute("periodError", true);
-        return view(model, owner.getName(), latest, store.readHistory(owner.getName(), latest));
+        return view(model, PilotIdentity.ownerId(owner), latest, store.readHistory(PilotIdentity.ownerId(owner), latest));
     }
 
     @GetMapping("/{month}")
-    String history(Principal owner, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month, Model model) {
+    String history(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month, Model model) {
+        String owner = PilotIdentity.ownerId(principal);
         requirePast(month);
-        return view(model, owner.getName(), month, store.readHistory(owner.getName(), month));
+        return view(model, owner, month, store.readHistory(owner, month));
     }
 
     @PostMapping("/{month}")
@@ -57,7 +58,7 @@ class HistoryController {
                 @RequestParam long revision, @RequestParam long planRevision, @RequestParam Map<String, String> fields,
                 Model model, HttpServletResponse response, RedirectAttributes redirect) {
         requirePast(month);
-        String owner = principal.getName();
+        String owner = PilotIdentity.ownerId(principal);
         History saved = store.readHistory(owner, month);
         var draft = new HashMap<>(fields);
         var errors = new HashMap<String, String>();
@@ -108,7 +109,7 @@ class HistoryController {
         Map<String, String> fields = new HashMap<>();
         MonthActuals.addFigureFields(fields, saved.figures());
         for (var row : saved.categories()) {
-            fields.put("plan-" + row.code(), row.recorded() ? Rubles.number(row.plan()) : "");
+            fields.put("plan-" + row.code(), row.explicitPlan() ? Rubles.number(row.plan()) : "");
             fields.put("amount-" + row.code(), row.actualRecorded() ? Rubles.number(row.actual()) : "");
         }
         return fields;
@@ -124,10 +125,10 @@ class HistoryController {
             boolean actualMissing = draft.getOrDefault(actualKey, "").isBlank();
             if (!row.recorded() && planMissing && actualMissing) continue;
 
-            long plan = !row.recorded() && planMissing ? 0 : MonthActuals.amount(planKey, draft, errors);
-            long actual = !row.actualRecorded() && actualMissing ? 0 : MonthActuals.amount(actualKey, draft, errors);
+            long plan = planMissing ? row.effectivePlan() : Rubles.parseField(planKey, draft, errors);
+            long actual = !row.actualRecorded() && actualMissing ? 0 : Rubles.parseField(actualKey, draft, errors);
             if (plan < 0) errors.put(planKey, InterfaceLanguage.text("validation.negative-plan-amount"));
-            categories.add(new HistoricalEdit(row.code(), plan, actual, !actualMissing));
+            categories.add(new HistoricalEdit(row.code(), plan, actual, !actualMissing, !planMissing));
         }
         return categories;
     }
