@@ -48,8 +48,7 @@ test('synthetic valuation refresh retains the last dated quote on failure and re
     ]) {
         assert.ok(lastQuote.includes(detail), detail);
     }
-    const age = Number(lastQuote.match(/Возраст \(дней\): (\d+)/)[1]);
-    assert.equal(lastQuote.includes('Котировка устарела'), age > 7);
+    assert.doesNotMatch(lastQuote, /Котировка устарела/);
 
     const endpoint = '**/ledger/valuations';
     let attempts = 0;
@@ -67,40 +66,53 @@ test('synthetic valuation refresh retains the last dated quote on failure and re
         await route.fulfill({ response });
     });
 
-    await page.clock.install();
+    await page.clock.install({ time: new Date('2026-11-28T09:00:00Z') });
     await interval.selectOption('1');
+    const periodicPortfolio = await rows.allTextContents();
     await page.clock.fastForward(60_000);
     const request = await pending;
     await status.filter({ hasText: 'Обновление котировок' }).waitFor();
     await page.clock.fastForward(120_000);
     assert.equal(attempts, 1);
     assert.equal(await refresh.isDisabled(), true);
-    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+    assert.deepEqual(await rows.allTextContents(), periodicPortfolio);
 
     await request.fulfill({ status: 503 });
     await status.filter({ hasText: 'Показаны последние полученные данные' }).waitFor();
-    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+    assert.deepEqual(await rows.allTextContents(), periodicPortfolio);
 
     const updated = page.waitForResponse(response => response.url().endsWith('/ledger/valuations'));
     await page.clock.fastForward(60_000);
     assert.equal((await updated).status(), 200);
     await status.filter({ hasText: 'Котировки проверены' }).waitFor();
-    assert.deepEqual(await rows.allTextContents(), lastPortfolio);
+    assert.deepEqual(await rows.allTextContents(), periodicPortfolio);
     assert.equal(attempts, 2);
     await interval.selectOption('0');
     await page.clock.fastForward(120_000);
     assert.equal(attempts, 2);
 });
 
-test('manual and scheduled refresh render advancing dated quotes from the valuation endpoint', async t => {
+const quoteFixture = {
+    instrument: 'TEST', units: '2', source: 'MOEX ISS', board: 'TQBR',
+    currency: 'RUB', quoteUnit: 'за единицу', stale: false, nominal: null,
+};
+
+async function openValuationPanel(t, time, handler) {
     const page = await demoPage(t);
     await signIn(page);
     await page.goto('/investments/2026-11');
-    const accountName = 'Advancing valuation ' + randomUUID();
+    const accountName = 'Mocked valuation ' + randomUUID();
     const accountForm = page.locator('#add-investment-account');
     await accountForm.locator('[name="name"]').fill(accountName);
     await accountForm.locator('button[type="submit"]').click();
+    await page.clock.install({ time: new Date(time) });
+    await page.route('**/ledger/valuations', handler);
+    await page.locator('.investment-account').filter({ hasText: accountName })
+        .locator('[data-investment-ledger]').click();
+    return { page, panel: page.locator('#market-valuations') };
+}
 
+test('manual and scheduled refresh render advancing dated quotes from the valuation endpoint', async t => {
     const quotes = [
         { price: '120', tradeDate: '2026-11-03', ageDays: 3, value: '240' },
         { price: '125', tradeDate: '2026-11-05', ageDays: 1, value: '250' },
@@ -109,18 +121,13 @@ test('manual and scheduled refresh render advancing dated quotes from the valuat
     ];
     let revision = 0;
     let requests = 0;
-    await page.route('**/ledger/valuations', route => {
+    const { page, panel } = await openValuationPanel(t, '2026-11-06T09:00:00Z', route => {
         requests++;
         return route.fulfill({ json: [{
-            instrument: 'TEST', units: '2', source: 'MOEX ISS', board: 'TQBR',
-            currency: 'RUB', quoteUnit: 'за единицу', stale: false, nominal: null,
+            ...quoteFixture,
             ...quotes[revision],
         }] });
     });
-    await page.locator('.investment-account').filter({ hasText: accountName })
-        .locator('[data-investment-ledger]').click();
-
-    const panel = page.locator('#market-valuations');
     const row = panel.locator('[data-positions] li');
     async function assertQuote(quote) {
         await row.filter({ hasText: 'Дата торгов: ' + quote.tradeDate }).waitFor();
@@ -138,7 +145,6 @@ test('manual and scheduled refresh render advancing dated quotes from the valuat
     revision = 1;
     await panel.getByRole('button', { name: 'Обновить котировки' }).click();
     await assertQuote(quotes[1]);
-    await page.clock.install();
     await panel.locator('[data-interval]').selectOption('1');
     revision = 2;
     await page.clock.fastForward(60_000);
@@ -146,8 +152,65 @@ test('manual and scheduled refresh render advancing dated quotes from the valuat
     assert.equal(requests, 3);
 
     await panel.locator('[data-interval]').selectOption('0');
+    await page.clock.setSystemTime(new Date('2026-11-28T09:00:00Z'));
     revision = 3;
     await panel.getByRole('button', { name: 'Обновить котировки' }).click();
-    await row.filter({ hasText: 'Котировка устарела' }).waitFor();
+    await row.filter({ hasText: 'Возраст (дней): 22' }).waitFor();
     await assertQuote(quotes[3]);
+    assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
+});
+
+const beforeMoscowMidnight = '2026-12-04T20:59:30Z';
+const retainedQuote = {
+    ...quoteFixture, tradeDate: '2026-11-27', ageDays: 7, price: '130', value: '260',
+};
+
+test('periodic mode ages the retained quote at Moscow midnight and warns after a failed refresh', async t => {
+    let requests = 0;
+    const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight, route =>
+        ++requests === 1 ? route.fulfill({ json: [retainedQuote] }) : route.fulfill({ status: 503 }));
+    const row = panel.locator('[data-positions] li');
+    await row.waitFor();
+    await panel.locator('[data-interval]').selectOption('1');
+    const before = await row.innerText();
+    assert.match(before, /Возраст \(дней\): 7/);
+    assert.doesNotMatch(before, /Котировка устарела/);
+
+    await page.clock.fastForward(31_000);
+    await row.filter({ hasText: 'Котировка устарела' }).waitFor();
+    assert.equal(requests, 1);
+    await page.clock.fastForward(60_000);
+    await panel.getByRole('status').filter({ hasText: 'Не удалось обновить котировки' }).waitFor();
+    assert.equal(requests, 2);
+    const after = await row.innerText();
+    assert.match(after, /Возраст \(дней\): 8 · Котировка устарела/);
+    assert.equal(after.replace('8 · Котировка устарела', '7'), before);
+});
+
+test('manual mode preserves the dated quote and last successful button refresh across Moscow midnight', async t => {
+    let requests = 0;
+    const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight, route =>
+        ++requests <= 2 ? route.fulfill({ json: [retainedQuote] }) : route.fulfill({ status: 503 }));
+    const row = panel.locator('[data-positions] li');
+    const lastRefresh = panel.locator('[data-manual-refresh] time');
+    const refresh = panel.getByRole('button', { name: 'Обновить котировки' });
+    await row.waitFor();
+    assert.equal(await lastRefresh.innerText(), '—');
+    assert.equal(await lastRefresh.getAttribute('datetime'), null);
+    await refresh.click();
+    await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
+    const successfulTime = await lastRefresh.getAttribute('datetime');
+    const displayedTime = await lastRefresh.innerText();
+    assert.match(successfulTime, /^2026-12-04T20:59:/);
+    const before = await row.innerText();
+    assert.match(before, /Дата торгов: 2026-11-27 · Возраст \(дней\): 7/);
+
+    await page.clock.fastForward(31_000);
+    await refresh.click();
+    await panel.getByRole('status').filter({ hasText: 'Не удалось обновить котировки' }).waitFor();
+    assert.equal(requests, 3);
+    assert.equal(await row.innerText(), before);
+    assert.equal(await lastRefresh.getAttribute('datetime'), successfulTime);
+    assert.equal(await lastRefresh.innerText(), displayedTime);
+    assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
 });
