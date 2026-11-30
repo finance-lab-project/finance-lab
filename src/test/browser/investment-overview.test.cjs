@@ -3,6 +3,29 @@ const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const { demoPage, signIn } = require('./fixture.cjs');
 
+async function createAccount(page) {
+    const accountName = 'Synthetic overview ' + randomUUID();
+    const create = page.locator('#add-investment-account');
+    await create.locator('[name="name"]').fill(accountName);
+    await create.locator('button[type="submit"]').click();
+    const account = page.locator('.investment-account').filter({ hasText: accountName });
+    await account.locator('[data-investment-ledger]').click();
+    return account;
+}
+
+async function addTransaction(page, type, fields) {
+    const form = page.locator('section[aria-labelledby="add-transaction"] form');
+    await form.locator('[name="type"]').selectOption(type);
+    for (const [name, value] of Object.entries(fields)) {
+        await form.locator('[name="' + name + '"]').fill(value);
+    }
+    const saved = page.waitForResponse(response =>
+        response.request().method() === 'POST' && response.url().endsWith('/ledger'));
+    await form.locator('button[type="submit"]').click();
+    assert.equal((await saved).status(), 302);
+    await page.waitForLoadState('domcontentloaded');
+}
+
 test('ledger portfolio shows dated value, cash, flows, payouts and account drill-down', async t => {
     const page = await demoPage(t);
     await signIn(page);
@@ -10,26 +33,9 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     // November is the synthetic quote month.
     const overviewPath = '/investments/2026-11';
     await page.goto(overviewPath);
-    const accountName = 'Synthetic overview ' + randomUUID();
-    const create = page.locator('#add-investment-account');
-    await create.locator('[name="name"]').fill(accountName);
-    await create.locator('button[type="submit"]').click();
-    const account = page.locator('.investment-account').filter({ hasText: accountName });
-    await account.locator('[data-investment-ledger]').click();
-
+    const account = await createAccount(page);
     const ledgerUrl = page.url();
-    const form = page.locator('section[aria-labelledby="add-transaction"] form');
-    async function add(type, fields) {
-        await form.locator('[name="type"]').selectOption(type);
-        for (const [name, value] of Object.entries(fields)) {
-            await form.locator('[name="' + name + '"]').fill(value);
-        }
-        const saved = page.waitForResponse(response =>
-            response.request().method() === 'POST' && response.url().endsWith('/ledger'));
-        await form.locator('button[type="submit"]').click();
-        assert.equal((await saved).status(), 302);
-        await page.waitForLoadState('domcontentloaded');
-    }
+    const add = (type, fields) => addTransaction(page, type, fields);
 
     await add('TRANSFER_IN', { date: '2026-11-25', amount: '10000' });
     await add('BUY', {
@@ -84,4 +90,51 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     await rub.locator('[data-value]').filter({ hasText: 'Нет полной оценки' }).waitFor();
     assert.equal(await rub.locator('[data-cash]').innerText(), '4055');
     assert.equal(await rub.locator('[data-inflows]').innerText(), '10000');
+});
+
+test('portfolio combines two accounts and drill-down scopes totals and transactions', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+
+    // Use a month before the November browser fixtures so their entries cannot affect this snapshot.
+    const overviewPath = '/investments/2026-10';
+    await page.goto(overviewPath);
+    const firstAccount = await createAccount(page);
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-10-05', amount: '10000' });
+    await addTransaction(page, 'INTEREST', { date: '2026-10-12', amount: '100' });
+    await addTransaction(page, 'TRANSFER_OUT', { date: '2026-10-19', amount: '1000' });
+
+    await page.goto(overviewPath);
+    await createAccount(page);
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-10-06', amount: '3000' });
+    await addTransaction(page, 'INTEREST', { date: '2026-10-13', amount: '40' });
+
+    const overview = page.locator('#ledger-overview');
+    const rub = overview.locator('[data-currency="RUB"]');
+    async function assertTotals(expected) {
+        assert.equal(await overview.locator('#portfolio-valuation-date').innerText(), '2026-10-31');
+        for (const [metric, value] of Object.entries(expected)) {
+            assert.equal(await rub.locator('[data-' + metric + ']').innerText(), value, metric);
+        }
+    }
+
+    await page.goto(overviewPath);
+    await assertTotals({
+        value: '12140', cash: '12140', inflows: '13000', outflows: '1000',
+        payouts: '140', change: '12140', profit: '140',
+    });
+
+    await page.getByRole('link', { name: 'Операции по счетам', exact: true }).click();
+    await firstAccount.locator('[data-investment-ledger]').click();
+    await assertTotals({
+        value: '9100', cash: '9100', inflows: '10000', outflows: '1000',
+        payouts: '100', change: '9100', profit: '100',
+    });
+
+    await page.getByRole('link', { name: 'История операций', exact: true }).click();
+    const transactions = page.locator('[data-entry-id] summary');
+    assert.deepEqual((await transactions.locator('[data-cash-change]').allTextContents()).sort(),
+        ['-1000 RUB', '100 RUB', '10000 RUB']);
+    const withdrawal = transactions.filter({ hasText: 'Вывод' });
+    assert.equal(await withdrawal.locator('[data-cash-change]').innerText(), '-1000 RUB');
 });
