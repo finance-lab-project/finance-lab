@@ -191,6 +191,7 @@ test('monthly snapshots and dated payouts coexist without carrying account value
         ['COUPON', { date: '2026-11-12', currency: 'RUB', amount: '6', instrument: 'XX0000000025' }],
         ['INTEREST', { date: '2026-11-13', currency: 'RUB', amount: '4' }],
         ['BUY', { date: '2026-11-14', currency: 'RUB', units: '2', unitPrice: '4', fee: '2', instrument: 'XX0000000033' }],
+        ['TRANSFER_OUT', { date: '2026-11-15', currency: 'RUB', amount: '7', fee: '1' }],
         ['DIVIDEND', { date: '2026-11-30', currency: 'USD', amount: '12.5', instrument: 'XX0000000017' }],
         ['TAX', { date: '2026-11-30', currency: 'USD', amount: '2.5' }],
         ['INTEREST', { date: '2026-12-01', currency: 'RUB', amount: '500' }],
@@ -201,7 +202,7 @@ test('monthly snapshots and dated payouts coexist without carrying account value
         await page.waitForFunction(count => document.querySelectorAll('[data-entry-id]').length === count, expectedCount);
     }
     assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'RUB' }) }).locator('dd').allTextContents(),
-        ['30', '10', '30']);
+        ['22', '10', '23']);
     assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'USD' }) }).locator('dd').allTextContents(),
         ['10', '12.5', '0']);
     assert.equal(await snapshot.innerText(), '2026-10');
