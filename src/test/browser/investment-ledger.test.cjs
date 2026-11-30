@@ -163,28 +163,42 @@ test('monthly snapshots and dated payouts coexist without carrying account value
     await create.locator('[name="name"]').fill(accountName);
     await create.locator('button[type="submit"]').click();
     const accountId = await account.getAttribute('id');
-    const saveSnapshot = async (value, income) => {
-        await account.locator('[name="closingValue"]').fill(value);
-        await account.locator('[name="creditedIncome"]').fill(income);
-        await account.locator('button[type="submit"]').click();
-        await account.getByRole('status').waitFor();
+    const saveSnapshot = async (targetAccount, value, income) => {
+        await targetAccount.locator('[name="closingValue"]').fill(value);
+        await targetAccount.locator('[name="creditedIncome"]').fill(income);
+        await targetAccount.locator('button[type="submit"]').click();
+        await targetAccount.getByRole('status').waitFor();
     };
-    await saveSnapshot('240000', '1000');
+    await saveSnapshot(account, '240000', '1000');
     await page.goto('/investments/2026-12');
-    await saveSnapshot('260000', '0');
+    await saveSnapshot(account, '260000', '0');
+    await page.goto('/investments/2026-11');
+    const otherAccountName = 'Synthetic second account ' + randomUUID();
+    const otherAccount = page.locator('.investment-account').filter({ hasText: otherAccountName });
+    await create.locator('[name="name"]').fill(otherAccountName);
+    await create.locator('button[type="submit"]').click();
+    await saveSnapshot(otherAccount, '99000', '700');
+    await otherAccount.locator('[data-investment-ledger]').click();
+
+    const snapshot = page.locator('[data-snapshot-period]');
+    const amount = async selector => (await page.locator(selector).innerText()).replace(/\s/g, '');
+    const movements = page.locator('[data-movement-currency]');
+    const form = page.locator('section[aria-labelledby="add-transaction"] form');
+    assert.equal(await snapshot.innerText(), '2026-11');
+    assert.equal(await amount('[data-snapshot-value]'), '99000₽');
+    await addEntry(form, 'INTEREST', { date: '2026-11-20', currency: 'RUB', amount: '700' });
+    await page.locator('[data-entry-id] [data-cash-change]').filter({ hasText: /^700 RUB$/ }).waitFor();
+    assert.deepEqual(await movements.locator('dd').allTextContents(), ['700', '700', '0']);
+
     await page.goto('/investments/2026-11');
     assert.equal(await account.locator('[name="closingValue"]').inputValue(), '');
     await account.locator('[data-investment-ledger]').click();
 
-    const snapshot = page.locator('[data-snapshot-period]');
-    const amount = async selector => (await page.locator(selector).innerText()).replace(/\s/g, '');
     assert.equal(await snapshot.innerText(), '2026-10');
     assert.equal(await amount('[data-snapshot-value]'), '240000₽');
     assert.equal(await amount('[data-snapshot-income]'), '1000₽');
-    const movements = page.locator('[data-movement-currency]');
     assert.equal(await movements.count(), 0);
 
-    const form = page.locator('section[aria-labelledby="add-transaction"] form');
     const operations = [
         ['INTEREST', { date: '2026-10-31', currency: 'RUB', amount: '1000' }],
         ['TRANSFER_IN', { date: '2026-11-01', currency: 'RUB', amount: '30' }],
