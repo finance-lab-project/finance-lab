@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import org.financelab.budget.InvestmentLedger.Payout;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -29,7 +30,7 @@ class InvestmentStore {
 
     record Figures(long closingValue, long creditedIncome) {}
     record AccountMonth(long id, String name, AccountKind kind, @Nullable Figures figures, @Nullable Long previousValue,
-                        @Nullable Long value, @Nullable InvestmentLedger.Payout payout, @Nullable String openingDate) {
+                        @Nullable Long value, @Nullable Payout payout, @Nullable String openingDate) {
         public BigDecimal income() { return payout == null ? null : payout.rubles(); }
         public boolean missingIncomeRate() { return payout != null && income() == null; }
     }
@@ -64,7 +65,7 @@ class InvestmentStore {
                         rs.getObject("previous_value") == null ? null : rs.getLong("previous_value"),
                         rs.getObject("account_value") == null ? null : rs.getLong("account_value"),
                         rs.getString("period") == null ? income.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month))
-                                : new InvestmentLedger.Payout(BigDecimal.valueOf(rs.getLong("credited_income"))), rs.getString("opening_date")))
+                                : new Payout(BigDecimal.valueOf(rs.getLong("credited_income"))), rs.getString("opening_date")))
                 .list();
     }
 

@@ -3,6 +3,7 @@ package org.financelab.budget;
 import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.List;
+import org.financelab.budget.InvestmentLedger.Payout;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -12,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 class FireStore {
     record Account(long id, String name, boolean selected, @Nullable YearMonth month, @Nullable Long balance,
                    @Nullable String openingDate) {}
-    record AccountIncome(YearMonth month, String name, @Nullable InvestmentLedger.Payout payout, boolean complete) {
+    record AccountIncome(YearMonth month, String name, @Nullable Payout payout, boolean complete) {
         BigDecimal credited() { return payout == null ? null : payout.rubles(); }
         boolean missingRate() { return payout != null && credited() == null; }
     }
@@ -79,7 +80,7 @@ class FireStore {
                     var month = YearMonth.parse(rs.getString("period"));
                     String name = rs.getString("name");
                     if (rs.getObject("credited_income") != null) {
-                        return new AccountIncome(month, name, new InvestmentLedger.Payout(BigDecimal.valueOf(rs.getLong("credited_income"))), true);
+                        return new AccountIncome(month, name, new Payout(BigDecimal.valueOf(rs.getLong("credited_income"))), true);
                     }
                     var credited = ledgerIncome.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month));
                     // Individual payouts establish credited income. A monthly snapshot confirms completeness.
