@@ -61,7 +61,7 @@ class RegisteredAccounts {
         return password.length() >= 12 && password.getBytes(StandardCharsets.UTF_8).length <= 72;
     }
 
-    private static String normalize(String username) {
+    static String normalize(String username) {
         return username.toLowerCase(Locale.ROOT);
     }
 

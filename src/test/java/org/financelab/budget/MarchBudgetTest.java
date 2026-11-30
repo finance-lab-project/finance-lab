@@ -297,7 +297,7 @@ class MarchBudgetTest {
             var publicPolicy = browser.get("/privacy");
             assertThat(publicPolicy.status()).isEqualTo(200);
             assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
-                    "Регистрация, вход и восстановление доступа", "Данные бюджета", "Журналы приложения", "Аналитика");
+                    "Регистрация и вход", "Данные бюджета", "Журналы приложения", "Аналитика");
             assertThat(publicPolicy.html().select("form, script")).isEmpty();
             assertThat(publicPolicy.html().selectFirst("main").text()).contains(
                     "Yandex Cloud Object Storage",
@@ -462,6 +462,46 @@ class MarchBudgetTest {
             Document budget = newcomer.get(MARCH).html();
             assertThat(budget.expectFirst("#actual-income").text()).isEqualTo("0 ₽");
             assertThat(budget.text()).contains("План пока не задан");
+        }
+    }
+
+    @Test
+    void conflictingPilotRenameStopsBeforeMigrationAndPreservesBothOwners() throws Exception {
+        String pilotPassword = "synthetic-configured-pilot-password";
+        String registeredPassword = "synthetic-registered-owner-password";
+        String registeredLogin = "registered-owner";
+        String registeredId;
+        try (var app = startPilot(mockPilot(), pilotPassword)) {
+            var accounts = app.getBean(RegisteredAccounts.class);
+            accounts.register(registeredLogin, registeredPassword).orElseThrow();
+            registeredId = accounts.find(registeredLogin).orElseThrow().owner();
+            var investments = app.getBean(InvestmentStore.class);
+            investments.addAccount(registeredId, "Registered investment");
+            investments.addAccount(PilotIdentity.LEGACY_LOGIN, "Legacy pilot investment");
+        }
+
+        assertThatThrownBy(() -> startPilot(mockPilot(), pilotPassword, "--budget.pilot-username=REGISTERED-Owner"))
+                .hasRootCauseMessage("The configured pilot username belongs to a registered account. "
+                        + "Choose an unused budget.pilot-username and restart.");
+        var jdbc = JdbcClient.create(new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite")));
+        assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                .query(String.class).single()).isEqualTo(PilotIdentity.LEGACY_LOGIN);
+
+        String pilotLogin = "renamed-pilot";
+        try (var app = startPilot(pilotPassword, "--budget.pilot-username=" + pilotLogin)) {
+            var pilot = new Browser(app);
+            pilot.login(pilotLogin, pilotPassword);
+            var registered = new Browser(app);
+            registered.login(registeredLogin, registeredPassword);
+            String investments = "/investments/2027-03";
+            assertThat(pilot.get(investments).html().text())
+                    .contains("Legacy pilot investment").doesNotContain("Registered investment");
+            assertThat(registered.get(investments).html().text())
+                    .contains("Registered investment").doesNotContain("Legacy pilot investment");
+            assertThat(app.getBean(RegisteredAccounts.class).find(registeredLogin).orElseThrow().owner())
+                    .isEqualTo(registeredId);
+            assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                    .query(String.class).single()).isEqualTo(PilotIdentity.ID);
         }
     }
 
