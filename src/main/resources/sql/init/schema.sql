@@ -244,6 +244,18 @@ SELECT o.account_id, substr(o.position_date, 1, 7), o.value, o.position_date
      WHERE m.account_id = o.account_id AND m.period = substr(o.position_date, 1, 7)
  );
 
+CREATE TABLE IF NOT EXISTS fx_publication (
+    effective_date TEXT PRIMARY KEY,
+    usd TEXT NOT NULL,
+    eur TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fx_refresh (
+    requested_date TEXT PRIMARY KEY,
+    effective_date TEXT NOT NULL REFERENCES fx_publication(effective_date),
+    refreshed_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS registered_account (
     owner TEXT PRIMARY KEY NOT NULL,
     username TEXT NOT NULL UNIQUE,
