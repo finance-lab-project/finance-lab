@@ -154,7 +154,7 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
             const scores = [];
             const auditFindings = [];
             const categories = ['performance', 'accessibility', 'best-practices', ...(isPublic ? ['seo'] : [])];
-            const requiredAudits = isPublic ? ['robots-txt'] : ['errors-in-console'];
+            const requiredAudits = isPublic ? ['robots-txt', 'is-crawlable'] : ['errors-in-console'];
             if (requiredPublic.includes(route)) requiredAudits.push('meta-description');
             for (let i = 0; i < 3; i++) {
                 const report = path.join(temp, 'page.json');
