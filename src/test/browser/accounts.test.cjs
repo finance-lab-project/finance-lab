@@ -329,6 +329,9 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     assert.equal(await form.isVisible(), false);
 
     await editFire(page, 220);
+    const basis = form.getByText('За Март 2027 капитал составляет 100 ₽, цель — 220 ₽. '
+            + 'Все суммы выражены в покупательной способности этого месяца.', { exact: true });
+    await basis.waitFor({ state: 'visible' });
     await form.locator('[name=target]').fill('2028-03');
     await form.locator('[name=contribution]').fill('10');
     await form.locator('[name=nominal]').fill('0');
