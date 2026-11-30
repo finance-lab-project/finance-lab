@@ -8,6 +8,7 @@ import java.text.MessageFormat;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import java.util.regex.Pattern;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -30,6 +31,16 @@ class InterfaceLanguage {
     static final Locale RUSSIAN = Locale.forLanguageTag("ru");
     private static final String REQUEST_LOCALE = InterfaceLanguage.class.getName() + ".locale";
     private static final String COOKIE = "budget-language";
+    private static final String MONTH = "[0-9]{4}-(?:0[1-9]|1[0-2])";
+    private static final Pattern SCREEN_PATH = Pattern.compile(
+            "/(?:login|privacy|demo|settings|fire|years(?:/[0-9]{1,4})?|"
+                    + "(?:months|history)(?:/" + MONTH + ")?|"
+                    + "investments(?:/" + MONTH + "(?:/accounts/[1-9][0-9]*/ledger)?)?)?");
+    private static final String MONTH_PARAM = "month=(?:0?[1-9]|1[0-2])";
+    private static final String YEAR_PARAM = "year=[0-9]{1,4}";
+    private static final Pattern SCREEN_QUERY = Pattern.compile(
+            "error|edit=(?:true|false)|" + YEAR_PARAM + "(?:&" + MONTH_PARAM + ")?|"
+                    + MONTH_PARAM + "(?:&" + YEAR_PARAM + ")?");
     private final JdbcClient jdbc;
 
     InterfaceLanguage(JdbcClient jdbc) {
@@ -81,16 +92,12 @@ class InterfaceLanguage {
     }
 
     private static URI screen(String value) {
-        try {
-            URI uri = URI.create(value);
-            if (!uri.isAbsolute() && uri.getRawAuthority() == null && uri.getRawPath().matches(
-                    "/(?:login|settings|fire|(?:months|history|years|investments)(?:/[0-9-]+)?)?")) {
-                return uri;
-            }
-        } catch (IllegalArgumentException ignored) {
-            // Fall back to the budget homepage for malformed destinations.
-        }
-        return URI.create("/");
+        int separator = value.indexOf('?');
+        String path = separator < 0 ? value : value.substring(0, separator);
+        if (!SCREEN_PATH.matcher(path).matches()) return URI.create("/");
+
+        String query = separator < 0 ? "" : value.substring(separator + 1);
+        return URI.create(SCREEN_QUERY.matcher(query).matches() ? path + "?" + query : path);
     }
 
     public String currentScreen(String fallback) {
