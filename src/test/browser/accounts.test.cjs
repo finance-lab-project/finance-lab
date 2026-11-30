@@ -256,13 +256,21 @@ test('profile language follows each owner across fresh browser sessions', async 
         assert.equal(await page.locator('#interface-language').inputValue(), language);
         assert.equal(await page.locator('main form').count(), 1);
         assert.equal(await page.locator('main form').getAttribute('action'), '/language');
+        // Check the entire page, including shared navigation, account actions and footer.
+        assert.deepEqual(await page.locator('form').evaluateAll(forms =>
+            forms.map(form => form.getAttribute('action')).sort()), ['/language', '/logout']);
+        assert.deepEqual(await page.locator('a[href], area[href], [role="link"]').evaluateAll(links =>
+            links.map(link => link.getAttribute('href')).sort()), ['/', '/fire', '/investments', '/privacy']);
+        assert.equal(await page.locator(
+            'button, input:not([type="hidden"]), select, textarea, [role="button"], summary'
+        ).count(), 3, 'expected only sign-out and the language picker controls');
     }
 
     async function applyLanguage(page, language) {
         await page.locator('#interface-language').selectOption(language);
         await Promise.all([
             page.waitForNavigation(),
-            page.locator('main form button').click(),
+            page.locator('form[action="/language"] button').click(),
         ]);
     }
 
@@ -279,6 +287,11 @@ test('profile language follows each owner across fresh browser sessions', async 
     await applyLanguage(first, 'ru');
     await assertProfile(first, usernameA, 'ru');
 
+    // A missing Russian preference would fall back to English in this browser.
+    await firstAgain.goto('/login');
+    await applyLanguage(firstAgain, 'en');
+    assert.equal(new URL(firstAgain.url()).pathname, '/login');
+    assert.equal(await firstAgain.locator('html').getAttribute('lang'), 'en');
     await login(firstAgain, usernameA, initialPassword);
     await login(secondAgain, usernameB, initialPassword);
     for (const [page, username, language, label] of [
