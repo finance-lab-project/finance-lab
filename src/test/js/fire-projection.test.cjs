@@ -104,3 +104,12 @@ test('a return just below 50 percent misses the March goal and requires a positi
         assert.equal(below.reached, '2028-04');
     }
 });
+
+test('distinguishes exact two-month growth from a return just below the threshold', () => {
+    const scenario = { ...input, start: '2027-03', target: '2027-05', goal: 225, contribution: 0 };
+    const exact = projectFire({ ...scenario, nominal: '12874.6337890625' });
+    assert.equal(exact.required, 0);
+    assert.equal(exact.reached, '2027-05');
+    const below = projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) });
+    assert.deepEqual([below.required > 0 && below.required < 0.01, below.reached], [true, '2027-06']);
+});

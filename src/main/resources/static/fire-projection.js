@@ -58,18 +58,25 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     }
 
     function growthShortfall(n, growth) {
-        if (n === 1 && principal.isPositive()) {
+        if (n % 12 !== 0) {
             const shortfall = gap(targetCapital, principal.times(growth));
-            if (!shortfall.isZero()) return shortfall;
-            // Near equality, compare twelfth powers before rounding the monthly root.
-            const scaledDifference = targetCapital.pow(12).times(inflationBase)
-                    .minus(principal.pow(12).times(nominalBase));
-            // Factor a^12 - b^12 by a - b to recover the one-month shortfall.
+            if (!shortfall.isZero() || !principal.isPositive()) return shortfall;
+            // Reduce n/12 and raise both balances to its denominator to avoid rounding the root.
+            let divisor = 12;
+            let remainder = n % divisor;
+            while (remainder !== 0) {
+                [divisor, remainder] = [remainder, divisor % remainder];
+            }
+            const power = 12 / divisor;
+            const periods = n / divisor;
+            const inflationPower = inflationBase.pow(periods);
+            const scaledDifference = targetCapital.pow(power).times(inflationPower)
+                    .minus(principal.pow(power).times(nominalBase.pow(periods)));
+            // Factor the difference of powers to recover the shortfall in RUB.
             const ratio = principal.times(growth).div(targetCapital);
-            return scaledDifference.div(inflationBase.times(targetCapital.pow(11))
-                    .times(annuityTerms(ratio, 12).payments));
+            return scaledDifference.div(inflationPower.times(targetCapital.pow(power - 1))
+                    .times(annuityTerms(ratio, power).payments));
         }
-        if (n % 12 !== 0) return gap(targetCapital, principal.times(growth));
         // Subtract before dividing to preserve equality and small shortfalls for whole years.
         const years = n / 12;
         const divisor = inflationBase.pow(years);
@@ -91,7 +98,7 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
         const last = monthIndex('9999-12') - first;
         const meetsGoal = n => {
             const t = terms(n);
-            if (n === 1 && flow.isZero() && principal.isPositive()) {
+            if (flow.isZero() && principal.isPositive()) {
                 return growthShortfall(n, t.growth).lte(0);
             }
             // Compare payments with the shortfall so rounding tolerance scales with the flow.
