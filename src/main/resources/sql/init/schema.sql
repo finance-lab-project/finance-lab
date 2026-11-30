@@ -227,3 +227,15 @@ CREATE TABLE IF NOT EXISTS investment_transaction (
 
 CREATE INDEX IF NOT EXISTS investment_transaction_account_date
     ON investment_transaction (account_id, operation_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS fx_publication (
+    effective_date TEXT PRIMARY KEY,
+    usd TEXT NOT NULL,
+    eur TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fx_refresh (
+    requested_date TEXT PRIMARY KEY,
+    effective_date TEXT NOT NULL REFERENCES fx_publication(effective_date),
+    refreshed_at TEXT NOT NULL
+);
