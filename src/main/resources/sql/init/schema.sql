@@ -247,6 +247,13 @@ CREATE TABLE IF NOT EXISTS investment_transaction_fx (
     source TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS investment_stock_refresh (
+    account_id INTEGER PRIMARY KEY REFERENCES investment_account(id) ON DELETE CASCADE,
+    succeeded_at TEXT,
+    positions TEXT NOT NULL DEFAULT '[]',
+    failed INTEGER NOT NULL CHECK (failed IN (0, 1))
+);
+
 CREATE TABLE IF NOT EXISTS investment_closing_fx (
     account_id INTEGER NOT NULL REFERENCES investment_account(id),
     period TEXT NOT NULL,

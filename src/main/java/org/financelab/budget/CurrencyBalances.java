@@ -204,13 +204,9 @@ class CurrencyBalances {
         return new Valuation(date, parts, total, missing);
     }
 
-    AccountValues account(String owner, long account, YearMonth month, Long rubles) {
-        return account(owner, account, month, rubles, closing(account, month));
-    }
-
-    AccountValues account(String owner, long account, YearMonth month, Long rubles, ClosingSnapshot saved) {
+    AccountValues account(String owner, long account, YearMonth month, Long rubles,
+                          ClosingSnapshot saved, LocalDate date) {
         var closing = closingValue(month, rubles, saved);
-        LocalDate date = closing.date();
         var entries = ledger.read(owner, account);
         var original = new LinkedHashMap<String, BigDecimal>();
         var dated = entries.stream().filter(entry -> !LocalDate.parse(entry.date()).isAfter(date)).toList();

@@ -31,7 +31,7 @@
                         </dd></div>
                     <div><dt th:text="|Остаток на конец месяца · ${observationTitle == null ? valuationDate : observationTitle}|"></dt>
                         <dd id="fire-capital" th:text="${capital == null ? 'Нет полной оценки' : @rubles.display(capital)}"></dd></div>
-                    <div><dt th:text="|Рыночная стоимость по операциям · ${observationTitle == null ? valuationDate : observationTitle}|"></dt>
+                    <div><dt th:text="|Рыночная стоимость по операциям · ${valuationDate}|"></dt>
                         <dd id="fire-market-capital" th:text="${marketCapital == null ? 'Нет полной оценки' : @rubles.display(marketCapital)}"></dd></div>
                     <div><dt>Цель по капиталу</dt>
                         <dd id="capital-target" th:text="${capitalGoal == null ? 'Цель не задана' : @rubles.display(capitalGoal)}"></dd></div>

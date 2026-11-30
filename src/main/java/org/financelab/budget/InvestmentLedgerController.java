@@ -3,6 +3,7 @@ package org.financelab.budget;
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
 import java.security.Principal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -14,6 +15,7 @@ import org.financelab.budget.InvestmentLedger.Entry;
 import org.financelab.budget.InvestmentLedger.Type;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,13 +34,16 @@ class InvestmentLedgerController {
     private final MarketValuations valuations;
     private final ExchangeRates rates;
     private final CurrencyBalances currencies;
+    private final StockRefreshes stockRefreshes;
 
-    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations, ExchangeRates rates, CurrencyBalances currencies) {
+    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations,
+                               ExchangeRates rates, CurrencyBalances currencies, StockRefreshes stockRefreshes) {
         this.ledger = ledger;
         this.catalogue = catalogue;
         this.valuations = valuations;
         this.rates = rates;
         this.currencies = currencies;
+        this.stockRefreshes = stockRefreshes;
     }
 
     @GetMapping("/instruments")
@@ -58,6 +63,17 @@ class InvestmentLedgerController {
         ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
         response.setHeader("Cache-Control", "no-store");
         return valuations.current(ledger.read(owner, accountId));
+    }
+
+    @PostMapping(value = "/valuations", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    String refreshQuotes(Principal principal, @PathVariable long accountId, HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        response.setHeader("Cache-Control", "no-store");
+        var saved = stockRefreshes.refresh(accountId, ledger.read(owner, accountId), Clock.systemUTC());
+        if (saved.succeededAt() != null) response.setHeader("X-Quote-Refreshed-At", saved.succeededAt());
+        return saved.positions();
     }
 
     @GetMapping
@@ -115,6 +131,7 @@ class InvestmentLedgerController {
         model.addAttribute("period", month);
         model.addAttribute("valuationDate", currencies.valuationDate(month));
         model.addAttribute("ledgerPath", path);
+        model.addAttribute("stockRefresh", stockRefreshes.saved(accountId));
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
         var historical = new LinkedHashMap<Long, InvestmentLedger.Historical>();

@@ -131,11 +131,12 @@ class InvestmentController {
         boolean complete = !accounts.isEmpty() && accounts.stream().allMatch(account -> account.figures() != null);
         boolean previousComplete = !accounts.isEmpty() && accounts.stream().allMatch(account -> account.previousValue() != null);
         var values = new LinkedHashMap<Long, CurrencyBalances.AccountValues>();
+        var marketDate = currencies.valuationDate(month);
         var closingInputs = new HashMap<Long, Map<String, String>>();
         for (var account : accounts) {
             Long closing = account.figures() == null ? null : account.figures().closingValue();
             var parts = currencies.closing(account.id(), month);
-            values.put(account.id(), currencies.account(owner, account.id(), month, closing, parts));
+            values.put(account.id(), currencies.account(owner, account.id(), month, closing, parts, marketDate));
             closingInputs.put(account.id(), CurrencyBalances.inputs(Map.of("closingValue", parts.parts())));
         }
         model.addAttribute("accountValues", values);
@@ -146,7 +147,7 @@ class InvestmentController {
         YearMonth prior = month.minusMonths(1);
         BigDecimal previous = previousComplete ? sumComplete(accounts.stream().map(account -> currencies.closingValue(
                 prior, account.previousValue(), currencies.closing(account.id(), prior)).total()).toList()) : null;
-        model.addAttribute("valuationDate", currencies.valuationDate(month));
+        model.addAttribute("valuationDate", marketDate);
         model.addAttribute("portfolioValue", value);
         model.addAttribute("marketPortfolioValue", sumComplete(values.values().stream().map(item -> item.market().total()).toList()));
         model.addAttribute("previousValue", previous);

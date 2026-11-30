@@ -60,11 +60,13 @@ class FireController {
         var values = new LinkedHashMap<Long, CurrencyBalances.AccountValues>();
         YearMonth reportingMonth = selected.isEmpty() || selected.getFirst().month() == null
                 ? period.currentInMoscow() : selected.getFirst().month();
+        var marketDate = currencies.valuationDate(reportingMonth);
         for (var account : selected) {
-            values.put(account.id(), currencies.account(owner, account.id(), reportingMonth, account.balance()));
+            values.put(account.id(), currencies.account(owner, account.id(), reportingMonth, account.balance(),
+                    currencies.closing(account.id(), reportingMonth), marketDate));
         }
         model.addAttribute("accountValues", values);
-        model.addAttribute("valuationDate", currencies.valuationDate(reportingMonth));
+        model.addAttribute("valuationDate", marketDate);
         model.addAttribute("marketCapital", InvestmentController.sumComplete(values.values().stream()
                 .map(item -> item.market().total()).toList()));
         BigDecimal capital = InvestmentController.sumComplete(values.values().stream()

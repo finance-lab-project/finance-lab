@@ -29,8 +29,11 @@
         <section aria-labelledby="market-valuations-title">
             <h2 id="market-valuations-title">Рыночная оценка позиций</h2>
             <div id="market-valuations"
-                 th:attr="data-url=@{${ledgerPath + '/valuations'}}">
-                <button type="button" data-refresh>Обновить котировки</button>
+                 th:attr="data-url=@{${ledgerPath + '/valuations'}},data-quotes=${stockRefresh.positions()},
+                          data-succeeded-at=${stockRefresh.succeededAt()},data-failed=${stockRefresh.failed()}">
+                <form data-refresh-form method="post" th:action="@{${ledgerPath + '/valuations'}}">
+                    <button type="submit" data-refresh>Обновить котировки</button>
+                </form>
                 <label>Автообновление на этой странице
                     <select data-interval>
                         <option value="0">Выключено</option>

@@ -36,7 +36,7 @@
             <dl class="summary monthly-figures">
                 <div><dt th:text="|Остаток на конец месяца · ${title}|"></dt>
                     <dd id="portfolio-value" th:text="${portfolioValue == null ? 'Нет полной оценки' : @rubles.display(portfolioValue)}"></dd></div>
-                <div><dt th:text="|Рыночная стоимость по операциям · ${title}|"></dt>
+                <div><dt th:text="|Рыночная стоимость по операциям · ${valuationDate}|"></dt>
                     <dd id="market-portfolio-value" th:text="${marketPortfolioValue == null ? 'Нет полной оценки' : @rubles.display(marketPortfolioValue)}"></dd></div>
                 <div><dt th:text="|Стоимость портфеля · ${previousTitle}|"></dt>
                     <dd id="previous-value" th:text="${previousValue == null ? 'Нет полной оценки' : @rubles.display(previousValue)}"></dd></div>

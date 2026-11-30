@@ -1,6 +1,7 @@
 (() => {
     const panel = document.querySelector('#market-valuations');
     const button = panel.querySelector('[data-refresh]');
+    const refreshForm = panel.querySelector('[data-refresh-form]');
     const interval = panel.querySelector('[data-interval]');
     const status = panel.querySelector('[role="status"]');
     const positions = panel.querySelector('[data-positions]');
@@ -16,7 +17,8 @@
     const dayMs = 86400000;
     let timer;
     let midnightTimer;
-    let quotes = [];
+    let savedQuotes = JSON.parse(panel.dataset.quotes);
+    let quotes = savedQuotes;
     let refreshing = false;
 
     function render(position, today) {
@@ -62,6 +64,20 @@
         quotes = nextQuotes;
     }
 
+    function showSuccess(time, data) {
+        lastRefresh.dateTime = time;
+        lastRefresh.textContent = moscowClock.format(new Date(time)) + ' (МСК)';
+        noSuccess.hidden = true;
+        successfulSource.textContent = [...new Set(data.filter(position => position.tradeDate)
+            .map(position => position.source + ' · Дата торгов: ' + position.tradeDate))].join('; ');
+    }
+
+    function showFailure() {
+        status.textContent = positions.childElementCount
+            ? 'Не удалось обновить котировки. Показаны последние полученные данные.'
+            : 'Не удалось получить котировки. Повторите обновление.';
+    }
+
     function schedule() {
         clearTimeout(timer);
         if (!refreshing && Number(interval.value) > 0) {
@@ -77,6 +93,8 @@
         status.textContent = 'Обновление котировок…';
         try {
             const response = await fetch(panel.dataset.url, {
+                method: byButton ? 'POST' : 'GET',
+                body: byButton ? new FormData(refreshForm) : undefined,
                 cache: 'no-store',
                 headers: { Accept: 'application/json' },
             });
@@ -87,21 +105,18 @@
             const lostQuote = data.some(position => !position.tradeDate &&
                 quotes.some(previous => previous.instrument === position.instrument && previous.tradeDate));
             if (byButton && data.length && (!dated.length || lostQuote)) throw new Error('Missing dated quotes');
-            renderQuotes(data);
             if (byButton && dated.length) {
-                const now = new Date();
-                lastRefresh.dateTime = now.toISOString();
-                lastRefresh.textContent = moscowClock.format(now) + ' (МСК)';
-                noSuccess.hidden = true;
-                successfulSource.textContent = [...new Set(dated.map(position =>
-                    position.source + ' · Дата торгов: ' + position.tradeDate))].join('; ');
+                const time = response.headers.get('X-Quote-Refreshed-At');
+                if (!time) throw new Error('Missing refresh time');
+                showSuccess(time, data);
+                savedQuotes = data;
             }
+            renderQuotes(data);
             status.textContent = quotes.length ? 'Котировки проверены.' : 'Открытых позиций нет.';
         } catch {
-            if (Number(interval.value) > 0) renderQuotes();
-            status.textContent = positions.childElementCount
-                ? 'Не удалось обновить котировки. Показаны последние полученные данные.'
-                : 'Не удалось получить котировки. Повторите обновление.';
+            if (byButton && Number(interval.value) === 0 && savedQuotes.length) renderQuotes(savedQuotes);
+            else renderQuotes();
+            showFailure();
         } finally {
             refreshing = false;
             button.disabled = false;
@@ -126,6 +141,12 @@
         schedule();
     });
     manualRefresh.hidden = Number(interval.value) > 0;
-    button.addEventListener('click', () => refresh(true));
-    refresh();
+    refreshForm.addEventListener('submit', event => {
+        event.preventDefault();
+        refresh(true);
+    });
+    renderQuotes();
+    if (panel.dataset.succeededAt) showSuccess(panel.dataset.succeededAt, savedQuotes);
+    if (Number(interval.value) === 0 && panel.dataset.failed === 'true') showFailure();
+    else refresh();
 })();
