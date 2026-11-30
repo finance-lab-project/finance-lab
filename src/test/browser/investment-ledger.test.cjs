@@ -206,7 +206,7 @@ test('monthly snapshots and dated payouts coexist without carrying account value
         ['INTEREST', { date: '2026-11-13', currency: 'RUB', amount: '4' }],
         ['BUY', { date: '2026-11-14', currency: 'RUB', units: '2', unitPrice: '4', fee: '2', instrument: 'XX0000000033' }],
         ['TRANSFER_OUT', { date: '2026-11-15', currency: 'RUB', amount: '7', fee: '1' }],
-        ['DIVIDEND', { date: '2026-11-30', currency: 'USD', amount: '12.5', instrument: 'XX0000000017' }],
+        ['DIVIDEND', { date: '2026-11-30', currency: 'USD', amount: '12.5', fee: '0.5', instrument: 'XX0000000017' }],
         ['TAX', { date: '2026-11-30', currency: 'USD', amount: '2.5' }],
         ['INTEREST', { date: '2026-12-01', currency: 'RUB', amount: '500' }],
     ];
@@ -217,10 +217,18 @@ test('monthly snapshots and dated payouts coexist without carrying account value
     }
     assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'RUB' }) }).locator('dd').allTextContents(),
         ['22', '10', '23']);
-    assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'USD' }) }).locator('dd').allTextContents(),
-        ['10', '12.5', '0']);
+    const usd = page.locator('[data-movement-currency="USD"]');
+    assert.equal(await usd.locator('[data-payouts]').innerText(), '12.5');
+    assert.equal(await usd.locator('[data-net-cash]').innerText(), '9.5');
+    assert.equal(await usd.locator('[data-net-transfers]').innerText(), '0');
     assert.equal(await snapshot.innerText(), '2026-10');
     assert.equal(await amount('[data-snapshot-value]'), '240000₽');
+    const monthlyMovements = page.locator('section[aria-labelledby="monthly-movements"]');
+    assert.ok(await monthlyMovements.getByText('Для расчёта остатка денег нужен начальный остаток.', {
+        exact: false,
+    }).isVisible());
+    assert.equal(await monthlyMovements.locator('dd').count(), 6);
+    assert.equal(await monthlyMovements.locator('dd:not([data-net-cash], [data-payouts], [data-net-transfers])').count(), 0);
 
     await page.goto('/investments/2026-10');
     await account.locator('[data-investment-ledger]').click();
