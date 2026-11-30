@@ -31,6 +31,13 @@ class VerificationSetup(Exception):
     """Infrastructure can supply a hosted check for this issue."""
 
 
+class BranchConflict(Exception):
+    def __init__(self, pr):
+        self.number = pr["number"]
+        self.sha = pr["head"]["sha"]
+        super().__init__(f"PR #{self.number} at {self.sha[:10]} conflicts with main.")
+
+
 class Blocked(Exception):
     """The issue needs an updated specification or a smaller change."""
 
@@ -175,26 +182,135 @@ def record(pr, sha, decision, summary):
        "-f", "summary=" + review_body(summary))
 
 
+def check_main(issue, state, persist, report, pr):
+    """Resolve a no-change result using a fresh read-only review of main."""
+    number = issue["number"]
+    with tempfile.TemporaryDirectory(dir=ROOT) as d:
+        checkout, work = Path(d, "checkout"), Path(d, "work")
+        gh("repo", "clone", REPO, str(checkout), "--", "--branch", BASE, "--depth=1", "--quiet")
+        sha = git(checkout, "rev-parse", "HEAD")
+        status, url = ci(sha)
+        if status == "pending":
+            report("ci", f"Waiting for verify on main at {sha}.", "Recheck the same revision on the next poll.")
+            return
+        review = state.get("main_review", {})
+        if status == "failed":
+            review = {"decision": "changes", "summary": "Main verification failed: " + url}
+        elif (review.get("sha") != sha or review.get("decision") not in ("approve", "changes", "ci_required", "blocked")
+              or not review.get("summary", "").strip() or review.get("ci") != url):
+            snapshot(checkout, work)
+            review = agent(work, POLICY + f"Independently verify current main {sha} against every acceptance "
+                           f"example. Hosted verify passed: {url}. Cite the specific tests, assertions or "
+                           "observations that demonstrate each example. Approve only if all are proven. "
+                           "For changes identify the smallest failing or missing test and the expected result; "
+                           "use ci_required for missing runner capability, blocked for a product decision.\n"
+                           + issue["title"] + "\n" + issue["body"], ["decision", "summary"], False,
+                           on_ready=lambda: report("review", f"Independently checking main at {sha}.",
+                                                   "Check evidence for every acceptance example."))
+        state["main_review"] = dict(review, sha=sha, ci=url)
+        persist()
+
+    live = api(endpoint(f"issues/{number}"))
+    if (live["state"] != "open" or live["title"] != issue["title"] or live["body"] != issue["body"]
+            or not eligible(live, dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date())
+            or api(endpoint("branches/main"))["commit"]["sha"] != sha):
+        return
+    if review["decision"] == "ci_required":
+        raise VerificationSetup(review["summary"])
+    if review["decision"] == "blocked":
+        raise Blocked(review["summary"])
+    if review["decision"] == "changes":
+        state.pop("inspect_main")
+        state["repair_feedback"] = review["summary"]
+        persist()
+        return
+    if review["decision"] != "approve" or not review.get("summary", "").strip():
+        raise Waiting("Independent review has not approved current main")
+    evidence = f"Acceptance independently verified on main at {sha}. {url}\n\n" + review["summary"]
+    report("review", evidence, "Complete the issue after the final live checks.")
+    # Reconcile the original sprint PR immediately before retiring a redundant branch.
+    pulls = api(endpoint(f"pulls?head={REPO.split('/')[0]}:sprint/issue-{number}&base=main&state=open"))
+    if [p["number"] for p in pulls] != ([pr["number"]] if pr else []):
+        return
+    if pr:
+        current = pulls[0]
+        if (current["head"]["sha"] != pr["head"]["sha"] or current["head"]["repo"]["full_name"] != REPO
+                or current["user"]["login"] != OWNER or current.get("auto_merge")):
+            return
+    latest = api(endpoint(f"issues/{number}"))
+    if (latest["state"] != "open" or latest["body"] != live["body"] or latest["title"] != live["title"]
+            or api(endpoint("branches/main"))["commit"]["sha"] != sha):
+        return
+    # The issue disappears from intake as soon as GitHub accepts the close.
+    receipt = ROOT / f"completion-{number}.json"
+    save(receipt, {"number": number, "spec": state["spec"], "evidence": evidence})
+    if pr:
+        api(endpoint(f"pulls/{pr['number']}"), "-X", "PATCH", "-f", "state=closed")
+    api(endpoint(f"issues/{number}"), "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+    report("done", evidence, "Completed on main.")
+    if set(state.get("progress", {}).get("delivered", [])) == {"board", "comment"}:
+        receipt.unlink(missing_ok=True)
+
+
+def reconcile_completion(receipt):
+    pending = json.loads(receipt.read_text())
+    number = pending["number"]
+    path = ROOT / f"{number}.json"
+    state = json.loads(path.read_text())
+    live = api(endpoint(f"issues/{number}"))
+    digest = hashlib.sha256((live["title"] + live["body"]).encode()).hexdigest()
+    if (digest != pending["spec"] or state.get("spec") != digest
+            or live["state_reason"] == "not_planned"):
+        receipt.unlink()
+        return
+    if live["state"] != "closed":
+        return
+    def persist():
+        save(path, state)
+    transition(state, "done", pending["evidence"], "Completed on main.", persist, state.get("pr_url"), number)
+    deliver(state, persist, gh, REPO, OWNER, number)
+    if set(state["progress"]["delivered"]) == {"board", "comment"}:
+        receipt.unlink()
+
+
+def update_branch(pr):
+    if pr.get("mergeable") is False:
+        raise BranchConflict(pr)
+    # The list endpoint can omit mergeable even when the update endpoint reports a conflict.
+    path = endpoint(f"pulls/{pr['number']}/update-branch")
+    sha = pr["head"]["sha"]
+    result = subprocess.run(["gh", "api", path, "-X", "PUT", "-f", f"expected_head_sha={sha}"],
+                            capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        diagnostic = (result.stdout + result.stderr).lower()
+        if "merge conflict between base and head" in diagnostic and "422" in diagnostic:
+            raise BranchConflict(pr)
+        if result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        result.check_returncode()
+
+
 def advance(issue, state, persist, report):
     number = issue["number"]
     branch = f"sprint/issue-{number}"
     pulls = api(endpoint(f"pulls?head={REPO.split('/')[0]}:{branch}&base=main&state=all"))
     pr = next((p for p in pulls if p["state"] == "open"), None)
-    if pulls and not pr:
+    if pulls and not pr and not state.get("inspect_main"):
         raise Blocked("The sprint pull request was already closed; check the issue before retrying")
     if pr and (pr["user"]["login"] != OWNER or pr["head"]["repo"]["full_name"] != REPO):
         raise Blocked("Unexpected pull request author or repository")
     if pr:
         state["pr_url"] = pr["html_url"]
+    if state.get("inspect_main"):
+        check_main(issue, state, persist, report, pr)
+        return
     sha = pr["head"]["sha"] if pr else None
     feedback = ""
     verified = ""
     if pr:
         comparison = api(endpoint(f"compare/main...{sha}"))
         if comparison["behind_by"]:
-            if pr.get("mergeable") is False:
-                raise Blocked("The sprint branch conflicts with main")
-            api(endpoint(f"pulls/{pr['number']}/update-branch"), "-X", "PUT", "-f", f"expected_head_sha={sha}")
+            update_branch(pr)
             return
         status, detail = ci(sha)
         if status == "pending":
@@ -232,9 +348,9 @@ def advance(issue, state, persist, report):
                 return
             if cached["decision"] == "approve":
                 if pr.get("mergeable") is False:
-                    raise Blocked("The reviewed branch conflicts with main")
+                    raise BranchConflict(pr)
                 if pr.get("mergeable_state") == "behind":
-                    api(endpoint(f"pulls/{pr['number']}/update-branch"), "-X", "PUT", "-f", f"expected_head_sha={sha}")
+                    update_branch(pr)
                     return
                 if not pr.get("auto_merge"):
                     gh("pr", "merge", str(pr["number"]), "-R", REPO, "--squash", "--auto", "--match-head-commit", sha)
@@ -249,6 +365,8 @@ def advance(issue, state, persist, report):
             remote_sha = git(checkout, "rev-parse", "origin/" + branch) if remote else None
             if remote_sha == state["pushing"] and state.get("counted") != remote_sha:
                 state["attempts"] = state.get("attempts", 0) + 1
+                if state.get("specialist_push") == remote_sha:
+                    state["specialist_tries"] = state.get("specialist_tries", 0) + 1
                 state["counted"] = remote_sha
                 persist()
         if remote and not pr:
@@ -282,9 +400,18 @@ def advance(issue, state, persist, report):
             state["review"] = {**review, "sha": sha}
             persist()
             return
-        if state.get("attempts", 0) >= 3:
-            raise Blocked("Two repair attempts exhausted. " + feedback[:900])
-        result = agent(work, POLICY + "Implement this issue, including relevant regression tests. "
+        feedback = "\n".join(filter(None, (feedback, state.get("repair_feedback"))))
+        specialist = state.get("attempts", 0) >= 3 or bool(state.get("repair_feedback"))
+        if specialist and state.get("specialist_tries", 0) >= 2:
+            raise Blocked("Two fresh repair sessions could not satisfy the acceptance criteria. "
+                          "Decide whether to narrow the scope or authorize another repair cycle. " + feedback[:900])
+        assignment = ""
+        if specialist:
+            assignment = ("Take over as a fresh repair specialist. Reproduce the reported defect with a "
+                          "focused failing regression test, fix it and verify the assertion. ")
+            report("working", "Handed off to a fresh repair session. " + feedback[:900],
+                   "Reproduce the defect and repair the existing branch.")
+        result = agent(work, POLICY + assignment + "Implement this issue, including relevant regression tests. "
                        "Use ci_required when the implementation or its tests need hosted Maven, HTTP, Chromium "
                        "or Lighthouse. Include executable acceptance checks in the patch; CI runs "
                        "src/test/browser/*.test.cjs and src/test/lighthouse/*.test.cjs with a synthetic demo. "
@@ -301,13 +428,22 @@ def advance(issue, state, persist, report):
         if not git(checkout, "diff", "--cached", "--name-only"):
             if result["decision"] == "ci_required":
                 raise VerificationSetup(result["summary"])
-            raise Blocked("Implementation produced no changes. " + result["summary"])
+            if specialist:
+                state["specialist_tries"] = state.get("specialist_tries", 0) + 1
+            state["inspect_main"] = True
+            persist()
+            report("review", "The implementer produced no diff.", "Independently verify current main.")
+            return
         git(checkout, "-c", "user.name=Finance Lab sprint worker", "-c",
             "user.email=18419512+anton415@users.noreply.github.com", "commit", "-qm", f"Implement #{number}: {issue['title'][:100]}")
         state["pushing"] = git(checkout, "rev-parse", "HEAD")
+        if specialist:
+            state["specialist_push"] = state["pushing"]
         persist()
         git(checkout, "push", "origin", f"HEAD:refs/heads/{branch}")
         state["attempts"] = state.get("attempts", 0) + 1
+        if specialist:
+            state["specialist_tries"] = state.get("specialist_tries", 0) + 1
         state["counted"] = state["pushing"]
         persist()
         if not pr:
@@ -341,17 +477,40 @@ def prepare_status(issue):
             transition(state, "blocked", reason,
                        f"Maintainer: [review the blocker]({link}), resolve it and update the issue to retry.",
                        persist, state.get("pr_url"), number)
+        progress = state.get("progress", {})
+        reason = progress.get("reason", "")
+        old_conflict = reason in {"The sprint branch conflicts with main", "The reviewed branch conflicts with main"}
+        if progress.get("stage") == "blocked" and old_conflict:
+            url = state.get("pr_url") or progress.get("pr") or ""
+            match = re.fullmatch(rf"https://github.com/{re.escape(REPO)}/pull/([1-9]\d*)", url)
+            if match:
+                state["branch_conflict"] = {"number": int(match[1]), "sha": None}
+                del state["blocked"]
+                transition(state, "conflict", reason, "Resolve the conflict on the sprint branch. "
+                           "The controller rechecks the PR automatically.", persist, url, number)
+        elif progress.get("stage") == "blocked" and reason.startswith(
+                ("Implementation produced no changes. ", "Two repair attempts exhausted. ")):
+            if reason.startswith("Implementation produced no changes. "):
+                state["inspect_main"] = True
+            else:
+                state["repair_feedback"] = reason.removeprefix("Two repair attempts exhausted. ")
+            del state["blocked"]
+            transition(state, "queued", "A known engineering step can resume on the existing issue.",
+                       "Verify main or resume the repair with the saved finding.", persist, state.get("pr_url"), number)
     elif state.get("spec") != digest:
         previous_block = bool(state.get("blocked"))
         progress = state.get("progress", {})
-        state = {"spec": digest, **{k: v for k, v in state.items() if k in ("pushing", "pr_url")}}
+        state = {"spec": digest, **{k: v for k, v in state.items() if k in ("pushing", "pr_url", "history")}}
+        if progress:
+            state["progress"] = progress
         if previous_block:
             transition(state, "queued", "The issue specification changed after a blocker.",
                        "The controller will check prerequisites and claim an available work slot.",
                        persist, state.get("pr_url"), number)
         else:
-            if progress.get("stage") == "queued":
-                state["progress"] = progress
+            if progress and progress.get("stage") != "queued":
+                state.setdefault("history", []).append({k: v for k, v in progress.items() if k != "delivered"})
+                state.pop("progress")
             persist()
     deliver(state, persist, gh, REPO, OWNER, number)
     return state
@@ -365,10 +524,13 @@ def scheduled_issues(executor):
 
 def tick():
     items = scheduled_issues("product")
-    if not items:
+    receipts = list(ROOT.glob("completion-*.json"))
+    if not items and not receipts:
         return
     if api("user")["login"] != OWNER:
         raise OwnerAction("The Mac GitHub identity must be " + OWNER)
+    for receipt in receipts:
+        reconcile_completion(receipt)
     active = ROOT / "active.json"
     current = json.loads(active.read_text()) if active.exists() else None
     items.sort(key=lambda i: i["number"] != current)
@@ -387,6 +549,19 @@ def tick():
 
         if state.get("blocked"):
             continue
+        conflict = state.get("branch_conflict")
+        if conflict:
+            try:
+                current_pr = api(endpoint(f"pulls/{conflict['number']}"))
+            except (subprocess.SubprocessError, OSError) as exc:
+                print(f"Could not recheck conflict on PR #{conflict['number']}: {exc}", file=sys.stderr)
+                continue
+            if (current_pr["state"] == "open" and conflict["sha"] in (None, current_pr["head"]["sha"])
+                    and current_pr.get("mergeable") is not True):
+                continue
+            del state["branch_conflict"]
+            report("queued", "The conflicted pull request changed or can merge again.",
+                   "Recheck the current branch, verification and review.")
         try:
             deps = [api(endpoint(f"issues/{n}")) for n in dependencies(issue["body"])]
             outstanding = [f"#{d['number']}" for d in deps if d["state"] != "closed"
@@ -404,6 +579,13 @@ def tick():
                 report("working", "The product worker claimed this issue.",
                        "The worker implements the acceptance examples.")
             advance(issue, state, persist, report)
+        except BranchConflict as exc:
+            state["branch_conflict"] = {"number": exc.number, "sha": exc.sha}
+            report("conflict", str(exc), "Resolve the conflict on the sprint branch. The controller "
+                   "continues other work and rechecks this PR automatically.")
+            if active.exists() and json.loads(active.read_text()) == issue["number"]:
+                active.unlink()
+            continue
         except OwnerAction as exc:
             report(exc.stage, str(exc), "Maintainer: restore the reported prerequisite. The controller will recheck it.")
             raise
@@ -444,6 +626,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        save(ROOT / "heartbeat.json", {"at": dt.datetime.now(dt.timezone.utc).isoformat()})
         tick()
 
 

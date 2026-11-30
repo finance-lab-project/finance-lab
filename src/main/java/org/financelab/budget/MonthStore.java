@@ -5,8 +5,9 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.util.HashMap;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
@@ -20,8 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 /** Reads and replaces one owner's committed monthly figures. */
 @Repository
 class MonthStore {
-    record HistoricalCategory(String code, String name, long plan, long actual, boolean recorded, boolean actualRecorded) {}
-    record HistoricalEdit(String code, long plan, long actual, boolean actualProvided) {}
+    record HistoricalCategory(String code, String name, long plan, long actual, boolean recorded,
+                              boolean explicitPlan, boolean actualRecorded, long effectivePlan) {}
+    record HistoricalEdit(String code, long plan, long actual, boolean actualProvided, boolean planProvided) {}
     record History(MonthBudget.Figures figures, long planRevision, List<HistoricalCategory> categories) {
         public String percent(long amount) {
             return figures.income() == 0 ? "—" : PlanCalculator.displayedPercent(amount, figures.income()) + " %";
@@ -121,6 +123,7 @@ class MonthStore {
     private final BudgetPeriod period;
     private final JdbcClient jdbc;
     private final String readMonthSql;
+    private final String readYearPlansSql;
     private final String readHistorySql;
     private final String replaceMonthSql;
 
@@ -128,8 +131,16 @@ class MonthStore {
         this.plans = plans;
         this.period = period;
         this.jdbc = jdbc;
-        this.readMonthSql = new ClassPathResource("sql/queries/read-month.sql").getContentAsString(StandardCharsets.UTF_8);
-        this.readHistorySql = new ClassPathResource("sql/queries/read-history.sql").getContentAsString(StandardCharsets.UTF_8);
+        var categoryPlanPeriods = new ClassPathResource("sql/queries/category-plan-periods.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        var effectiveMonthRates = categoryPlanPeriods + new ClassPathResource("sql/queries/effective-category-rates.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        this.readMonthSql = effectiveMonthRates + new ClassPathResource("sql/queries/read-month.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        this.readYearPlansSql = categoryPlanPeriods + new ClassPathResource("sql/queries/read-year-plans.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        this.readHistorySql = effectiveMonthRates + new ClassPathResource("sql/queries/read-history.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
         this.replaceMonthSql = new ClassPathResource("sql/queries/replace-month.sql").getContentAsString(StandardCharsets.UTF_8);
     }
 
@@ -143,15 +154,23 @@ class MonthStore {
     private MonthBudget read(String owner, YearMonth month, YearMonth current, boolean withBuffer) {
         var terms = plans.terms(owner, month);
         var catalogue = month.isBefore(current) ? plans.terms(owner, current) : terms;
+        var buffers = new HashMap<String, BigInteger>();
+        if (withBuffer) {
+            jdbc.sql("""
+                    SELECT category, plan, actual FROM category_month WHERE owner = ? AND period < ?
+                    """).params(owner, (month.isBefore(current) ? month : current).toString()).query(rs -> {
+                var balance = BigInteger.valueOf(rs.getLong("plan")).subtract(BigInteger.valueOf(rs.getLong("actual")));
+                buffers.merge(rs.getString("category"), balance, BigInteger::add);
+            });
+        }
         var categories = jdbc.sql(readMonthSql)
                 .param("owner", owner).param("period", month.toString())
+                .param("last", month.toString())
                 .param("since", terms == null ? "" : terms.since())
                 .param("catalogueSince", catalogue == null ? "" : catalogue.since())
-                .param("withBuffer", withBuffer)
-                .param("cutoff", (month.isBefore(current) ? month : current).toString())
                 .query((rs, index) -> new MonthBudget.Category(rs.getString("category"), rs.getString("name"),
                         rs.getString("kind"), rs.getLong("plan"), rs.getLong("actual"),
-                        rs.getBoolean("actual_recorded"), rs.getLong("opening_buffer")))
+                        rs.getBoolean("actual_recorded"), buffers.getOrDefault(rs.getString("category"), BigInteger.ZERO)))
                 .list();
         return new MonthBudget(terms, figures(owner, month), categories);
     }
@@ -167,7 +186,6 @@ class MonthStore {
         var months = new ArrayList<YearReport.Month>(12);
         var categories = new LinkedHashMap<String, YearReport.Category>();
         var totals = YearReport.Actuals.ZERO;
-        BigInteger spendingPlan = BigInteger.ZERO;
         BigInteger investmentPlan = BigInteger.ZERO;
         for (int index = 0; index < 12; index++) {
             YearMonth month = january.plusMonths(index);
@@ -175,7 +193,6 @@ class MonthStore {
             YearReport.Actuals actuals = YearReport.Actuals.from(budget);
             months.add(new YearReport.Month(month, actuals));
             totals = totals.plus(actuals);
-            spendingPlan = spendingPlan.add(budget.totalPlan());
             if (budget.terms() != null) {
                 investmentPlan = investmentPlan.add(BigInteger.valueOf(budget.allocation().investments()));
             }
@@ -206,9 +223,24 @@ class MonthStore {
             }
             categories.put(code, category);
         });
+        jdbc.sql(readYearPlansSql).param("owner", owner).param("january", january.toString())
+                .param("last", nextJanuary.minusMonths(1).toString()).query(rs -> {
+                    String code = rs.getString("category");
+                    String name = rs.getString("name");
+                    var category = categories.computeIfAbsent(code, key -> YearReport.Category.empty(key, name));
+                    var first = YearMonth.parse(rs.getString("first_month"));
+                    String nextMonth = rs.getString("next_month");
+                    var next = nextMonth == null ? nextJanuary : YearMonth.parse(nextMonth);
+                    long monthsAtRate = first.until(next, ChronoUnit.MONTHS);
+                    var plan = BigInteger.valueOf(rs.getLong("plan")).multiply(BigInteger.valueOf(monthsAtRate));
+                    categories.put(code, category.withPlan(plan));
+                });
+        BigInteger spendingPlan = categories.values().stream().map(YearReport.Category::plan)
+                .reduce(BigInteger.ZERO, BigInteger::add);
         var incomeAverage = YearReport.Average.EMPTY;
         var contributionsAverage = YearReport.Average.EMPTY;
         var spendingAverage = YearReport.Average.EMPTY;
+        var averageMonths = new ArrayList<YearMonth>(12);
         for (YearMonth month = averageStart; month.isBefore(cutoff); month = month.plusMonths(1)) {
             var figures = figures(owner, month);
             if (figures.incomeRecorded()) {
@@ -218,10 +250,14 @@ class MonthStore {
                 contributionsAverage = contributionsAverage.withMonth(BigInteger.valueOf(figures.contributions()));
             }
             var spending = spendingByMonth.get(month);
+            if (figures.incomeRecorded() || figures.contributionsRecorded() || spending != null) {
+                averageMonths.add(month);
+            }
             if (spending != null) spendingAverage = spendingAverage.withMonth(spending);
         }
 
-        return new YearReport(year, cutoff, averageStart, List.copyOf(months), totals, incomeAverage,
+        return new YearReport(year, cutoff, averageStart, List.copyOf(months), List.copyOf(averageMonths),
+                totals, incomeAverage,
                 spendingAverage, contributionsAverage, spendingPlan, investmentPlan, List.copyOf(categories.values()));
     }
 
@@ -232,9 +268,10 @@ class MonthStore {
         var terms = plans.terms(owner, current);
         var categories = jdbc.sql(readHistorySql)
                 .param("owner", owner).param("period", month.toString()).param("since", terms == null ? "" : terms.since())
+                .param("last", month.withMonth(12).toString())
                 .query((rs, index) -> new HistoricalCategory(rs.getString("category"), rs.getString("name"),
                         rs.getLong("plan"), rs.getLong("actual"), rs.getBoolean("recorded"),
-                        rs.getBoolean("actual_recorded"))).list();
+                        rs.getBoolean("explicit_plan"), rs.getBoolean("actual_recorded"), rs.getLong("effective_plan"))).list();
         return new History(figures(owner, month), terms == null ? 0 : terms.revision(), categories);
     }
 
@@ -278,6 +315,7 @@ class MonthStore {
                 .subtract(net(saved.figures().income(), saved.figures().contributions()));
         for (var row : saved.categories()) {
             Long actual = actuals.spending().get(row.code());
+            if (actual == null && !row.actualRecorded()) continue;
             change = change.add(net(row.actual(), actual == null ? 0 : actual));
             saveCategory(owner, month, row.code(), row.plan(), actual == null ? 0 : actual, false,
                     actual == null ? 0 : 1);
@@ -298,7 +336,7 @@ class MonthStore {
         }
         for (var row : categories) {
             int initialRevision = row.actualProvided() ? 1 : 0;
-            saveCategory(owner, month, row.code(), row.plan(), row.actual(), true, initialRevision);
+            saveCategory(owner, month, row.code(), row.plan(), row.actual(), row.planProvided(), initialRevision);
         }
         BigInteger change = net(figures.income(), figures.contributions()).subtract(net(saved.figures().income(), saved.figures().contributions()));
         change = change.add(saved.categories().stream().map(row -> BigInteger.valueOf(row.actual()))
@@ -332,7 +370,25 @@ class MonthStore {
     }
 
     private void saveCategory(String owner, YearMonth month, String category, long plan, long actual,
-                              boolean history, int initialRevision) {
+                              boolean explicitPlan, int initialRevision) {
+        String period = month.toString();
+        if (explicitPlan) {
+            jdbc.sql("""
+                    INSERT INTO category_plan_inception (owner, category, since)
+                    SELECT owner, category, since FROM inferred_category_plan_inception
+                     WHERE owner = ? AND category = ? AND since > ?
+                    ON CONFLICT (owner, category) DO NOTHING
+                    """).params(owner, category, period).update();
+            jdbc.sql("DELETE FROM category_month_inherited_plan WHERE owner = ? AND period = ? AND category = ?")
+                    .params(owner, period, category).update();
+        } else {
+            jdbc.sql("""
+                    INSERT INTO category_month_inherited_plan (owner, period, category)
+                    SELECT ?, ?, ? WHERE NOT EXISTS (
+                        SELECT 1 FROM category_month WHERE owner = ? AND period = ? AND category = ?
+                    )
+                    """).params(owner, period, category, owner, period, category).update();
+        }
         jdbc.sql("""
                 INSERT INTO category_month (owner, period, category, plan, actual, revision) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (owner, period, category) DO UPDATE
@@ -341,7 +397,7 @@ class MonthStore {
                                        WHEN excluded.actual = 0 THEN max(category_month.revision, excluded.revision)
                                        ELSE category_month.revision END,
                        actual = excluded.actual
-                """).params(owner, month.toString(), category, plan, actual, initialRevision, history).update();
+                """).params(owner, period, category, plan, actual, initialRevision, explicitPlan).update();
     }
 
     private void refreshPlan(String owner, YearMonth savedMonth, YearMonth current) {

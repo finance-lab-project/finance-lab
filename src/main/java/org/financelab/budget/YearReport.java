@@ -4,7 +4,7 @@ import java.math.BigInteger;
 import java.time.YearMonth;
 import java.util.List;
 
-record YearReport(int year, YearMonth cutoff, YearMonth averageStart, List<Month> months,
+record YearReport(int year, YearMonth cutoff, YearMonth averageStart, List<Month> months, List<YearMonth> averageMonths,
                   Actuals totals, Average incomeAverage, Average spendingAverage, Average contributionsAverage,
                   BigInteger spendingPlan, BigInteger investmentPlan, List<Category> categories) {
     record Month(YearMonth period, Actuals actuals) {}
@@ -37,12 +37,16 @@ record YearReport(int year, YearMonth cutoff, YearMonth averageStart, List<Month
 
     record Category(String code, String name, BigInteger plan, BigInteger actual,
                     Average average, BigInteger buffer) {
+        public BigInteger deviation() {
+            return actual.subtract(plan);
+        }
+
         static Category empty(String code, String name) {
             return new Category(code, name, BigInteger.ZERO, BigInteger.ZERO, Average.EMPTY, BigInteger.ZERO);
         }
 
         Category withMonth(MonthBudget.Category month) {
-            return new Category(code, month.name(), plan.add(BigInteger.valueOf(month.plan())),
+            return new Category(code, month.name(), plan,
                     actual.add(BigInteger.valueOf(month.actual())), average, buffer);
         }
 
@@ -53,6 +57,14 @@ record YearReport(int year, YearMonth cutoff, YearMonth averageStart, List<Month
         Category withBalance(BigInteger balance) {
             return new Category(code, name, plan, actual, average, buffer.add(balance));
         }
+
+        Category withPlan(BigInteger amount) {
+            return new Category(code, name, plan.add(amount), actual, average, buffer);
+        }
+    }
+
+    public BigInteger spendingDeviation() {
+        return totals.spending().subtract(spendingPlan);
     }
 
     public BigInteger totalBuffer() {
