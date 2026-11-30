@@ -29,7 +29,8 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     if (!targetCapital.isPositive() || flow.isNegative()
             || new FireDecimal(nominal).lte(-100) || new FireDecimal(inflation).lte(-100)) return null;
     const inflationBase = new FireDecimal(100).plus(inflation);
-    const annualFactor = new FireDecimal(100).plus(nominal).div(inflationBase);
+    const nominalBase = new FireDecimal(100).plus(nominal);
+    const annualFactor = nominalBase.div(inflationBase);
     const monthlyFactor = annualFactor.pow(new FireDecimal(1).div(12));
     const year = annuityTerms(monthlyFactor, 12);
     // (factor^12 - 1) / (1 + factor + ... + factor^11) retains very small monthly rates.
@@ -56,9 +57,17 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
                 : principal.times(t.growth).plus(flow.times(t.payments));
     }
 
+    function growthShortfall(n, growth) {
+        if (n % 12 !== 0) return gap(targetCapital, principal.times(growth));
+        // Subtract before dividing to preserve equality and small shortfalls for whole years.
+        const years = n / 12;
+        const divisor = inflationBase.pow(years);
+        return targetCapital.times(divisor).minus(principal.times(nominalBase.pow(years))).div(divisor);
+    }
+
     const horizon = terms(months);
     const projected = balance(horizon).toNumber();
-    const shortfall = gap(targetCapital, principal.times(horizon.growth));
+    const shortfall = growthShortfall(months, horizon.growth);
     const required = shortfall.isPositive() ? Math.max(Number.MIN_VALUE, shortfall.div(horizon.payments).toNumber()) : 0;
     if (![projected, required].every(Number.isFinite)) return null;
 
@@ -69,7 +78,11 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     } else if (initialGain.isPositive() && (!rate.isNegative() || gap(flow, targetCapital.times(rate).neg()).isPositive())) {
         // Constant end-month flow makes the trajectory monotone. Search whole months directly.
         const last = monthIndex('9999-12') - first;
-        const meetsGoal = n => gap(balance(terms(n)), targetCapital).gte(0);
+        const meetsGoal = n => {
+            const t = terms(n);
+            return n % 12 !== 0 || principal.isNegative() ? gap(balance(t), targetCapital).gte(0)
+                    : flow.times(t.payments).gte(growthShortfall(n, t.growth));
+        };
         let low = 0;
         let high = Math.min(1, last);
         while (high < last && !meetsGoal(high)) {

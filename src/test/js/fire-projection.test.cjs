@@ -80,7 +80,7 @@ test('a return just below 50 percent misses the March goal and requires a positi
     const exact = projectFire({ ...scenario, nominal: 50 });
     assert.equal(exact.required, 0);
     assert.equal(exact.reached, '2028-03');
-    for (const nominal of [49.99999999999999, '49.9999999999999999']) {
+    for (const nominal of [49.99999999999999, '49.9999999999999999', '49.' + '9'.repeat(68)]) {
         const below = projectFire({ ...scenario, nominal });
         assert.ok(below.required > 0 && below.required < 0.01);
         assert.equal(below.reached, '2028-04');
