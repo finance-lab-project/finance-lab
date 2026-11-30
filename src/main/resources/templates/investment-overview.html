@@ -7,14 +7,15 @@
         <p class="hint" th:if="${snapshot.unknownOpeningComposition()}">Состав начальной позиции неизвестен.
             Выплаты и переводы учитываются по операциям после даты начальной позиции.
             Полную стоимость, остаток денег и прибыль определить нельзя.</p>
-        <p class="hint">Переводы и выплаты за выбранный месяц. Прибыль равна изменению стоимости за вычетом чистого внешнего притока. Итоги по валютам показаны отдельно.</p>
+        <p class="hint">Переводы и выплаты за выбранный месяц. Перевод между своими счетами даёт пополнение и вывод, которые взаимно погашаются в чистом потоке портфеля. Прибыль равна изменению стоимости за вычетом чистого внешнего притока. Итоги по валютам показаны отдельно.</p>
         <div th:each="total : ${snapshot.totals()}" th:attr="data-currency=${total.currency()}">
             <h3 th:text="${total.currency()}"></h3>
             <dl class="summary">
                 <div><dt>Общая стоимость</dt><dd data-value th:text="${total.value()}"></dd></div>
                 <div><dt>Свободные деньги</dt><dd data-cash th:text="${total.cash()}"></dd></div>
-                <div><dt>Внешние пополнения</dt><dd data-inflows th:text="${total.inflows()}"></dd></div>
-                <div><dt>Внешние выводы</dt><dd data-outflows th:text="${total.outflows()}"></dd></div>
+                <div><dt>Пополнения</dt><dd data-inflows th:text="${total.inflows()}"></dd></div>
+                <div><dt>Выводы</dt><dd data-outflows th:text="${total.outflows()}"></dd></div>
+                <div><dt>Чистый внешний поток</dt><dd data-net-transfers th:text="${total.netTransfers()}"></dd></div>
                 <div><dt>Выплаты</dt><dd data-payouts th:text="${total.payouts()}"></dd></div>
                 <div><dt>Изменение стоимости</dt><dd data-change th:text="${total.change()}"></dd></div>
                 <div><dt>Прибыль с учётом переводов</dt><dd data-profit th:text="${total.profit()}"></dd></div>

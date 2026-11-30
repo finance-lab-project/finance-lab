@@ -27,7 +27,7 @@ class InvestmentOverview {
                     List<MarketValuations.Position> holdings) {}
 
     record CurrencySummary(String currency, String value, String cash, String inflows, String outflows,
-                           String payouts, String change, String profit) {}
+                           String netTransfers, String payouts, String change, String profit) {}
 
     Snapshot forMonth(String owner, Long accountId, YearMonth month) {
         LocalDate today = period.todayInMoscow();
@@ -65,9 +65,10 @@ class InvestmentOverview {
                     ? null : closing.value.getOrDefault(currency, ZERO);
             var change = value != null && !includesOpeningDay && !opening.incompleteCurrencies.contains(currency)
                     ? value.subtract(opening.value.getOrDefault(currency, ZERO)) : null;
-            var profit = change == null ? null : change.subtract(in).add(out);
+            var netTransfers = in.subtract(out);
+            var profit = change == null ? null : change.subtract(netTransfers);
             return new CurrencySummary(currency, display(value), display(unknownOpening ? null : closing.cash.getOrDefault(currency, ZERO)),
-                    display(in), display(out), display(payouts.getOrDefault(currency, ZERO)),
+                    display(in), display(out), display(netTransfers), display(payouts.getOrDefault(currency, ZERO)),
                     display(change), display(profit));
         }).toList();
         return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings);

@@ -61,7 +61,7 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     const rub = page.locator('#ledger-overview [data-currency="RUB"]');
     await rub.waitFor();
     for (const [metric, expected] of Object.entries({
-        cash: '4080', inflows: '10000', outflows: '0', payouts: '100',
+        cash: '4080', inflows: '10000', outflows: '0', 'net-transfers': '10000', payouts: '100',
         value: '10080', change: '10080', profit: '80',
     })) {
         assert.equal(await rub.locator('[data-' + metric + ']').innerText(), expected, metric);
@@ -119,12 +119,14 @@ test('portfolio combines two accounts and drill-down scopes totals and transacti
     const firstAccount = await createAccount(page);
     await addTransaction(page, 'TRANSFER_IN', { date: '2026-10-05', amount: '10000' });
     await addTransaction(page, 'INTEREST', { date: '2026-10-12', amount: '100' });
-    await addTransaction(page, 'TRANSFER_OUT', { date: '2026-10-19', amount: '1000' });
+    const internalTransfer = { date: '2026-10-19', amount: '1000' };
+    await addTransaction(page, 'TRANSFER_OUT', internalTransfer);
 
     await page.goto(overviewPath);
     await createAccount(page);
     await addTransaction(page, 'TRANSFER_IN', { date: '2026-10-06', amount: '3000' });
     await addTransaction(page, 'INTEREST', { date: '2026-10-13', amount: '40' });
+    await addTransaction(page, 'TRANSFER_IN', internalTransfer);
 
     const overview = page.locator('#ledger-overview');
     const rub = overview.locator('[data-currency="RUB"]');
@@ -137,15 +139,15 @@ test('portfolio combines two accounts and drill-down scopes totals and transacti
 
     await page.goto(overviewPath);
     await assertTotals({
-        value: '12140', cash: '12140', inflows: '13000', outflows: '1000',
-        payouts: '140', change: '12140', profit: '140',
+        value: '13140', cash: '13140', inflows: '14000', outflows: '1000',
+        'net-transfers': '13000', payouts: '140', change: '13140', profit: '140',
     });
 
     await page.getByRole('link', { name: 'Операции по счетам', exact: true }).click();
     await firstAccount.locator('[data-investment-ledger]').click();
     await assertTotals({
         value: '9100', cash: '9100', inflows: '10000', outflows: '1000',
-        payouts: '100', change: '9100', profit: '100',
+        'net-transfers': '9000', payouts: '100', change: '9100', profit: '100',
     });
 
     await page.getByRole('link', { name: 'История операций', exact: true }).click();
