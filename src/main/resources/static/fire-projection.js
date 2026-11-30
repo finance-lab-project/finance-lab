@@ -57,6 +57,7 @@ function bindProjection(form) {
         form.querySelector('[data-reached]').textContent = scenario.reached
                 ?? (scenario.beyondCalendar ? data.beyond : data.unreachable);
     });
+    form.hidden = false;
 }
 
 if (typeof document !== 'undefined') document.querySelectorAll('[data-fire-scenario]').forEach(bindProjection);

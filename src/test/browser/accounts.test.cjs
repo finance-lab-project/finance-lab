@@ -308,3 +308,28 @@ test('profile language follows each owner across fresh browser sessions', async 
     assert.equal(new URL(secondAgain.url()).pathname, '/settings');
     assert.equal(await secondAgain.locator('#plan-form h1').innerText(), 'Plan settings');
 });
+
+test('calculates a dated scenario from the signed-in owner’s selected account', async t => {
+    const page = await demoPage(t);
+    const username = 'fire-' + randomUUID();
+    await register(page, username);
+    await login(page, username, initialPassword);
+    await editInvestment(page, 'Projection balance', 100);
+    await editFire(page, 220);
+    const selection = page.locator('#fire-accounts-form');
+    await selection.getByLabel('Projection balance').check();
+    await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
+    const form = page.locator('form[data-fire-scenario]');
+    await form.locator('[name=target]').fill('2028-03');
+    await form.locator('[name=contribution]').fill('10');
+    await form.locator('[name=nominal]').fill('0');
+    await form.locator('[name=inflation]').fill('0');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await form.locator('[data-reached]').innerText(), '2028-03');
+    const currency = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' });
+    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''),
+            currency.format(220).replace(/\s/gu, ''));
+    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
+            currency.format(10).replace(/\s/gu, ''));
+    assert.equal(new URL(page.url()).search, '');
+});

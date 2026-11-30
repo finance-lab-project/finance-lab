@@ -90,7 +90,8 @@
         <section aria-labelledby="scenario-title">
             <h2 id="scenario-title" th:text="#{scenario.title}"></h2>
             <p th:unless="${capital != null and capitalGoal != null and observationMonth != null}" th:text="#{scenario.missing}"></p>
-            <form th:if="${capital != null and capitalGoal != null and observationMonth != null}" data-fire-scenario
+            <noscript th:if="${capital != null and capitalGoal != null and observationMonth != null}" th:text="#{scenario.script}"></noscript>
+            <form th:if="${capital != null and capitalGoal != null and observationMonth != null}" data-fire-scenario hidden
                   th:attr="data-capital=${capital},data-goal=${capitalGoal},data-start=${observationMonth},data-unreachable=#{scenario.unreachable},data-beyond=#{scenario.beyond}">
                 <p th:text="#{scenario.basis(${observationTitle},${@rubles.display(capital)},${@rubles.display(capitalGoal)})}"></p>
                 <label class="setting-field"><span th:text="#{scenario.target}"></span><input type="month" name="target" required th:min="${observationMonth.plusMonths(1)}"></label>
