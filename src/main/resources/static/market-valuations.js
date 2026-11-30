@@ -2,23 +2,44 @@
     const messages = document.currentScript.dataset;
     const panel = document.querySelector('#market-valuations');
     const button = panel.querySelector('[data-refresh]');
+    const refreshForm = panel.querySelector('[data-refresh-form]');
     const interval = panel.querySelector('[data-interval]');
     const status = panel.querySelector('[role="status"]');
     const positions = panel.querySelector('[data-positions]');
     const manualRefresh = panel.querySelector('[data-manual-refresh]');
     const lastRefresh = manualRefresh.querySelector('time');
+    const successfulSource = manualRefresh.querySelector('[data-successful-source]');
+    const noSuccess = manualRefresh.querySelector('[data-no-success]');
     const preference = 'valuation-interval:' + panel.dataset.url;
     const moscowClock = new Intl.DateTimeFormat(document.documentElement.lang, {
         timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     });
-    const tradeDate = document.documentElement.lang === 'en'
-        ? new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' }) : null;
     const dayMs = 86400000;
     let timer;
     let midnightTimer;
-    let quotes = [];
+    let savedQuotes = JSON.parse(panel.dataset.quotes);
+    let quotes = savedQuotes;
     let refreshing = false;
+
+    const tradeDay = new Intl.DateTimeFormat(document.documentElement.lang, {
+        timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric',
+    });
+
+    function quoteDate(iso) {
+        return document.documentElement.lang === 'en' ? tradeDay.format(new Date(iso + 'T00:00:00Z')) : iso;
+    }
+
+    function quoteSource(source) {
+        return source === 'Синтетические данные (формат MOEX)' || source === 'Synthetic data (MOEX format)'
+            ? messages.syntheticSource : source;
+    }
+
+    function quoteUnit(unit) {
+        if (unit === 'за единицу' || unit === 'per unit') return messages.perUnit;
+        if (unit === '% от номинала' || unit === '% of face value') return messages.percentOfFace;
+        return unit;
+    }
 
     function render(position, today) {
         const item = document.createElement('li');
@@ -30,11 +51,11 @@
         const age = today === null ? position.ageDays : (today - Date.parse(position.tradeDate)) / dayMs;
         const details = [
             holding,
-            position.source,
+            quoteSource(position.source),
             messages.board + ': ' + position.board,
-            messages.quote + ': ' + position.price + ' ' + position.quoteUnit,
+            messages.quote + ': ' + position.price + ' ' + quoteUnit(position.quoteUnit),
             messages.quoteCurrency + ': ' + position.currency,
-            messages.tradeDate + ': ' + (tradeDate ? tradeDate.format(new Date(position.tradeDate)) : position.tradeDate),
+            messages.tradeDate + ': ' + quoteDate(position.tradeDate),
             messages.ageDays + ': ' + age,
         ];
         if (today !== null && age > 7) details.push(messages.stale);
@@ -63,6 +84,20 @@
         quotes = nextQuotes;
     }
 
+    function showSuccess(time, data) {
+        lastRefresh.dateTime = time;
+        lastRefresh.textContent = moscowClock.format(new Date(time)) + ' (' + messages.msk + ')';
+        noSuccess.hidden = true;
+        successfulSource.textContent = [...new Set(data.filter(position => position.tradeDate)
+            .map(position => quoteSource(position.source) + ' · ' + messages.tradeDate + ': ' + quoteDate(position.tradeDate)))].join('; ');
+    }
+
+    function showFailure() {
+        status.textContent = positions.childElementCount
+            ? messages.refreshCached
+            : messages.refreshFailed;
+    }
+
     function schedule() {
         clearTimeout(timer);
         if (!refreshing && Number(interval.value) > 0) {
@@ -78,24 +113,27 @@
         status.textContent = messages.refreshing;
         try {
             const response = await fetch(panel.dataset.url, {
+                method: byButton ? 'POST' : 'GET',
+                body: byButton ? new URLSearchParams(new FormData(refreshForm)) : undefined,
                 cache: 'no-store',
                 headers: { Accept: 'application/json' },
             });
             if (!response.ok) throw new Error('Quote request failed');
             const data = await response.json();
             if (!Array.isArray(data)) throw new Error('Invalid quote response');
-            renderQuotes(data);
-            if (byButton) {
-                const now = new Date();
-                lastRefresh.dateTime = now.toISOString();
-                lastRefresh.textContent = moscowClock.format(now) + ' (' + messages.msk + ')';
+            const dated = data.filter(position => position.tradeDate);
+            if (byButton && dated.length) {
+                const time = response.headers.get('X-Quote-Refreshed-At');
+                if (!time) throw new Error('Missing refresh time');
+                showSuccess(time, data);
+                savedQuotes = data;
             }
+            renderQuotes(data);
             status.textContent = quotes.length ? messages.checked : messages.noPositions;
         } catch {
-            if (Number(interval.value) > 0) renderQuotes();
-            status.textContent = positions.childElementCount
-                ? messages.refreshCached
-                : messages.refreshFailed;
+            if (byButton && Number(interval.value) === 0 && savedQuotes.length) renderQuotes(savedQuotes);
+            else renderQuotes();
+            showFailure();
         } finally {
             refreshing = false;
             button.disabled = false;
@@ -120,6 +158,12 @@
         schedule();
     });
     manualRefresh.hidden = Number(interval.value) > 0;
-    button.addEventListener('click', () => refresh(true));
-    refresh();
+    refreshForm.addEventListener('submit', event => {
+        event.preventDefault();
+        refresh(true);
+    });
+    renderQuotes();
+    if (panel.dataset.succeededAt) showSuccess(panel.dataset.succeededAt, savedQuotes);
+    if (Number(interval.value) === 0 && panel.dataset.failed === 'true') showFailure();
+    else refresh();
 })();

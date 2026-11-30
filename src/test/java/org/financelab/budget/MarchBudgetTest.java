@@ -299,8 +299,9 @@ class MarchBudgetTest {
             var browser = new Browser(app);
             var publicPolicy = browser.get("/privacy");
             assertThat(publicPolicy.status()).isEqualTo(200);
+            assertThat(publicPolicy.html().expectFirst("main time").text()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
             assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
-                    "Вход и сессия", "Данные бюджета", "Журналы приложения", "Аналитика");
+                    "Регистрация, вход и восстановление доступа", "Данные бюджета", "Журналы приложения", "Аналитика");
             assertThat(publicPolicy.html().select("form, script")).isEmpty();
             assertThat(publicPolicy.html().selectFirst("main").text()).contains(
                     "Yandex Cloud Object Storage",
@@ -313,6 +314,14 @@ class MarchBudgetTest {
             assertThat(login.status()).isEqualTo(200);
             assertThat(login.html().select("main p:has(a[href=/privacy]) + form[action=/login]")).hasSize(1);
             assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
+            assertThat(login.html().select("a[href=/register]")).isEmpty();
+            assertThat(browser.get("/register").status()).isEqualTo(404);
+            String blockedUsername = "synthetic-disabled-registration";
+            var registration = browser.post("/register", Map.of(
+                    "username", blockedUsername, "password", "synthetic-registration-password",
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(login.html())));
+            assertThat(registration.status()).isEqualTo(404);
+            assertThat(app.getBean(RegisteredAccounts.class).find(blockedUsername)).isEmpty();
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
 
             browser.login("pilot-owner", password);
@@ -552,6 +561,183 @@ class MarchBudgetTest {
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
             browser.login(login, replacement);
             assertThat(browser.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+        }
+    }
+
+    @Test
+    void guestUsesEnglishForRegistrationAndRecovery() throws Exception {
+        try (var app = startPilot("synthetic-pilot-password", "--budget.registration-enabled=true")) {
+            var guest = new Browser(app);
+            var registration = guest.get("/register").html();
+            var picker = registration.expectFirst("form.language-picker");
+            var language = guest.postForm(picker, Map.of("language", "en", "screen", picker.expectFirst("[name=screen]").val()));
+            assertThat(language.status()).isEqualTo(303);
+            assertThat(language.location()).isEqualTo("/register");
+
+            registration = guest.get(language.location()).html();
+            assertThat(registration.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(registration.expectFirst("main h1").text()).isEqualTo("Create an account");
+            assertThat(registration.expectFirst("main a[href=/privacy]").text()).contains("privacy policy (Russian)");
+            String password = "synthetic-registered-password";
+            var form = registration.expectFirst("form[action=/register]");
+            var missing = guest.postForm(form, Map.of("username", "english-owner", "password", password)).html();
+            assertThat(missing.expectFirst("[role=alert]").text()).isEqualTo("Confirm that you have read the privacy policy.");
+            form = missing.expectFirst("form[action=/register]");
+            var created = guest.postForm(form, Map.of("username", "english-owner", "password", password,
+                    "privacyNotice", form.expectFirst("[name=privacyNotice]").val())).html();
+            assertThat(created.expectFirst("[role=status]").text()).isEqualTo("Your account has been created.");
+            assertThat(created.expectFirst("main").text()).contains("Keep this single-use code in a safe place.");
+            String code = created.expectFirst("#recovery-code").text();
+
+            var recovery = guest.get("/recover").html();
+            assertThat(recovery.expectFirst("main h1").text()).isEqualTo("Recover access");
+            picker = recovery.expectFirst("form.language-picker");
+            language = guest.postForm(picker, Map.of("language", "en", "screen", picker.expectFirst("[name=screen]").val()));
+            assertThat(language.location()).isEqualTo("/recover");
+            var recoverForm = guest.get(language.location()).html().expectFirst("form[action=/recover]");
+            var invalid = guest.postForm(recoverForm, Map.of("code", "invalid", "password", password)).html();
+            assertThat(invalid.expectFirst("[role=alert]").text()).isEqualTo("The recovery code is invalid or has already been used.");
+            var changed = guest.postForm(invalid.expectFirst("form[action=/recover]"),
+                    Map.of("code", code, "password", "synthetic-replacement-password")).html();
+            assertThat(changed.expectFirst("[role=status]").text()).isEqualTo("Your password has been changed. Sign in again.");
+            assertThat(changed.expectFirst("#recovery-code").text()).isNotEqualTo(code);
+        }
+    }
+
+    @Test
+    void registeredOwnersKeepSeparateLanguagePreferencesAcrossBrowsers() throws Exception {
+        try (var app = startPilot("synthetic-pilot-password", "--budget.registration-enabled=true")) {
+            var accounts = app.getBean(RegisteredAccounts.class);
+            String password = "synthetic-registration-password";
+            accounts.register("owner-one", password).orElseThrow();
+            accounts.register("owner-two", password).orElseThrow();
+            var first = new Browser(app);
+            var guestPicker = first.get("/login").html().expectFirst("form.language-picker");
+            assertThat(first.postForm(guestPicker, Map.of("language", "ru", "screen", "/login")).status()).isEqualTo(303);
+            first.login("OWNER-ONE", password);
+            var picker = first.get("/recover").html().expectFirst("form.language-picker");
+            assertThat(first.postForm(picker, Map.of("language", "en", "screen", "/recover")).status()).isEqualTo(303);
+            String stableOwner = accounts.find("owner-one").orElseThrow().owner();
+            assertThat(stableOwner).isNotEqualTo("owner-one");
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT owner FROM account_preferences WHERE language = 'en'").query(String.class).list())
+                    .containsExactly(stableOwner);
+
+            var returning = new Browser(app);
+            returning.login("owner-one", password);
+            assertThat(returning.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Recover access");
+            assertThat(first.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Recover access");
+            var logout = first.get(MARCH).html().expectFirst("form[action=/logout]");
+            assertThat(first.postForm(logout, Map.of()).status()).isEqualTo(302);
+            assertThat(first.get("/login").html().expectFirst("html").attr("lang")).isEqualTo("ru");
+            first.login("owner-two", password);
+            assertThat(first.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Восстановить доступ");
+        }
+    }
+
+    @Test
+    void registrationCoexistsWithAnExistingPilotBudget() throws Exception {
+        String pilotUsername = "synthetic-configured-pilot";
+        String pilotPassword = "synthetic-pilot-password";
+        String pilotOption = "--budget.pilot-username=" + pilotUsername;
+        String registrationOnlyNotice = "2026-11-28";
+        try (var app = startPilot(pilotPassword, pilotOption)) {
+            app.getBean(RegisteredAccounts.class).register("existing-owner", "synthetic-existing-password").orElseThrow();
+            app.getBean(JdbcClient.class).sql("UPDATE registered_account SET privacy_notice = ? WHERE username = ?")
+                    .params(registrationOnlyNotice, "existing-owner").update();
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.save(pilot.get(EDIT).html(), Map.of("income", "12345")).status()).isEqualTo(302);
+        }
+
+        try (var app = startPilot(pilotPassword, pilotOption, "--budget.registration-enabled=true")) {
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+
+            var newcomer = new Browser(app);
+            String password = "synthetic-registration-password";
+            var registration = newcomer.get("/register");
+            assertThat(registration.status()).isEqualTo(200);
+            var collision = newcomer.post("/register", Map.of(
+                    "username", "SYNTHETIC-CONFIGURED-PILOT", "password", password,
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(registration.html())));
+            assertThat(collision.html().expectFirst("main [role=alert]").text())
+                    .isEqualTo("Это имя пользователя недоступно.");
+            assertThat(collision.html().select("#recovery-code")).isEmpty();
+
+            String username = "synthetic-new-owner";
+            var jdbc = app.getBean(JdbcClient.class);
+            var stale = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", registrationOnlyNotice, "_csrf", csrf(collision.html())));
+            assertThat(stale.html().expectFirst("main [role=alert]").text())
+                    .contains("Подтвердите ознакомление");
+            assertThat(jdbc.sql("SELECT COUNT(*) FROM registered_account WHERE username = ?")
+                    .param(username).query(Integer.class).single()).isZero();
+            String currentNotice = stale.html().expectFirst("input[name=privacyNotice]").val();
+            var created = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", currentNotice, "_csrf", csrf(stale.html())));
+            assertThat(created.html().expectFirst("#recovery-code").text()).matches("[A-Za-z0-9_-]{43}");
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param(username).query(String.class).single()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param("existing-owner").query(String.class).single()).isEqualTo(registrationOnlyNotice);
+            newcomer.login(username, password);
+            Document budget = newcomer.get(MARCH).html();
+            assertThat(budget.expectFirst("#actual-income").text()).isEqualTo("0 ₽");
+            assertThat(budget.text()).contains("План пока не задан");
+        }
+    }
+
+    @Test
+    void conflictingPilotRenameStopsBeforeMigrationAndPreservesBothOwners() throws Exception {
+        String pilotPassword = "synthetic-configured-pilot-password";
+        String registeredPassword = "synthetic-registered-owner-password";
+        String registeredLogin = "registered-owner";
+        String registeredId;
+        try (var app = startPilot(mockPilot(), pilotPassword)) {
+            var accounts = app.getBean(RegisteredAccounts.class);
+            accounts.register(registeredLogin, registeredPassword).orElseThrow();
+            registeredId = accounts.find(registeredLogin).orElseThrow().owner();
+            var investments = app.getBean(InvestmentStore.class);
+            investments.addAccount(registeredId, "Registered investment");
+            investments.addAccount(PilotIdentity.LEGACY_LOGIN, "Legacy pilot investment");
+            app.getBean(JdbcClient.class).sql(
+                    "INSERT INTO category_month VALUES (?, '2027-01', 'food', 7000, 0, 0)")
+                    .param(PilotIdentity.LEGACY_LOGIN).update();
+        }
+
+        assertThatThrownBy(() -> startPilot(mockPilot(), pilotPassword, "--budget.pilot-username=REGISTERED-Owner"))
+                .hasRootCauseMessage("The configured pilot username belongs to a registered account. "
+                        + "Choose an unused budget.pilot-username and restart.");
+        var jdbc = JdbcClient.create(new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite")));
+        assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                .query(String.class).single()).isEqualTo(PilotIdentity.LEGACY_LOGIN);
+
+        String januarySettings = "SELECT owner FROM planning_settings WHERE since = '2027-01'";
+        String januaryFoodPlan = "SELECT plan FROM planning_category WHERE since = '2027-01' AND category = 'food'";
+        assertThat(jdbc.sql(januarySettings).query(String.class).list()).isEmpty();
+        assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).list()).isEmpty();
+
+        String pilotLogin = "renamed-pilot";
+        try (var app = startPilot(pilotPassword, "--budget.pilot-username=" + pilotLogin)) {
+            var pilot = new Browser(app);
+            pilot.login(pilotLogin, pilotPassword);
+            var registered = new Browser(app);
+            registered.login(registeredLogin, registeredPassword);
+            String investments = "/investments/2027-03";
+            assertThat(pilot.get(investments).html().text())
+                    .contains("Legacy pilot investment").doesNotContain("Registered investment");
+            assertThat(registered.get(investments).html().text())
+                    .contains("Registered investment").doesNotContain("Legacy pilot investment");
+            assertThat(app.getBean(RegisteredAccounts.class).find(registeredLogin).orElseThrow().owner())
+                    .isEqualTo(registeredId);
+            assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                    .query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januarySettings).query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).single()).isEqualTo(7000);
         }
     }
 
@@ -3051,8 +3237,8 @@ class MarchBudgetTest {
                 "--spring.main.banner-mode=off", "--logging.level.root=WARN");
     }
 
-    private ConfigurableApplicationContext startPilot(String password) {
-        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password);
+    private ConfigurableApplicationContext startPilot(String password, String... options) {
+        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password, options);
     }
 
     private SpringApplicationBuilder mockPilot() {

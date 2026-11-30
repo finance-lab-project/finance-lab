@@ -20,10 +20,13 @@ test('language selection protects month and settings drafts and follows a succes
     const dialog = page.locator('#unsaved-dialog[open]');
     await page.goto(edit);
     const income = page.locator('#income');
-    await income.fill('4123');
+    const dollars = page.locator('[name=income-USD]');
+    await page.locator('details').filter({ has: dollars }).locator('summary').click();
+    await dollars.fill('12.50');
     await chooseLanguage(page, 'en');
     await dialog.locator('[value=stay][autofocus]').click();
-    assert.equal((await income.inputValue()).replace(/\D/g, ''), '4123');
+    assert.equal(await dollars.inputValue(), '12.50');
+    await income.fill('4123');
     assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
 
     await chooseLanguage(page, 'en');
@@ -31,6 +34,9 @@ test('language selection protects month and settings drafts and follows a succes
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     assert.equal(new URL(page.url()).search, '?edit=true');
     assert.equal(await income.inputValue(), '');
+    assert.equal(await dollars.inputValue(), '');
+    assert.equal(await page.locator('details').filter({ has: dollars }).locator('summary').innerText(),
+        'Additional amounts in RUB, USD and EUR');
     await income.fill('5123');
     await page.locator('[form=month-form][type=submit]').click();
     await page.locator('#save-success').waitFor();
