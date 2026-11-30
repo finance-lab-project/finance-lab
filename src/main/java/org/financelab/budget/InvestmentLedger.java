@@ -1,12 +1,16 @@
 package org.financelab.budget;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,15 +53,56 @@ class InvestmentLedger {
         }
 
         public String cashChange() {
-            BigDecimal signed = type.inflow ? gross() : gross().negate();
-            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee))
-                    .stripTrailingZeros().toPlainString();
+            return decimalText(netCash());
         }
+
+        BigDecimal netCash() {
+            BigDecimal signed = type.inflow ? gross() : gross().negate();
+            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee));
+        }
+    }
+
+    record Snapshot(String period, long closingValue, long creditedIncome) {}
+
+    record MonthlyMovement(BigDecimal net, BigDecimal payouts, BigDecimal transfers) {
+        private MonthlyMovement add(Entry entry) {
+            BigDecimal payout = switch (entry.type()) {
+                case DIVIDEND, COUPON, INTEREST -> new BigDecimal(entry.amount());
+                default -> BigDecimal.ZERO;
+            };
+            BigDecimal transfer = switch (entry.type()) {
+                case TRANSFER_IN -> new BigDecimal(entry.amount());
+                case TRANSFER_OUT -> new BigDecimal(entry.amount()).negate();
+                default -> BigDecimal.ZERO;
+            };
+            return new MonthlyMovement(net.add(entry.netCash()), payouts.add(payout), transfers.add(transfer));
+        }
+
+        public String netText() { return decimalText(net); }
+        public String payoutsText() { return decimalText(payouts); }
+        public String transfersText() { return decimalText(transfers); }
+    }
+
+    static Map<String, MonthlyMovement> movements(List<Entry> entries, YearMonth month) {
+        var totals = new TreeMap<String, MonthlyMovement>();
+        var zero = new MonthlyMovement(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        String prefix = month + "-";
+        for (Entry entry : entries) {
+            if (entry.date().startsWith(prefix)) {
+                totals.compute(entry.currency(), (currency, total) -> (total == null ? zero : total).add(entry));
+            }
+        }
+        return totals;
+    }
+
+    private static String decimalText(BigDecimal amount) {
+        return amount.stripTrailingZeros().toPlainString();
     }
 
     record Historical(ExchangeRates.Rate rate, BigDecimal total) {}
 
     record Opening(LocalDate date, long value) {}
+    record OverviewHistory(List<Entry> entries, LocalDate latestOpening, boolean unknownOpeningComposition) {}
     record IncomeKey(long accountId, YearMonth month) {}
     record Payout(BigDecimal rubles) {
         Payout plus(Payout other) {
@@ -116,17 +161,62 @@ class InvestmentLedger {
         return totals;
     }
 
+    Optional<Snapshot> latestSnapshot(String owner, long accountId, YearMonth month) {
+        return jdbc.sql("""
+                SELECT m.period, m.closing_value, m.credited_income
+                FROM investment_month m JOIN investment_account a ON a.id = m.account_id
+                WHERE a.owner = ? AND a.id = ? AND m.period <= ?
+                ORDER BY m.period DESC LIMIT 1
+                """).params(owner, accountId, month.toString())
+                .query((rs, index) -> new Snapshot(rs.getString("period"), rs.getLong("closing_value"),
+                        rs.getLong("credited_income"))).optional();
+    }
+
     List<Entry> read(String owner, long accountId) {
         return jdbc.sql("""
                 SELECT t.* FROM investment_transaction t
                 JOIN investment_account a ON a.id = t.account_id
                 WHERE a.owner = ? AND a.id = ?
                 ORDER BY t.operation_date DESC, t.id DESC
-                """).params(owner, accountId)
-                .query((rs, index) -> new Entry(rs.getLong("id"), rs.getString("operation_date"),
-                        Type.valueOf(rs.getString("type")), rs.getString("instrument"), rs.getString("units"),
-                        rs.getString("unit_price"), rs.getString("amount"), rs.getString("currency"),
-                        rs.getString("fee"))).list();
+                """).params(owner, accountId).query((rs, index) -> entry(rs)).list();
+    }
+
+    OverviewHistory overviewHistory(String owner, Long accountId, LocalDate date) {
+        var statement = jdbc.sql("""
+                SELECT t.*, o.position_date, o.value AS opening_value,
+                       o.account_id IS NULL AND EXISTS (
+                           SELECT 1 FROM investment_month m WHERE m.account_id = a.id
+                       ) AS missing_opening
+                  FROM investment_account a
+                  LEFT JOIN investment_opening o ON o.account_id = a.id AND o.position_date <= :date
+                  LEFT JOIN investment_transaction t ON t.account_id = a.id AND t.operation_date <= :date
+                       AND (o.position_date IS NULL OR t.operation_date > o.position_date)
+                 WHERE a.owner = :owner
+                """ + (accountId == null ? "" : " AND a.id = :accountId")
+                + " ORDER BY t.operation_date DESC, t.id DESC")
+                .param("owner", owner).param("date", date.toString());
+        if (accountId != null) statement.param("accountId", accountId);
+        return statement.query(rs -> {
+            var entries = new ArrayList<Entry>();
+            LocalDate latestOpening = null;
+            boolean unknownComposition = false;
+            while (rs.next()) {
+                unknownComposition |= rs.getBoolean("missing_opening");
+                if (rs.getString("position_date") != null) {
+                    var opening = LocalDate.parse(rs.getString("position_date"));
+                    if (latestOpening == null || opening.isAfter(latestOpening)) latestOpening = opening;
+                    unknownComposition |= rs.getLong("opening_value") != 0;
+                }
+                if (rs.getString("operation_date") != null) entries.add(entry(rs));
+            }
+            return new OverviewHistory(entries, latestOpening, unknownComposition);
+        });
+    }
+
+    private static Entry entry(ResultSet rs) throws SQLException {
+        return new Entry(rs.getLong("id"), rs.getString("operation_date"),
+                Type.valueOf(rs.getString("type")), rs.getString("instrument"), rs.getString("units"),
+                rs.getString("unit_price"), rs.getString("amount"), rs.getString("currency"), rs.getString("fee"));
     }
 
     @Transactional
