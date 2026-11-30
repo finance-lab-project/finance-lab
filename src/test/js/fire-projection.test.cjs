@@ -15,6 +15,14 @@ test('positive real growth compounds end-of-month contributions', () => {
     assert.ok(Math.abs(required - 8.771554) < 1e-6, `Required monthly contribution: ${required}`);
     assert.equal(reached, '2027-10');
 });
+test('a nominal return just above minus 100 percent retains positive monthly growth factor', () => {
+    const { projected, required } = projectFire({
+        ...input, target: '2026-12', nominal: -99.99999999999999, inflation: 100
+    });
+    assert.ok(projected > 10, `Projected capital: ${projected}`);
+    assert.ok(required < 220, `Required monthly contribution: ${required}`);
+});
+
 test('missing inputs, already reached and unreachable goals', () => {
     assert.equal(projectFire({ ...input, nominal: NaN }), null);
     assert.equal(projectFire({ ...input, target: input.start }), null);

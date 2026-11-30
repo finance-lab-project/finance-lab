@@ -8,7 +8,10 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     const months = monthIndex(target) - first;
     if (!(months > 0) || ![capital, goal, contribution, nominal, inflation].every(Number.isFinite)
             || goal <= 0 || contribution < 0 || nominal <= -100 || inflation <= -100) return null;
-    const logRate = Math.log1p((nominal - inflation) / (100 + inflation)) / 12;
+    const annualRate = (nominal - inflation) / (100 + inflation);
+    // Preserve precision near zero and keep extreme ratios out of log1p.
+    const logRate = (Math.abs(annualRate) < 0.5 ? Math.log1p(annualRate)
+            : Math.log(100 + nominal) - Math.log(100 + inflation)) / 12;
     const rate = Math.expm1(logRate);
     const growth = Math.exp(months * logRate);
     const annuity = rate === 0 ? months : Math.expm1(months * logRate) / rate;

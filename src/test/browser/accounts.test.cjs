@@ -315,11 +315,20 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await register(page, username);
     await login(page, username, initialPassword);
     await editInvestment(page, 'Projection balance', 100);
-    await editFire(page, 220);
+    await page.goto('/fire');
     const selection = page.locator('#fire-accounts-form');
     await selection.getByLabel('Projection balance').check();
     await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
+    assert.equal(await amount(page.locator('#fire-capital')), 100);
+    assert.equal(await page.locator('#observation-month time').getAttribute('datetime'), '2027-03');
+    assert.equal(await page.locator('#capital-target').innerText(), 'Цель не задана');
+    const missing = page.getByText('Для расчёта задайте цель и заполните остатки всех выбранных счетов за месяц оценки.',
+            { exact: true });
     const form = page.locator('form[data-fire-scenario]');
+    assert.equal(await missing.isVisible(), true);
+    assert.equal(await form.isVisible(), false);
+
+    await editFire(page, 220);
     await form.locator('[name=target]').fill('2028-03');
     await form.locator('[name=contribution]').fill('10');
     await form.locator('[name=nominal]').fill('0');
@@ -341,4 +350,11 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
             currency.format(8.77).replace(/\s/gu, ''));
     assert.equal(new URL(page.url()).search, '');
+
+    await form.locator('[name=nominal]').fill('0');
+    await form.locator('[name=contribution]').fill('0');
+    await form.locator('button[type=submit]').click();
+    const reached = form.locator('[data-reached]');
+    assert.equal(await reached.isVisible(), true);
+    assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
 });
