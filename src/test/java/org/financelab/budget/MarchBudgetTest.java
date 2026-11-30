@@ -444,10 +444,20 @@ class MarchBudgetTest {
             assertThat(collision.html().select("#recovery-code")).isEmpty();
 
             String username = "synthetic-new-owner";
+            var jdbc = app.getBean(JdbcClient.class);
+            var stale = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", "superseded-notice", "_csrf", csrf(collision.html())));
+            assertThat(stale.html().expectFirst("main [role=alert]").text())
+                    .contains("Подтвердите ознакомление");
+            assertThat(jdbc.sql("SELECT COUNT(*) FROM registered_account WHERE username = ?")
+                    .param(username).query(Integer.class).single()).isZero();
             var created = newcomer.post("/register", Map.of(
                     "username", username, "password", password,
                     "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(collision.html())));
             assertThat(created.html().expectFirst("#recovery-code").text()).matches("[A-Za-z0-9_-]{43}");
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param(username).query(String.class).single()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
             newcomer.login(username, password);
             Document budget = newcomer.get(MARCH).html();
             assertThat(budget.expectFirst("#actual-income").text()).isEqualTo("0 ₽");
