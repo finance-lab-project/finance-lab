@@ -1,0 +1,63 @@
+function monthIndex(month) {
+    const matched = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+    return matched ? Number(matched[1]) * 12 + Number(matched[2]) - 1 : NaN;
+}
+
+function projectFire({ capital, goal, start, target, contribution, nominal, inflation }) {
+    const first = monthIndex(start);
+    const months = monthIndex(target) - first;
+    if (!(months > 0) || ![capital, goal, contribution, nominal, inflation].every(Number.isFinite)
+            || goal <= 0 || contribution < 0 || nominal <= -100 || inflation <= -100) return null;
+    const logRate = Math.log1p((nominal - inflation) / (100 + inflation)) / 12;
+    const rate = Math.expm1(logRate);
+    const growth = Math.exp(months * logRate);
+    const annuity = rate === 0 ? months : Math.expm1(months * logRate) / rate;
+    const projected = capital * growth + contribution * annuity;
+    const required = Math.max(0, (goal - capital * growth) / annuity);
+    if (![projected, required].every(Number.isFinite)) return null;
+
+    let elapsed = null;
+    if (capital >= goal) {
+        elapsed = 0;
+    } else {
+        const increase = capital * rate + contribution;
+        if (increase > 0 && (rate >= 0 || goal * rate + contribution > 0)) {
+            const duration = rate === 0 ? (goal - capital) / increase
+                    : Math.log1p((goal - capital) * rate / increase) / logRate;
+            // A theoretical whole month may land a few floating-point units above its integer.
+            elapsed = Math.ceil(duration - 4 * Number.EPSILON * Math.max(1, duration));
+            elapsed = Math.max(1, elapsed);
+        }
+    }
+    const index = elapsed === null ? null : first + elapsed;
+    const reached = index === null || index > monthIndex('9999-12') ? null
+            : String(Math.floor(index / 12)).padStart(4, '0') + '-' + String(index % 12 + 1).padStart(2, '0');
+    return { projected, required, reached, beyondCalendar: index !== null && reached === null };
+}
+
+function bindProjection(form) {
+    const data = form.dataset;
+    const formatter = new Intl.NumberFormat(document.documentElement.lang, {
+        style: 'currency', currency: 'RUB', maximumFractionDigits: 2
+    });
+    const results = form.querySelector('[data-results]');
+    const error = form.querySelector('[data-error]');
+    form.addEventListener('input', () => { results.hidden = true; error.hidden = true; });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const fields = form.elements;
+        const scenario = projectFire({ capital: Number(data.capital), goal: Number(data.goal), start: data.start,
+            target: fields.target.value, contribution: fields.contribution.valueAsNumber,
+            nominal: fields.nominal.valueAsNumber, inflation: fields.inflation.valueAsNumber });
+        error.hidden = scenario !== null;
+        results.hidden = scenario === null;
+        if (scenario === null) return;
+        form.querySelector('[data-projected]').textContent = formatter.format(scenario.projected);
+        form.querySelector('[data-required]').textContent = formatter.format(scenario.required);
+        form.querySelector('[data-reached]').textContent = scenario.reached
+                ?? (scenario.beyondCalendar ? data.beyond : data.unreachable);
+    });
+}
+
+if (typeof document !== 'undefined') document.querySelectorAll('[data-fire-scenario]').forEach(bindProjection);
+if (typeof module !== 'undefined') module.exports = { projectFire };
