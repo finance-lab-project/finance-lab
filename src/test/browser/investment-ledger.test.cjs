@@ -246,3 +246,37 @@ test('monthly snapshots and dated payouts coexist without carrying account value
     assert.equal(await amount('[data-snapshot-income]'), '0₽');
     assert.deepEqual(await movements.locator('dd').allTextContents(), ['500', '500', '0']);
 });
+
+test('ledger movements remain separate from a future-only month-end snapshot', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+    const accountName = 'Future snapshot ' + randomUUID();
+    await page.goto('/investments/2026-12');
+    const create = page.locator('#add-investment-account');
+    await create.locator('[name="name"]').fill(accountName);
+    await create.locator('button[type="submit"]').click();
+    const account = page.locator('.investment-account').filter({ hasText: accountName });
+    await account.locator('[name="closingValue"]').fill('90000');
+    await account.locator('[name="creditedIncome"]').fill('0');
+    await account.locator('button[type="submit"]').click();
+    await account.getByRole('status').waitFor();
+
+    await page.goto('/investments/2026-11');
+    await account.locator('[data-investment-ledger]').click();
+    const form = page.locator('section[aria-labelledby="add-transaction"] form');
+    await addEntry(form, 'TRANSFER_IN', { date: '2026-11-10', amount: '30', currency: 'RUB' });
+    await page.locator('[data-cash-change]').filter({ hasText: /^30 RUB$/ }).waitFor();
+    await addEntry(form, 'INTEREST', { date: '2026-11-12', amount: '10', currency: 'RUB' });
+    await page.locator('[data-cash-change]').filter({ hasText: /^10 RUB$/ }).waitFor();
+    await page.reload();
+
+    await page.getByText('К выбранному месяцу записей нет.', { exact: true }).waitFor();
+    assert.equal(await page.locator('[data-snapshot-period], [data-snapshot-value]').count(), 0);
+    const movements = page.locator('section[aria-labelledby="monthly-movements"]');
+    const rub = movements.locator('[data-movement-currency="RUB"]');
+    assert.equal(await rub.locator('[data-net-cash]').innerText(), '40');
+    assert.equal(await rub.locator('[data-payouts]').innerText(), '10');
+    assert.equal(await rub.locator('[data-net-transfers]').innerText(), '30');
+    assert.equal(await movements.locator('dd').count(), 3);
+    await movements.getByText('Для расчёта остатка денег нужен начальный остаток.', { exact: false }).waitFor();
+});

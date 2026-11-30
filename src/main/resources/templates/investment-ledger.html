@@ -6,6 +6,7 @@
     <title>Операции по счёту · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
     <script defer th:src="@{/instrument-search.js}"></script>
+    <script defer th:src="@{/market-valuations.js}"></script>
 </head>
 <body>
 <header class="app-bar">
@@ -20,6 +21,25 @@
         <a th:href="@{/investments/{p}(p=${period})}">К счетам</a>
         <h1 th:text="|Операции · ${accountName}|"></h1>
         <p th:if="${error}" class="error" role="alert" th:text="${error}"></p>
+        <section aria-labelledby="opening-position">
+            <h2 id="opening-position">Начальная позиция</h2>
+            <p class="hint">Укажите стоимость счёта на конец дня, с которого начинается неполная история.
+                Для дохода по операциям учитываются выплаты после этой даты. Сохранённые месячные записи имеют приоритет.</p>
+            <p th:if="${openingError}" class="error" role="alert" th:text="${openingError}"></p>
+            <form id="opening-form" th:action="@{${ledgerPath + '/opening'}}" method="post">
+                <div class="field-grid">
+                    <label>Дата позиции
+                        <input type="date" name="openingDate" required
+                               th:value="${openingDraft != null ? openingDraft.get('openingDate') : (opening == null ? '' : opening.date())}">
+                    </label>
+                    <label>Стоимость, ₽
+                        <input type="text" inputmode="numeric" name="openingValue" required
+                               th:value="${openingDraft != null ? openingDraft.get('openingValue') : (opening == null ? '' : @rubles.number(opening.value()))}">
+                    </label>
+                </div>
+                <button class="secondary" type="submit">Сохранить позицию</button>
+            </form>
+        </section>
         <section aria-labelledby="recorded-balance">
             <h2 id="recorded-balance">Последняя месячная запись</h2>
             <p th:if="${snapshot == null}">К выбранному месяцу записей нет.</p>
@@ -27,7 +47,7 @@
                 <dt>Месяц</dt>
                 <dd data-snapshot-period th:text="${snapshot.period()}"></dd>
                 <dt>Стоимость или остаток на конец месяца</dt>
-                <dd data-snapshot-value th:text="${@rubles.display(snapshot.closingValue())}"></dd>
+                <dd data-snapshot-value th:insert="~{currency-values :: budgetTotal(${snapshotValue})}"></dd>
                 <dt>Зачисленный доход по записи</dt>
                 <dd data-snapshot-income th:text="${@rubles.display(snapshot.creditedIncome())}"></dd>
             </dl>
@@ -53,8 +73,38 @@
             <form th:replace="~{investment-transaction-form :: editor(
                        ${ledgerPath}, ${ledgerPath + '/instruments'}, ${newFields}, 'Добавить')}"></form>
         </section>
+        <section aria-labelledby="market-valuations-title">
+            <h2 id="market-valuations-title">Рыночная оценка позиций</h2>
+            <div id="market-valuations"
+                 th:attr="data-url=@{${ledgerPath + '/valuations'}},data-quotes=${stockRefresh.positions()},
+                          data-succeeded-at=${stockRefresh.succeededAt()},data-failed=${stockRefresh.failed()}">
+                <form data-refresh-form method="post" th:action="@{${ledgerPath + '/valuations'}}">
+                    <button type="submit" data-refresh>Обновить котировки</button>
+                </form>
+                <label>Автообновление на этой странице
+                    <select data-interval>
+                        <option value="0">Выключено</option>
+                        <option value="1">Каждую минуту</option>
+                        <option value="5">Каждые 5 минут</option>
+                        <option value="15">Каждые 15 минут</option>
+                    </select>
+                </label>
+                <p data-manual-refresh>Последнее успешное обновление кнопкой: <time>—</time>
+                    <span data-no-success>Обновлений ещё не было.</span>
+                    <span data-successful-source></span>
+                </p>
+                <p role="status"></p>
+                <ul data-positions></ul>
+            </div>
+        </section>
         <section aria-labelledby="transaction-history">
             <h2 id="transaction-history">История операций</h2>
+            <a th:href="@{/exchange-rates(date=${valuationDate})}">Курсы валют</a>
+            <p th:unless="${entries.isEmpty()}" id="historical-total"
+               th:text="${historicalTotal == null ? 'Сумма операций · неполный итог в ₽' : 'Сумма операций · ' + @rubles.display(historicalTotal)}"></p>
+            <ul th:unless="${entries.isEmpty()}">
+                <li th:each="subtotal : ${historicalOriginal}" th:text="|${subtotal.value.toPlainString()} ${subtotal.key}|"></li>
+            </ul>
             <p th:if="${entries.isEmpty()}">Операций пока нет.</p>
             <details class="plan-row" th:each="entry : ${entries}" th:open="${draftId == entry.id()}"
                      th:attr="data-entry-id=${entry.id()}">
@@ -63,6 +113,8 @@
                     <span th:text="${entry.type().label()}"></span>
                     <span th:text="${entry.instrument()}"></span>
                     <span data-cash-change th:text="|${entry.cashChange()} ${entry.currency()}|"></span>
+                    <span data-historical-rub th:text="${historical.get(entry.id()).total() == null ? 'Нет сохранённого курса' :
+                          @rubles.display(historical.get(entry.id()).total()) + ' · ' + historical.get(entry.id()).rate().details()}"></span>
                     <span>· Редактировать</span>
                 </summary>
                 <form th:replace="~{investment-transaction-form :: editor(
