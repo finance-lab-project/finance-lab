@@ -336,22 +336,24 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('button[type=submit]').click();
     assert.equal(await form.locator('[data-reached]').innerText(), '2028-03');
     const currency = new Intl.NumberFormat('ru', { style: 'currency', currency: 'RUB' });
-    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''),
-            currency.format(220).replace(/\s/gu, ''));
-    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
-            currency.format(10).replace(/\s/gu, ''));
+    async function assertScenarioAmounts(projected, required) {
+        for (const [selector, expected] of [['[data-projected]', projected], ['[data-required]', required]]) {
+            assert.equal((await form.locator(selector).textContent()).replace(/\s/gu, ''),
+                    currency.format(expected).replace(/\s/gu, ''));
+        }
+    }
+    await assertScenarioAmounts(220, 10);
 
-    await form.locator('[name=nominal]').fill('10');
+    await form.locator('[name=nominal]').fill('21');
+    await form.locator('[name=inflation]').fill('10');
     await form.locator('button[type=submit]').click();
     assert.equal(await form.locator('[data-results]').isVisible(), true);
     assert.equal(await form.locator('[data-reached]').innerText(), '2028-02');
-    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''),
-            currency.format(235.41).replace(/\s/gu, ''));
-    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
-            currency.format(8.77).replace(/\s/gu, ''));
+    await assertScenarioAmounts(235.41, 8.77);
     assert.equal(new URL(page.url()).search, '');
 
     await form.locator('[name=nominal]').fill('0');
+    await form.locator('[name=inflation]').fill('0');
     await form.locator('[name=contribution]').fill('0');
     await form.locator('button[type=submit]').click();
     const reached = form.locator('[data-reached]');
@@ -365,6 +367,5 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('[name=inflation]').fill('0');
     await form.locator('button[type=submit]').click();
     assert.equal(await reached.innerText(), '2028-03');
-    assert.equal(await amount(form.locator('[data-projected]')), 150);
-    assert.equal(await amount(form.locator('[data-required]')), 0);
+    await assertScenarioAmounts(150, 0);
 });
