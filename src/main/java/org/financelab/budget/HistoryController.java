@@ -26,10 +26,12 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 class HistoryController {
     private final MonthStore store;
     private final BudgetPeriod period;
+    private final CurrencyBalances currencies;
 
-    HistoryController(MonthStore store, BudgetPeriod period) {
+    HistoryController(MonthStore store, BudgetPeriod period, CurrencyBalances currencies) {
         this.store = store;
         this.period = period;
+        this.currencies = currencies;
     }
 
     @GetMapping
@@ -65,7 +67,9 @@ class HistoryController {
         if (revision == saved.figures().revision() && planRevision == saved.planRevision()) {
             Long income = MonthActuals.figure("income", saved.figures().incomeRecorded(), draft, errors);
             Long contributions = MonthActuals.figure("contributions", saved.figures().contributionsRecorded(), draft, errors);
-            List<HistoricalEdit> categories = parseCategories(saved, draft, errors);
+            var keys = savedFields(saved).keySet().stream().filter(key -> !key.startsWith("plan-")).toList();
+            var foreign = currencies.parseBudget(owner, month, draft, keys, errors);
+            List<HistoricalEdit> categories = parseCategories(saved, draft, errors, foreign);
             var correction = MonthActuals.correctionDate(month, store.reconciliationDate(owner), draft, errors);
             if (!errors.isEmpty()) {
                 response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
@@ -73,7 +77,7 @@ class HistoryController {
                 model.addAttribute("errors", errors);
                 return view(model, owner, month, saved);
             }
-            if (store.replaceHistory(owner, month, saved, income, contributions, categories, correction)) {
+            if (store.replaceHistory(owner, month, saved, income, contributions, categories, correction, foreign)) {
                 redirect.addFlashAttribute("saved", true);
                 return "redirect:/history/" + month;
             }
@@ -81,6 +85,7 @@ class HistoryController {
         }
 
         savedFields(saved).forEach(draft::putIfAbsent);
+        CurrencyBalances.inputs(currencies.budget(owner, month)).forEach(draft::putIfAbsent);
         response.setStatus(HttpStatus.CONFLICT.value());
         model.addAttribute("draft", draft);
         model.addAttribute("conflict", true);
@@ -96,6 +101,10 @@ class HistoryController {
     private String view(Model model, String owner, YearMonth month, History saved) {
         model.addAttribute("cashReferenceDate", store.reconciliationDate(owner));
         var original = savedFields(saved);
+        var foreign = currencies.budget(owner, month);
+        original.putAll(CurrencyBalances.inputs(foreign));
+        model.addAttribute("foreign", foreign);
+        model.addAttribute("valuationDate", currencies.valuationDate(month));
         model.addAttribute("original", original);
         model.mergeAttributes(Map.of("draft", original, "errors", Map.of()));
         model.addAttribute("history", saved);
@@ -116,19 +125,21 @@ class HistoryController {
     }
 
     private static List<HistoricalEdit> parseCategories(History saved, Map<String, String> draft,
-                                                        Map<String, String> errors) {
+                                                        Map<String, String> errors,
+                                                        Map<String, List<ExchangeRates.Part>> foreign) {
         List<HistoricalEdit> categories = new ArrayList<>();
         for (var row : saved.categories()) {
             String planKey = "plan-" + row.code();
             String actualKey = "amount-" + row.code();
             boolean planMissing = draft.getOrDefault(planKey, "").isBlank();
             boolean actualMissing = draft.getOrDefault(actualKey, "").isBlank();
-            if (!row.recorded() && planMissing && actualMissing) continue;
+            boolean currencyRecorded = foreign.containsKey(actualKey);
+            if (!row.recorded() && planMissing && actualMissing && !currencyRecorded) continue;
 
             long plan = planMissing ? row.effectivePlan() : Rubles.parseField(planKey, draft, errors);
             long actual = !row.actualRecorded() && actualMissing ? 0 : Rubles.parseField(actualKey, draft, errors);
             if (plan < 0) errors.put(planKey, "Плановая сумма не может быть отрицательной.");
-            categories.add(new HistoricalEdit(row.code(), plan, actual, !actualMissing, !planMissing));
+            categories.add(new HistoricalEdit(row.code(), plan, actual, !actualMissing || currencyRecorded, !planMissing));
         }
         return categories;
     }

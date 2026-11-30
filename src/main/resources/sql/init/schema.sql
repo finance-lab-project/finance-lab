@@ -227,3 +227,46 @@ CREATE TABLE IF NOT EXISTS investment_transaction (
 
 CREATE INDEX IF NOT EXISTS investment_transaction_account_date
     ON investment_transaction (account_id, operation_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS fx_publication (
+    effective_date TEXT PRIMARY KEY,
+    usd TEXT NOT NULL,
+    eur TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fx_refresh (
+    requested_date TEXT PRIMARY KEY,
+    effective_date TEXT NOT NULL REFERENCES fx_publication(effective_date),
+    refreshed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investment_transaction_fx (
+    transaction_id INTEGER PRIMARY KEY REFERENCES investment_transaction(id) ON DELETE CASCADE,
+    rate TEXT NOT NULL,
+    effective_date TEXT NOT NULL,
+    source TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investment_closing_fx (
+    account_id INTEGER NOT NULL REFERENCES investment_account(id),
+    period TEXT NOT NULL,
+    valuation_date TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    rate TEXT,
+    effective_date TEXT,
+    source TEXT,
+    PRIMARY KEY (account_id, period, currency)
+);
+
+CREATE TABLE IF NOT EXISTS budget_actual_fx (
+    owner TEXT NOT NULL,
+    period TEXT NOT NULL,
+    field TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    rate TEXT,
+    effective_date TEXT,
+    source TEXT,
+    PRIMARY KEY (owner, period, field, currency)
+);

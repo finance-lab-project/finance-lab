@@ -64,10 +64,12 @@
                 <section class="plan-row" aria-labelledby="history-income">
                     <h2 id="history-income">Доходы</h2>
                     <label th:replace="~{actual-field :: field('income', 'Фактический доход, ₽', false)}"></label>
+                    <th:block th:replace="~{currency-values :: budgetFields('income', 'Фактический доход')}"></th:block>
                 </section>
                 <section class="plan-row" aria-labelledby="history-investments">
                     <h2 id="history-investments">Инвестиции</h2>
                     <label th:replace="~{actual-field :: field('contributions', 'Фактические взносы, ₽', false)}"></label>
+                    <th:block th:replace="~{currency-values :: budgetFields('contributions', 'Фактические взносы')}"></th:block>
                 </section>
             </div>
             <p class="notice history-note">Проценты рассчитаны от фактического дохода. При нулевом доходе показан прочерк.</p>
@@ -99,6 +101,7 @@
                         <td data-label="Факт, ₽">
                             <div class="history-amount">
                                 <label th:replace="~{actual-field :: field(${actualKey}, ${row.name() + ', факт, ₽'}, false)}"></label>
+                                <th:block th:replace="~{currency-values :: budgetFields(${actualKey}, ${row.name()})}"></th:block>
                                 <small th:if="${row.recorded()}" class="hint saved-value"
                                        th:text="|Сохранено ${@rubles.display(row.actual())}|"></small>
                             </div>

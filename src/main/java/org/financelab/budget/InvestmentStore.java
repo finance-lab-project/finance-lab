@@ -1,5 +1,6 @@
 package org.financelab.budget;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -29,9 +30,11 @@ class InvestmentStore {
     record AccountMonth(long id, String name, AccountKind kind, @Nullable Figures figures, @Nullable Long previousValue) {}
 
     private final JdbcClient jdbc;
+    private final CurrencyBalances currencies;
 
-    InvestmentStore(JdbcClient jdbc) {
+    InvestmentStore(JdbcClient jdbc, CurrencyBalances currencies) {
         this.jdbc = jdbc;
+        this.currencies = currencies;
     }
 
     List<AccountMonth> read(String owner, YearMonth month) {
@@ -69,6 +72,14 @@ class InvestmentStore {
                     SELECT id, ? FROM investment_account WHERE owner = ? AND name = ?
                     """).params(kind.name(), owner, name).update();
         }
+        return true;
+    }
+
+    @Transactional
+    boolean saveMonth(String owner, long accountId, YearMonth month, Figures figures,
+                      LocalDate valuationDate, List<ExchangeRates.Part> parts) {
+        if (!saveMonth(owner, accountId, month, figures)) return false;
+        currencies.saveClosing(accountId, month, valuationDate, parts);
         return true;
     }
 

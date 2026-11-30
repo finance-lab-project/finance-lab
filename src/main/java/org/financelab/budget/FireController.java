@@ -29,10 +29,12 @@ class FireController {
 
     private final FireStore store;
     private final BudgetPeriod period;
+    private final CurrencyBalances currencies;
 
-    FireController(FireStore store, BudgetPeriod period) {
+    FireController(FireStore store, BudgetPeriod period, CurrencyBalances currencies) {
         this.store = store;
         this.period = period;
+        this.currencies = currencies;
     }
 
     @GetMapping
@@ -55,15 +57,25 @@ class FireController {
             model.addAttribute("observationMonth", selected.getFirst().month());
             model.addAttribute("observationTitle", BudgetPeriod.title(selected.getFirst().month()));
         }
-        if (!selected.isEmpty() && missing.isEmpty()) {
-            BigInteger capital = selected.stream().map(account -> BigInteger.valueOf(account.balance()))
-                    .reduce(BigInteger.ZERO, BigInteger::add);
+        var values = new LinkedHashMap<Long, CurrencyBalances.AccountValues>();
+        YearMonth reportingMonth = selected.isEmpty() || selected.getFirst().month() == null
+                ? period.currentInMoscow() : selected.getFirst().month();
+        for (var account : selected) {
+            values.put(account.id(), currencies.account(owner, account.id(), reportingMonth, account.balance()));
+        }
+        model.addAttribute("accountValues", values);
+        model.addAttribute("valuationDate", currencies.valuationDate(reportingMonth));
+        model.addAttribute("marketCapital", InvestmentController.sumComplete(values.values().stream()
+                .map(item -> item.market().total()).toList()));
+        BigDecimal capital = InvestmentController.sumComplete(values.values().stream()
+                .map(item -> item.closing().total()).toList());
+        if (capital != null) {
             model.addAttribute("capital", capital);
             if (capitalGoal != null) {
-                BigDecimal percentage = new BigDecimal(capital).movePointRight(2)
+                BigDecimal percentage = capital.movePointRight(2)
                         .divide(BigDecimal.valueOf(capitalGoal), 2, RoundingMode.HALF_UP);
                 model.addAttribute("percentage", displayPercentage(percentage));
-                model.addAttribute("remaining", BigInteger.valueOf(capitalGoal).subtract(capital).max(BigInteger.ZERO));
+                model.addAttribute("remaining", BigDecimal.valueOf(capitalGoal).subtract(capital).max(BigDecimal.ZERO));
             }
         }
         return "fire";

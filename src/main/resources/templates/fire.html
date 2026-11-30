@@ -29,8 +29,10 @@
                                   th:text="${observationTitle}"></time>
                             <span th:if="${observationMonth == null}">Нет данных</span>
                         </dd></div>
-                    <div><dt>Капитал на выбранных счетах</dt>
+                    <div><dt th:text="|Остаток на конец месяца · ${observationTitle == null ? valuationDate : observationTitle}|"></dt>
                         <dd id="fire-capital" th:text="${capital == null ? 'Нет полной оценки' : @rubles.display(capital)}"></dd></div>
+                    <div><dt th:text="|Рыночная стоимость по операциям · ${observationTitle == null ? valuationDate : observationTitle}|"></dt>
+                        <dd id="fire-market-capital" th:text="${marketCapital == null ? 'Нет полной оценки' : @rubles.display(marketCapital)}"></dd></div>
                     <div><dt>Цель по капиталу</dt>
                         <dd id="capital-target" th:text="${capitalGoal == null ? 'Цель не задана' : @rubles.display(capitalGoal)}"></dd></div>
                     <div th:if="${percentage != null}"><dt>Достигнуто</dt>
@@ -38,6 +40,7 @@
                     <div th:if="${remaining != null}"><dt>Осталось накопить</dt>
                         <dd id="capital-remaining" th:text="${@rubles.display(remaining)}"></dd></div>
                 </dl>
+                <a th:href="@{/exchange-rates(date=${valuationDate})}">Курсы валют</a>
                 <p th:if="${emptySelection}" class="hint" id="fire-empty-selection">Выберите счета для расчёта капитала.</p>
                 <p th:unless="${missingAccounts.isEmpty()}" class="hint" id="fire-missing-balances">
                     <span th:text="${observationMonth == null ? 'Нет записей по счетам:' :
@@ -107,6 +110,9 @@
                         <input type="checkbox" name="accountIds" th:value="${account.id()}" th:checked="${account.selected()}">
                         <span th:text="${account.name()}"></span>
                     </label>
+                    <th:block th:if="${account.selected()}">
+                        <dl th:replace="~{currency-values :: account(${accountValues.get(account.id())})}"></dl>
+                    </th:block>
                 </div>
                 <p th:if="${accountsError}" th:text="${accountsError}" class="error" role="alert"></p>
                 <button type="submit" class="primary">Сохранить выбор счетов</button>

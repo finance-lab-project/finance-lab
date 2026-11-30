@@ -6,6 +6,8 @@
     const positions = panel.querySelector('[data-positions]');
     const manualRefresh = panel.querySelector('[data-manual-refresh]');
     const lastRefresh = manualRefresh.querySelector('time');
+    const successfulSource = manualRefresh.querySelector('[data-successful-source]');
+    const noSuccess = manualRefresh.querySelector('[data-no-success]');
     const preference = 'valuation-interval:' + panel.dataset.url;
     const moscowClock = new Intl.DateTimeFormat('ru-RU', {
         timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -81,11 +83,18 @@
             if (!response.ok) throw new Error('Quote request failed');
             const data = await response.json();
             if (!Array.isArray(data)) throw new Error('Invalid quote response');
+            const dated = data.filter(position => position.tradeDate);
+            const lostQuote = data.some(position => !position.tradeDate &&
+                quotes.some(previous => previous.instrument === position.instrument && previous.tradeDate));
+            if (byButton && data.length && (!dated.length || lostQuote)) throw new Error('Missing dated quotes');
             renderQuotes(data);
-            if (byButton) {
+            if (byButton && dated.length) {
                 const now = new Date();
                 lastRefresh.dateTime = now.toISOString();
                 lastRefresh.textContent = moscowClock.format(now) + ' (МСК)';
+                noSuccess.hidden = true;
+                successfulSource.textContent = [...new Set(dated.map(position =>
+                    position.source + ' · Дата торгов: ' + position.tradeDate))].join('; ');
             }
             status.textContent = quotes.length ? 'Котировки проверены.' : 'Открытых позиций нет.';
         } catch {

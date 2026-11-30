@@ -222,10 +222,13 @@ test('manual mode preserves the dated quote and last successful button refresh a
     await row.waitFor();
     assert.equal(await lastRefresh.innerText(), '—');
     assert.equal(await lastRefresh.getAttribute('datetime'), null);
+    assert.equal(await panel.locator('[data-no-success]').isVisible(), true);
     await refresh.click();
     await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
     const successfulTime = await lastRefresh.getAttribute('datetime');
     const displayedTime = await lastRefresh.innerText();
+    const successfulSource = panel.locator('[data-successful-source]');
+    assert.equal(await successfulSource.innerText(), 'MOEX ISS · Дата торгов: 2026-11-27');
     assert.match(successfulTime, /^2026-12-04T20:59:/);
     const before = await row.innerText();
     assert.match(before, /Дата торгов: 2026-11-27 · Возраст \(дней\): 7/);
@@ -237,5 +240,6 @@ test('manual mode preserves the dated quote and last successful button refresh a
     assert.equal(await row.innerText(), before);
     assert.equal(await lastRefresh.getAttribute('datetime'), successfulTime);
     assert.equal(await lastRefresh.innerText(), displayedTime);
+    assert.equal(await successfulSource.innerText(), 'MOEX ISS · Дата торгов: 2026-11-27');
     assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
 });
