@@ -91,7 +91,7 @@ class MonthController {
         try {
             income = Long.parseLong(planningIncome);
         } catch (NumberFormatException invalid) {
-            return ResponseEntity.badRequest().body("Укажите корректный плановый доход.");
+            return ResponseEntity.badRequest().body(InterfaceLanguage.text("validation.planning-income"));
         }
         try {
             String linked = switch (unit) {

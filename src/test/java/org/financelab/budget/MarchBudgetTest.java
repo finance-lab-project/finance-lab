@@ -380,6 +380,36 @@ class MarchBudgetTest {
     }
 
     @Test
+    void signOutRestoresTheGuestLanguageInTheSameBrowser() throws Exception {
+        try (var app = start()) {
+            var browser = new Browser(app);
+            var guest = browser.get("/login").html();
+            assertThat(browser.postForm(guest.expectFirst(".language-picker"),
+                    Map.of("language", "ru", "screen", "/login")).status()).isEqualTo(303);
+
+            browser.login("owner-a", "fixture-owner-a");
+            var month = browser.get(EDIT).html();
+            assertThat(browser.postForm(month.expectFirst(".language-picker"),
+                    Map.of("language", "en", "screen", EDIT)).status()).isEqualTo(303);
+            month = browser.get(EDIT).html();
+            assertThat(month.expectFirst("html").attr("lang")).isEqualTo("en");
+            var invalid = browser.post("/months/linked-value", Map.of("unit", "amount", "value", "1",
+                    "planningIncome", "invalid", "_csrf", csrf(month)));
+            assertThat(invalid.status()).isEqualTo(400);
+            assertThat(invalid.html().body().text()).isEqualTo("Enter a valid planning income.");
+
+            assertThat(browser.postForm(month.expectFirst("form[action=/logout]"), Map.of()).status()).isEqualTo(302);
+            assertThat(browser.get("/login").html().expectFirst("html").attr("lang")).isEqualTo("ru");
+            browser.login("owner-b", "fixture-owner-b");
+            var other = browser.get(EDIT).html();
+            assertThat(other.expectFirst("html").attr("lang")).isEqualTo("ru");
+            assertThat(browser.postForm(other.expectFirst("form[action=/logout]"), Map.of()).status()).isEqualTo(302);
+            browser.login("owner-a", "fixture-owner-a");
+            assertThat(browser.get(EDIT).html().expectFirst("html").attr("lang")).isEqualTo("en");
+        }
+    }
+
+    @Test
     void switchesGuestAndAccountLanguageWithoutChangingTheScreenOrStoredRubles() throws Exception {
         try (var app = startCashTest("2027-03")) {
             var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
