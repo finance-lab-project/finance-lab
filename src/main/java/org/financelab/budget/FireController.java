@@ -51,6 +51,7 @@ class FireController {
         model.addAttribute("incomeGoal", incomeGoal);
         addIncomeProgress(owner, incomeGoal, model);
         model.addAttribute("accounts", accounts);
+        model.addAttribute("openingValuations", selected.stream().filter(account -> account.openingDate() != null).toList());
         model.addAttribute("emptySelection", selected.isEmpty());
         model.addAttribute("missingAccounts", missing);
         if (!selected.isEmpty() && selected.getFirst().month() != null) {
@@ -63,7 +64,7 @@ class FireController {
         var marketDate = currencies.valuationDate(reportingMonth);
         for (var account : selected) {
             values.put(account.id(), currencies.account(owner, account.id(), reportingMonth, account.balance(),
-                    currencies.closing(account.id(), reportingMonth), marketDate));
+                    currencies.closing(account.id(), reportingMonth), account.openingDate(), marketDate));
         }
         model.addAttribute("accountValues", values);
         model.addAttribute("valuationDate", marketDate);
@@ -97,11 +98,11 @@ class FireController {
         int completeMonths = 0;
         for (var month : months.entrySet()) {
             var missing = month.getValue().stream()
-                    .filter(account -> account.credited() == null).map(AccountIncome::name).toList();
+                    .filter(account -> !account.complete()).map(AccountIncome::name).toList();
             BigInteger total = month.getValue().stream().map(AccountIncome::credited)
-                    .filter(amount -> amount != null).map(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add);
+                    .filter(amount -> amount != null).reduce(BigInteger.ZERO, BigInteger::add);
             credited = credited.add(total);
-            hasPayoutData |= missing.size() < month.getValue().size();
+            hasPayoutData |= month.getValue().stream().anyMatch(account -> account.credited() != null);
             if (missing.isEmpty()) {
                 completeTotal = completeTotal.add(total);
                 completeMonths++;

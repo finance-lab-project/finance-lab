@@ -10,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.ToLongFunction;
 import org.financelab.budget.InvestmentStore.AccountKind;
 import org.financelab.budget.InvestmentStore.AccountMonth;
 import org.financelab.budget.InvestmentStore.Figures;
@@ -128,15 +127,15 @@ class InvestmentController {
         model.addAttribute("accounts", accounts);
         model.addAttribute("accountKinds", AccountKind.values());
         model.addAttribute("previousTitle", BudgetPeriod.title(month.minusMonths(1)));
-        boolean complete = !accounts.isEmpty() && accounts.stream().allMatch(account -> account.figures() != null);
+        boolean complete = !accounts.isEmpty() && accounts.stream().allMatch(account -> account.value() != null);
         boolean previousComplete = !accounts.isEmpty() && accounts.stream().allMatch(account -> account.previousValue() != null);
         var values = new LinkedHashMap<Long, CurrencyBalances.AccountValues>();
         var marketDate = currencies.valuationDate(month);
         var closingInputs = new HashMap<Long, Map<String, String>>();
         for (var account : accounts) {
-            Long closing = account.figures() == null ? null : account.figures().closingValue();
             var parts = currencies.closing(account.id(), month);
-            values.put(account.id(), currencies.account(owner, account.id(), month, closing, parts, marketDate));
+            values.put(account.id(), currencies.account(owner, account.id(), month, account.value(), parts,
+                    account.openingDate(), marketDate));
             closingInputs.put(account.id(), CurrencyBalances.inputs(Map.of("closingValue", parts.parts())));
         }
         model.addAttribute("accountValues", values);
@@ -152,7 +151,8 @@ class InvestmentController {
         model.addAttribute("marketPortfolioValue", sumComplete(values.values().stream().map(item -> item.market().total()).toList()));
         model.addAttribute("previousValue", previous);
         model.addAttribute("valueChange", value != null && previous != null ? value.subtract(previous) : null);
-        model.addAttribute("portfolioIncome", complete ? total(accounts, account -> account.figures().creditedIncome()) : null);
+        model.addAttribute("portfolioIncome", !accounts.isEmpty() && accounts.stream().allMatch(account -> account.income() != null)
+                ? accounts.stream().map(AccountMonth::income).reduce(BigInteger.ZERO, BigInteger::add) : null);
         var contributions = budget.savedFigures(owner, month)
                 .filter(MonthBudget.Figures::contributionsRecorded)
                 .map(MonthBudget.Figures::contributions);
@@ -166,10 +166,6 @@ class InvestmentController {
     static BigDecimal sumComplete(List<BigDecimal> amounts) {
         return amounts.isEmpty() || amounts.stream().anyMatch(Objects::isNull)
                 ? null : amounts.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    private static BigInteger total(List<AccountMonth> accounts, ToLongFunction<AccountMonth> field) {
-        return accounts.stream().mapToLong(field).mapToObj(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add);
     }
 
     private static void requireValidYear(int year) {

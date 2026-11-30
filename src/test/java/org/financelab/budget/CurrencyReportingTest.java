@@ -129,6 +129,41 @@ class CurrencyReportingTest {
     }
 
     @Test
+    void datedOpeningCountsOnceUntilTheMonthlySnapshotSupersedesIt() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            var month = YearMonth.of(2026, 11);
+            store.addAccount("owner-a", "Imported account");
+            long account = store.read("owner-a", month).getLast().id();
+            String path = "/investments/2026-11/accounts/" + account;
+            app.getBean(FireStore.class).saveAccounts("owner-a", List.of(account));
+            mvc.perform(post(path + "/ledger/opening").principal(() -> "owner-a")
+                    .param("openingDate", "2026-11-15").param("openingValue", "52000")).andExpect(status().isFound());
+            mvc.perform(post(path + "/ledger").principal(() -> "owner-a")
+                    .param("date", "2026-11-27").param("type", "COUPON").param("currency", "RUB").param("amount", "300"))
+                    .andExpect(status().isFound());
+            for (String route : List.of("/investments/2026-11", "/fire")) {
+                var values = page(mvc, route).expectFirst(route.equals("/fire") ? ".account-valuations"
+                        : "#account-" + account + " .account-valuations");
+                assertThat(values.select("dt").eachText()).containsExactly(
+                        "Начальная позиция · 2026-11-15", "Рыночная стоимость по операциям · 2026-11-30");
+                assertThat(values.expectFirst("[data-closing-rub]").text()).isEqualTo("52 000 ₽");
+                assertThat(values.expectFirst("[data-market-rub]").text()).contains("Неизвестен состав начальной позиции");
+            }
+            mvc.perform(post(path).principal(() -> "owner-a").param("closingValue-USD", "100").param("creditedIncome", "325"))
+                    .andExpect(status().isFound());
+            for (String route : List.of("/investments/2026-11", "/fire")) {
+                var values = page(mvc, route).expectFirst(route.equals("/fire") ? ".account-valuations"
+                        : "#account-" + account + " .account-valuations");
+                assertThat(values.select("dt").first().text()).isEqualTo("Остаток на конец месяца · 2026-11-30");
+                assertThat(values.expectFirst("[data-closing-rub]").text()).isEqualTo("9 000 ₽");
+                assertThat(values.expectFirst("[data-market-rub]").text()).contains("Неизвестен состав начальной позиции");
+            }
+        }
+    }
+
+    @Test
     void stockSourceKeepsItsPartialSnapshotWhenAPreviouslyDatedQuoteDisappears() throws Exception {
         var first = Clock.fixed(Instant.parse("2026-11-28T20:59:00Z"), ZoneOffset.UTC);
         var next = Clock.fixed(Instant.parse("2026-11-29T20:59:00Z"), ZoneOffset.UTC);

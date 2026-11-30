@@ -19,7 +19,7 @@ class CurrencyBalances {
     private final MarketValuations markets;
 
     record Valuation(LocalDate date, List<ExchangeRates.Part> parts, BigDecimal total, String missing) {}
-    record AccountValues(Valuation closing, Valuation market) {}
+    record AccountValues(Valuation closing, Valuation market, boolean openingBalance) {}
     record ClosingSnapshot(LocalDate date, List<ExchangeRates.Part> parts) {}
     private record DatedPart(LocalDate date, ExchangeRates.Part part) {}
 
@@ -217,15 +217,24 @@ class CurrencyBalances {
     }
 
     AccountValues account(String owner, long account, YearMonth month, Long rubles,
-                          ClosingSnapshot saved, LocalDate date) {
-        var closing = closingValue(month, rubles, saved);
+                          ClosingSnapshot saved, String openingDate, LocalDate date) {
+        var closing = openingDate == null ? closingValue(month, rubles, saved)
+                : total(LocalDate.parse(openingDate), rubles, List.of(), null);
+        var opening = ledger.opening(owner, account).filter(value -> !value.date().isAfter(date));
+        if (opening.isPresent() && opening.get().value() != 0) {
+            var market = new Valuation(date, List.of(), null, "Неизвестен состав начальной позиции");
+            return new AccountValues(closing, market, openingDate != null);
+        }
         var entries = ledger.read(owner, account);
         var original = new LinkedHashMap<String, BigDecimal>();
-        var dated = entries.stream().filter(entry -> !LocalDate.parse(entry.date()).isAfter(date)).toList();
+        var dated = entries.stream().filter(entry -> {
+            var tradeDate = LocalDate.parse(entry.date());
+            return !tradeDate.isAfter(date) && (opening.isEmpty() || tradeDate.isAfter(opening.get().date()));
+        }).toList();
         for (var entry : dated) {
             original.merge(entry.currency(), new BigDecimal(entry.cashChange()), BigDecimal::add);
         }
-        String missing = dated.isEmpty() ? "Нет операций по счёту" : null;
+        String missing = dated.isEmpty() && opening.isEmpty() ? "Нет операций по счёту" : null;
         try {
             for (var position : markets.asOf(dated, date)) {
                 if (position.value() == null) {
@@ -240,7 +249,7 @@ class CurrencyBalances {
         var market = original.entrySet().stream().filter(entry -> entry.getValue().signum() != 0)
                 .map(entry -> new ExchangeRates.Part(entry.getKey(), entry.getValue(), rates.applicable(entry.getKey(), date)))
                 .toList();
-        return new AccountValues(closing, summarize(date, market, missing));
+        return new AccountValues(closing, summarize(date, market, missing), openingDate != null);
     }
 
     static Map<String, String> inputs(Map<String, List<ExchangeRates.Part>> fields) {

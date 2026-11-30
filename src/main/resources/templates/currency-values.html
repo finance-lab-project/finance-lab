@@ -3,7 +3,7 @@
 <body>
 <dl th:fragment="account(values)" class="summary account-valuations">
     <div>
-        <dt th:text="|Остаток на конец месяца · ${values.closing().date()}|"></dt>
+        <dt th:text="|${values.openingBalance() ? 'Начальная позиция' : 'Остаток на конец месяца'} · ${values.closing().date()}|"></dt>
         <dd data-closing-rub th:text="${values.closing().total() == null ? 'Нет полной оценки · ' + values.closing().missing() : @rubles.display(values.closing().total())}"></dd>
         <dd th:each="part : ${values.closing().parts()}" th:unless="${part.currency() == 'RUB' and part.amount().signum() == 0}"
             th:insert="~{currency-values :: original(${part})}"></dd>
