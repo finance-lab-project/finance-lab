@@ -46,7 +46,8 @@ The linked ruble and percentage fields use total planning income. **Доля
 **Сохранить** opens the saved month. Later planning income or category changes
 take effect from the current month.
 
-Choose a month and year and select **Перейти**, then **Редактировать**. Replace
+Choose a month or enter the four-digit year. The selected period opens automatically.
+Select **Редактировать** to edit it. Replace
 the cumulative spending for each category in rubles or as a percentage of
 planning income. Enter actual income and investment contributions separately.
 **Сохранить** commits the whole month. **Отменить** restores the saved figures.
