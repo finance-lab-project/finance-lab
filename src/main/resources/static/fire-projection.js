@@ -9,6 +9,30 @@ function scaleByGrowth(amount, factor, logFactor) {
     return Math.sign(amount) * Math.exp(Math.log(Math.abs(amount)) + logFactor);
 }
 
+function monthsToGoal(capital, goal, contribution, rate, logRate) {
+    if (capital >= goal) return 0;
+    const initialGain = capital * rate + contribution;
+    if (initialGain <= 0) return null;
+
+    const gainAtGoal = goal * rate + contribution;
+    if (rate < 0) {
+        // At equilibrium the contribution merely replaces the monthly loss.
+        const roundoff = 4 * Number.EPSILON * Math.max(contribution, -goal * rate);
+        if (gainAtGoal <= roundoff) return null;
+    }
+    let months = (goal - capital) / initialGain;
+    if (rate !== 0) {
+        const change = (goal - capital) * rate / initialGain;
+        // Near equilibrium 1 + change loses the small positive remaining gain.
+        const logRatio = change <= -0.5 || !Number.isFinite(change)
+                ? Math.log(gainAtGoal) - Math.log(initialGain) : Math.log1p(change);
+        months = logRatio / logRate;
+    }
+    if (!Number.isFinite(months)) return Infinity;
+    // An exact whole month can land a few floating-point units above its integer.
+    return Math.max(1, Math.ceil(months - 4 * Number.EPSILON * Math.max(1, months)));
+}
+
 function projectFire({ capital, goal, start, target, contribution, nominal, inflation }) {
     const first = monthIndex(start);
     const months = monthIndex(target) - first;
@@ -36,19 +60,7 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
             ? shortfall / annuity : Math.exp(Math.log(shortfall) - logAnnuity));
     if (![projected, required].every(Number.isFinite)) return null;
 
-    let elapsed = null;
-    if (capital >= goal) {
-        elapsed = 0;
-    } else {
-        const increase = capital * rate + contribution;
-        if (increase > 0 && (rate >= 0 || goal * rate + contribution > 0)) {
-            const duration = rate === 0 ? (goal - capital) / increase
-                    : Math.log1p((goal - capital) * rate / increase) / logRate;
-            // A theoretical whole month may land a few floating-point units above its integer.
-            elapsed = Math.ceil(duration - 4 * Number.EPSILON * Math.max(1, duration));
-            elapsed = Math.max(1, elapsed);
-        }
-    }
+    const elapsed = monthsToGoal(capital, goal, contribution, rate, logRate);
     const index = elapsed === null ? null : first + elapsed;
     const reached = index === null || index > monthIndex('9999-12') ? null
             : String(Math.floor(index / 12)).padStart(4, '0') + '-' + String(index % 12 + 1).padStart(2, '0');

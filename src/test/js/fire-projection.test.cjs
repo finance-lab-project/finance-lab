@@ -57,3 +57,13 @@ test('a distant target with no starting capital or contributions remains unreach
     assert.equal(reached, null);
     assert.equal(beyondCalendar, false);
 });
+
+test('a declining portfolio can approach its equilibrium without reaching it', () => {
+    const scenario = { ...input, start: '2027-03', target: '2028-03', goal: 363, nominal: -28.48173597357932 };
+    for (const goal of [363, 364]) {
+        const projection = projectFire({ ...scenario, goal });
+        assert.equal(projection.reached, null);
+        assert.equal(projection.beyondCalendar, false);
+    }
+    assert.equal(projectFire({ ...scenario, goal: 362 }).reached, '2043-11');
+});
