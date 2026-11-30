@@ -478,6 +478,9 @@ class MarchBudgetTest {
             var investments = app.getBean(InvestmentStore.class);
             investments.addAccount(registeredId, "Registered investment");
             investments.addAccount(PilotIdentity.LEGACY_LOGIN, "Legacy pilot investment");
+            app.getBean(JdbcClient.class).sql(
+                    "INSERT INTO category_month VALUES (?, '2027-01', 'food', 7000, 0, 0)")
+                    .param(PilotIdentity.LEGACY_LOGIN).update();
         }
 
         assertThatThrownBy(() -> startPilot(mockPilot(), pilotPassword, "--budget.pilot-username=REGISTERED-Owner"))
@@ -486,6 +489,11 @@ class MarchBudgetTest {
         var jdbc = JdbcClient.create(new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite")));
         assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
                 .query(String.class).single()).isEqualTo(PilotIdentity.LEGACY_LOGIN);
+
+        String januarySettings = "SELECT owner FROM planning_settings WHERE since = '2027-01'";
+        String januaryFoodPlan = "SELECT plan FROM planning_category WHERE since = '2027-01' AND category = 'food'";
+        assertThat(jdbc.sql(januarySettings).query(String.class).list()).isEmpty();
+        assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).list()).isEmpty();
 
         String pilotLogin = "renamed-pilot";
         try (var app = startPilot(pilotPassword, "--budget.pilot-username=" + pilotLogin)) {
@@ -502,6 +510,8 @@ class MarchBudgetTest {
                     .isEqualTo(registeredId);
             assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
                     .query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januarySettings).query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).single()).isEqualTo(7000);
         }
     }
 

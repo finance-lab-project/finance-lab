@@ -37,11 +37,6 @@ class BudgetSecurityConfiguration {
         if (login.isBlank()) {
             throw new IllegalArgumentException("Supply a nonempty pilot username.");
         }
-        if (accounts.find(login).isPresent()) {
-            throw new IllegalArgumentException(
-                    "The configured pilot username belongs to a registered account. "
-                            + "Choose an unused budget.pilot-username and restart.");
-        }
         PilotOwnerMigration.migrate(jdbc, transactions);
         String pilotUsername = RegisteredAccounts.normalize(login);
         return username -> {
