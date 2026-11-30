@@ -18,13 +18,12 @@
     <span th:text="|${part.amount().toPlainString()} ${part.currency()}|"></span>
     <small th:if="${part.currency() != 'RUB'}" th:text="${part.rate() == null ? ' · Нет курса' : ' · ' + part.rate().details()}"></small>
 </span>
-<th:block th:fragment="budgetTotal(value)">
-    <span th:text="${value.total() == null ? 'Неполный итог в ₽ · нет курса' : @rubles.display(value.total())}"></span>
-    <small class="hint" th:if="${value.parts().size() > 1}" th:each="part : ${value.parts()}">
+<th:block th:fragment="budgetTotal(value)"><span
+    th:text="${value.total() == null ? 'Неполный итог в ₽ · нет курса' : @rubles.display(value.total())}"></span><small
+    class="hint" th:if="${value.parts().size() > 1}" th:each="part : ${value.parts()}">
         <span th:text="| · ${part.amount().toPlainString()} ${part.currency()}|"></span>
         <span th:if="${part.currency() != 'RUB' and part.rate() != null}" th:text="| · ${part.rate().details()}|"></span>
-    </small>
-</th:block>
+    </small></th:block>
 <th:block th:fragment="budgetFields(key, label)">
     <small class="hint" th:each="part : ${foreign.get(key)}" th:insert="~{currency-values :: original(${part})}"></small>
     <details th:open="${foreign.containsKey(key) or errors.containsKey(key + '-RUB') or errors.containsKey(key + '-USD') or errors.containsKey(key + '-EUR')}">

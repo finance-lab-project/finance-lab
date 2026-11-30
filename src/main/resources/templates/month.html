@@ -83,7 +83,6 @@
             </section>
             <section aria-labelledby="summary-heading">
                 <h2 id="summary-heading">Сохранённые итоги</h2>
-                <a th:href="@{/exchange-rates(date=${valuationDate})}">Курсы валют</a>
                 <dl class="summary monthly-figures">
                     <div><dt>Фактический доход</dt><dd id="actual-income" th:insert="~{currency-values :: budgetTotal(${currencyTotals.get('income')})}"></dd>
                         <dd th:if="${editing}" class="monthly-editor"><label th:replace="~{actual-field :: field('income', 'Доход за месяц, ₽', false)}"></label><th:block th:replace="~{currency-values :: budgetFields('income', 'Фактический доход')}"></th:block></dd>
@@ -97,6 +96,7 @@
                     <div><dt>Расходы за месяц</dt><dd id="spending" th:insert="~{currency-values :: budgetTotal(${currencyTotals.get('spending')})}"></dd></div>
                     <div><dt>Остаток месяца</dt><dd th:text="${monthRemaining == null ? 'Неполный итог в ₽' : @rubles.display(monthRemaining)}"></dd></div>
                 </dl>
+                <a th:href="@{/exchange-rates(date=${valuationDate})}">Курсы валют</a>
             </section>
             <section th:unless="${month.categories().isEmpty()}" aria-labelledby="categories-heading">
                 <h2 id="categories-heading">Расходы по категориям</h2>
