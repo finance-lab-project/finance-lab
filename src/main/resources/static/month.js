@@ -119,7 +119,7 @@ function initMonthForm() {
             const amount = Number(raw);
             if (amount === 0) continue;
             const unchanged = input.dataset.saved && Number(input.dataset.saved) === amount;
-            const rate = unchanged && input.dataset.savedRate ? input.dataset.savedRate : input.dataset.rate;
+            const rate = unchanged ? input.dataset.savedRate : input.dataset.rate;
             if (!rate) return NaN;
             rubles += amount * Number(rate);
         }
