@@ -152,8 +152,8 @@
             <dl th:if="${cash != null}" class="summary">
                 <div><dt>Дата сверки</dt><dd id="cash-reference-date" th:text="${cash.date()}"></dd></div>
                 <div><dt>Остаток на дату сверки</dt><dd id="cash-reference-balance" th:text="${@rubles.display(cash.cardBalance())}"></dd></div>
-                <div><dt>Нераспределённый начальный остаток</dt><dd id="cash-opening" th:text="${@rubles.display(cash.opening())}"></dd></div>
-                <div><dt>Остаток с учётом записей по выбранный месяц</dt><dd id="cash-balance" th:text="${@rubles.display(cash.balance())}"></dd></div>
+                <div><dt>Нераспределённый начальный остаток</dt><dd id="cash-opening" th:text="${cash.opening() == null ? 'Неполный итог в ₽ · нет курса' : @rubles.display(cash.opening())}"></dd></div>
+                <div><dt>Остаток с учётом записей по выбранный месяц</dt><dd id="cash-balance" th:text="${cash.balance() == null ? 'Неполный итог в ₽ · нет курса' : @rubles.display(cash.balance())}"></dd></div>
             </dl>
             <form th:if="${reconciliationMax}" id="cash-reconciliation-form" method="post"
                   th:action="@{/months/{p}/reconcile(p=${period})}">

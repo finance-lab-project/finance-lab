@@ -1,6 +1,7 @@
 package org.financelab.budget;
 
 import jakarta.servlet.http.HttpServletResponse;
+import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -102,6 +103,22 @@ class HistoryController {
         model.addAttribute("cashReferenceDate", store.reconciliationDate(owner));
         var original = savedFields(saved);
         var foreign = currencies.budget(owner, month);
+        var totals = new HashMap<String, CurrencyBalances.Valuation>();
+        var shares = new HashMap<String, String>();
+        var income = currencies.budgetTotal(month, saved.figures().income(), foreign.getOrDefault("income", List.of()));
+        totals.put("income", income);
+        totals.put("contributions", currencies.budgetTotal(month, saved.figures().contributions(),
+                foreign.getOrDefault("contributions", List.of())));
+        for (var row : saved.categories()) {
+            String key = "amount-" + row.code();
+            var actual = currencies.budgetTotal(month, row.actual(), foreign.getOrDefault(key, List.of()));
+            totals.put(key, actual);
+            shares.put(key, percent(actual.total(), income.total()));
+            shares.put("plan-" + row.code(), percent(BigDecimal.valueOf(row.plan()), income.total()));
+        }
+        model.addAttribute("historyTotals", totals);
+        model.addAttribute("historyShares", shares);
+        model.addAttribute("historyRates", currencies.historyRates(month, foreign));
         original.putAll(CurrencyBalances.inputs(foreign));
         model.addAttribute("foreign", foreign);
         model.addAttribute("valuationDate", currencies.valuationDate(month));
@@ -112,6 +129,13 @@ class HistoryController {
         model.addAttribute("current", period.currentInMoscow());
         model.addAttribute("months", BudgetPeriod.MONTHS);
         return "history";
+    }
+
+    private static String percent(BigDecimal amount, BigDecimal income) {
+        if (amount == null || income == null || income.signum() == 0) return "—";
+        var numerator = amount.movePointRight(2).toBigIntegerExact();
+        var denominator = income.movePointRight(2).toBigIntegerExact();
+        return new Fraction(income.signum() < 0 ? numerator.negate() : numerator, denominator.abs()).asPercent() + " %";
     }
 
     private static Map<String, String> savedFields(History saved) {

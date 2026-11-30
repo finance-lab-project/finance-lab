@@ -8,7 +8,13 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.util.LinkedMultiValueMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -209,6 +215,88 @@ class CurrencyReportingTest {
                     .isEqualTo(successful.expectFirst("#fx-success").attr("datetime"));
             assertThat(failed.expectFirst("#fx-usd").text()).isEqualTo(successful.expectFirst("#fx-usd").text());
         }
+    }
+
+    @Test
+    void unchangedMonthlyCurrencyRowsKeepTheirRevisionAndEditsKeepTheOtherCurrency() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            String edit = "/months/2026-11?edit=true";
+            submit(mvc, page(mvc, edit).expectFirst("#month-form"), Map.of("income-USD", "100", "income-EUR", "50"));
+            Element saved = page(mvc, edit).expectFirst("#month-form");
+            String revision = saved.expectFirst("[name=revision]").val();
+            submit(mvc, saved, Map.of());
+            Element reopened = page(mvc, edit).expectFirst("#month-form");
+            assertThat(reopened.expectFirst("[name=revision]").val()).isEqualTo(revision);
+            submit(mvc, reopened, Map.of("income-USD", "120"));
+            Document month = page(mvc, edit);
+            assertThat(month.expectFirst("#actual-income").text()).contains("15 800 ₽", "120 USD", "50 EUR");
+            assertThat(month.expectFirst("[name=revision]").val()).isEqualTo(Long.toString(Long.parseLong(revision) + 1));
+        }
+    }
+
+    @Test
+    void historyAndReconciledCashUseStoredRatesAcrossEditsAndLaterMonths() throws Exception {
+        try (var app = start()) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO category_month (owner, period, category, plan, actual) VALUES ('owner-a','2026-11','food',90,0)").update();
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            String history = "/history/2026-11";
+            submit(mvc, page(mvc, history).expectFirst("#history-form"), Map.of("income-USD", "100", "amount-food-USD", "50"));
+            var row = page(mvc, history).expectFirst("#row-food");
+            assertThat(row.select(".saved-value").last().text()).contains("4 500 ₽", "50 USD");
+            assertThat(row.expectFirst("[data-history-share=amount-food]").text()).isEqualTo("50 %");
+            assertThat(row.expectFirst("[data-history-share=plan-food]").text()).isEqualTo("1 %");
+
+            String march = "/months/2027-03";
+            submit(mvc, page(mvc, march).expectFirst("#cash-reconciliation-form"),
+                    Map.of("referenceDate", "2027-03-15", "cardBalance", "20000"));
+            assertCash(mvc, march, "15 500 ₽", "20 000 ₽");
+            submit(mvc, page(mvc, history).expectFirst("#history-form"), Map.of("amount-food-USD", "60",
+                    "income-RUB", "10.50", "contributions-RUB", "1.25", "amount-food-RUB", "2.50"));
+            assertCash(mvc, march, "15 500 ₽", "19 106,75 ₽");
+            submit(mvc, page(mvc, "/months/2026-11?edit=true").expectFirst("#month-form"),
+                    Map.of("income", "5", "income-USD", "101", "correctionDate", "2026-11-10"));
+            assertCash(mvc, march, "15 405 ₽", "19 106,75 ₽");
+            submit(mvc, page(mvc, "/months/2027-04?edit=true").expectFirst("#month-form"), Map.of("income-EUR", "2"));
+            assertCash(mvc, "/months/2027-04", "15 405 ₽", "19 316,75 ₽");
+        }
+    }
+
+    @Test
+    void missingRatesAffectOnlyCashFiguresThatDependOnThem() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            String october = "/months/2026-10?edit=true";
+            submit(mvc, page(mvc, october).expectFirst("#month-form"), Map.of("income-USD", "100"));
+            String march = "/months/2027-03";
+            submit(mvc, page(mvc, march).expectFirst("#cash-reconciliation-form"),
+                    Map.of("referenceDate", "2027-03-15", "cardBalance", "20000"));
+            String missing = "Неполный итог в ₽ · нет курса";
+            assertCash(mvc, march, missing, "20 000 ₽");
+            submit(mvc, page(mvc, october).expectFirst("#month-form"), Map.of("income-USD", "110"));
+            assertCash(mvc, march, missing, missing);
+            submit(mvc, page(mvc, october).expectFirst("#month-form"), Map.of("income-USD", "100"));
+            assertCash(mvc, march, missing, "20 000 ₽");
+        }
+    }
+
+    private static Document page(MockMvc mvc, String path) throws Exception {
+        return Jsoup.parse(mvc.perform(get(path).principal(() -> "owner-a")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private static void submit(MockMvc mvc, Element form, Map<String, String> edits) throws Exception {
+        var fields = new LinkedMultiValueMap<String, String>();
+        for (var input : form.select("input[name]:not([disabled])")) fields.set(input.attr("name"), input.val());
+        edits.forEach(fields::set);
+        mvc.perform(post(form.attr("action")).principal(() -> "owner-a").params(fields)).andExpect(status().isFound());
+    }
+
+    private static void assertCash(MockMvc mvc, String path, String opening, String balance) throws Exception {
+        var page = page(mvc, path);
+        assertThat(page.expectFirst("#cash-opening").text()).isEqualTo(opening);
+        assertThat(page.expectFirst("#cash-balance").text()).isEqualTo(balance);
     }
 
     private GenericWebApplicationContext start() {

@@ -35,6 +35,8 @@
     <label class="actual-field" th:each="currency : ${ {'RUB', 'USD', 'EUR'} }" th:with="name=${key + '-' + currency}">
         <span th:text="|${label} · дополнительно, ${currency}|"></span>
         <input type="text" inputmode="decimal" autocomplete="off" th:name="${name}"
+               th:data-rate="${historyRates != null ? historyRates.get(currency) : null}"
+               th:data-saved-rate="${historyRates != null ? historyRates.get(name) : null}"
                th:value="${draft.get(name)}" th:attr="data-saved=${original.get(name)},aria-invalid=${errors.containsKey(name)}">
         <small th:if="${errors.containsKey(name)}" class="error" th:text="${errors.get(name)}"></small>
     </label>
