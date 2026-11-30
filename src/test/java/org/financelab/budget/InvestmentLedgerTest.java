@@ -8,6 +8,8 @@ import java.time.YearMonth;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -239,31 +241,36 @@ class InvestmentLedgerTest {
         }
     }
 
-    @Test
-    void partialOpeningMonthContributesToCreditedIncomeUntilSnapshotCompletesTheMonth() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"2027-02", "2027-03"})
+    void payoutCountsOnceButOnlyTheSnapshotCompletesItsMonth(String period) throws Exception {
+        YearMonth month = YearMonth.parse(period);
         try (var app = start()) {
             var accounts = app.getBean(InvestmentStore.class);
             accounts.addAccount("owner-a", "Synthetic brokerage");
-            long id = accounts.read("owner-a", YearMonth.of(2027, 2)).getFirst().id();
+            long id = accounts.read("owner-a", month).getFirst().id();
             var fire = app.getBean(FireStore.class);
             fire.saveAccounts("owner-a", List.of(id));
             fire.saveGoal("owner-a", "income", 1000);
             var mvc = mvc(app);
-            String path = "/investments/2027-02/accounts/" + id + "/ledger";
+            String accountPath = "/investments/" + month + "/accounts/" + id;
+            String path = accountPath + "/ledger";
             mvc.perform(post(path + "/opening").principal(() -> "owner-a")
                     .param("openingDate", "2027-02-15").param("openingValue", "52000"))
                     .andExpect(status().isFound());
-            mvc.perform(post(path).principal(() -> "owner-a").param("date", "2027-02-16")
+            mvc.perform(post(path).principal(() -> "owner-a").param("date", month.atDay(16).toString())
                     .param("type", "COUPON").param("currency", "RUB").param("amount", "300"))
                     .andExpect(status().isFound());
 
-            var controller = new FireController(fire, new BudgetPeriod("2027-03"));
+            var controller = new FireController(fire, new BudgetPeriod(month.plusMonths(1).toString()));
             var partial = new ExtendedModelMap();
             controller.fire(() -> "owner-a", partial);
             assertThat(partial.get("incomeTotal")).isEqualTo(BigInteger.valueOf(300));
             assertThat(partial).doesNotContainKeys("incomeAverage", "incomePercentage");
+            assertThat(partial.get("incomeGaps")).isEqualTo(List.of(
+                    new FireController.IncomeGap(month, BudgetPeriod.title(month), List.of("Synthetic brokerage"))));
 
-            mvc.perform(post("/investments/2027-02/accounts/" + id).principal(() -> "owner-a")
+            mvc.perform(post(accountPath).principal(() -> "owner-a")
                     .param("closingValue", "53000").param("creditedIncome", "325"))
                     .andExpect(status().isFound());
             var complete = new ExtendedModelMap();
@@ -271,6 +278,7 @@ class InvestmentLedgerTest {
             assertThat(complete.get("incomeTotal")).isEqualTo(BigInteger.valueOf(325));
             assertThat(complete.get("incomeAverage")).isEqualTo(BigDecimal.valueOf(325));
             assertThat(complete.get("incomePercentage")).isEqualTo("32,5");
+            assertThat(complete.get("incomeGaps")).isEqualTo(List.of());
         }
     }
 

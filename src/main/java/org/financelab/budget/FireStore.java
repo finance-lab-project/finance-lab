@@ -1,7 +1,6 @@
 package org.financelab.budget;
 
 import java.math.BigInteger;
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -66,11 +65,10 @@ class FireStore {
                     UNION ALL
                     SELECT strftime('%Y-%m', period || '-01', '+1 month') FROM months WHERE period < :last
                 )
-                SELECT months.period, a.name, a.id, m.credited_income, o.position_date
+                SELECT months.period, a.name, a.id, m.credited_income
                   FROM months CROSS JOIN investment_account a
                   JOIN fire_account f ON f.account_id = a.id
                   LEFT JOIN investment_month m ON m.account_id = a.id AND m.period = months.period
-                  LEFT JOIN investment_opening o ON o.account_id = a.id
                  WHERE a.owner = :owner
                  ORDER BY months.period, a.id
                 """).param("owner", owner).param("first", first.toString()).param("last", last.toString())
@@ -81,11 +79,8 @@ class FireStore {
                         return new AccountIncome(month, name, BigInteger.valueOf(rs.getLong("credited_income")), true);
                     }
                     var credited = ledgerIncome.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month));
-                    String openingDate = rs.getString("position_date");
-                    // Ledger income starts after the opening date, so the opening month needs a snapshot.
-                    boolean complete = credited != null && (openingDate == null
-                            || !YearMonth.from(LocalDate.parse(openingDate)).equals(month));
-                    return new AccountIncome(month, name, credited, complete);
+                    // Individual payouts establish credited income. A monthly snapshot confirms completeness.
+                    return new AccountIncome(month, name, credited, false);
                 }).list();
         // Older snapshots still establish that the account was observed before this window.
         var oldest = jdbc.sql("""
