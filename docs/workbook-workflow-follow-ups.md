@@ -7,9 +7,9 @@ Issue #115 uses the [workbook acceptance map](workbook-acceptance-map.md) (#78) 
 The [browser acceptance check](../src/test/browser/investment-ledger.test.cjs) enters these records through the demo UI.
 
 - October closes at 240,000 RUB with 1,000 RUB credited income. November has no snapshot. December closes at 260,000 RUB with zero credited income. Opening November's ledger shows October's record, including its date. Opening December shows December's record and the explicit zero.
-- In November, a 30 RUB transfer in, a 6 RUB coupon, 4 RUB of interest, and a fund purchase of two units at 4 RUB plus a 2 RUB fee produce 30 RUB net cash movement, 10 RUB gross payouts and 30 RUB net transfers.
+- In November, a 30 RUB transfer in, a 6 RUB coupon, 4 RUB of interest, a fund purchase of two units at 4 RUB plus a 2 RUB fee, and a 7 RUB withdrawal with a 1 RUB fee produce 22 RUB net cash movement, 10 RUB gross payouts and 23 RUB net transfers.
 - A November equity dividend of 12.5 USD and tax of 2.5 USD produce 10 USD net cash movement, 12.5 USD gross payouts and zero net transfers.
-- An October 31 ledger interest entry of 1,000 RUB and a December 1 entry of 500 RUB stay outside November's totals. October's 1,000 RUB snapshot income remains a separate observation. December reports 500 RUB of cash movement and payouts.
+- An October 31 ledger interest entry of 1,000 RUB and a December 1 entry of 500 RUB stay outside November's totals. October shows 1,000 RUB of snapshot income alongside 1,000 RUB net cash movement, 1,000 RUB gross payouts and zero net transfers. December reports 500 RUB of cash movement and payouts.
 
 ## Open follow-ups
 

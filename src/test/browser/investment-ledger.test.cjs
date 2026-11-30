@@ -208,6 +208,14 @@ test('monthly snapshots and dated payouts coexist without carrying account value
     assert.equal(await snapshot.innerText(), '2026-10');
     assert.equal(await amount('[data-snapshot-value]'), '240000₽');
 
+    await page.goto('/investments/2026-10');
+    await account.locator('[data-investment-ledger]').click();
+    assert.equal(await snapshot.innerText(), '2026-10');
+    assert.equal(await amount('[data-snapshot-income]'), '1000₽');
+    assert.equal(await movements.count(), 1);
+    assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'RUB' }) }).locator('dd').allTextContents(),
+        ['1000', '1000', '0']);
+
     await page.goto('/investments/2026-12');
     assert.equal(await account.getAttribute('id'), accountId);
     await account.locator('[data-investment-ledger]').click();
