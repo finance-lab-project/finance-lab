@@ -1,43 +1,32 @@
 package org.financelab.budget;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.MathContext;
 import java.math.RoundingMode;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.ResolverStyle;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.w3c.dom.Element;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.xml.sax.SAXException;
 
 @Service
 class ExchangeRates {
     static final List<String> FOREIGN = List.of("USD", "EUR");
-    private static final DateTimeFormatter CBR_DATE = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter SAVED_TIME = new DateTimeFormatterBuilder().appendInstant(9).toFormatter();
     private final JdbcClient jdbc;
     private final boolean demo;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+    private final CbrRateProvider cbr;
+    private final TransactionTemplate transactions;
 
     record Rate(BigDecimal rublesPerUnit, LocalDate effectiveDate, String source) {
         BigDecimal convert(BigDecimal value) {
@@ -58,8 +47,10 @@ class ExchangeRates {
         }
     }
 
-    ExchangeRates(JdbcClient jdbc, Environment environment) {
+    ExchangeRates(JdbcClient jdbc, Environment environment, CbrRateProvider cbr, TransactionTemplate transactions) {
         this.jdbc = jdbc;
+        this.cbr = cbr;
+        this.transactions = transactions;
         this.demo = environment.acceptsProfiles(Profiles.of("demo", "fixture"));
     }
 
@@ -84,11 +75,10 @@ class ExchangeRates {
                 .optional().orElse(null);
     }
 
-    @Transactional
     public boolean refresh(LocalDate date, Clock clock) {
         Publication publication;
         try {
-            publication = demo ? synthetic(date) : fetch(date);
+            publication = demo ? synthetic(date) : cbr.fetch(date);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
@@ -96,6 +86,15 @@ class ExchangeRates {
             return false;
         }
         if (publication == null || publication.date().isAfter(date)) return false;
+        try {
+            transactions.executeWithoutResult(status -> save(date, publication, clock.instant()));
+            return true;
+        } catch (DataAccessException | TransactionException failed) {
+            return false;
+        }
+    }
+
+    private void save(LocalDate date, Publication publication, Instant refreshedAt) {
         jdbc.sql("""
                 INSERT INTO fx_publication VALUES (?, ?, ?)
                 ON CONFLICT (effective_date) DO UPDATE SET usd = excluded.usd, eur = excluded.eur
@@ -104,44 +103,7 @@ class ExchangeRates {
                 INSERT INTO fx_refresh VALUES (?, ?, ?)
                 ON CONFLICT (requested_date) DO UPDATE SET effective_date = excluded.effective_date,
                     refreshed_at = excluded.refreshed_at
-                """).params(date.toString(), publication.date().toString(), SAVED_TIME.format(clock.instant())).update();
-        return true;
-    }
-
-    private Publication fetch(LocalDate date)
-            throws IOException, InterruptedException, SAXException, ParserConfigurationException {
-        String requested = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu"));
-        var request = HttpRequest.newBuilder(URI.create("https://www.cbr.ru/scripts/XML_daily.asp?date_req=" + requested))
-                .timeout(Duration.ofSeconds(6)).build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        if (response.statusCode() != 200) throw new IOException("CBR HTTP " + response.statusCode());
-        return parse(response.body());
-    }
-
-    static Publication parse(byte[] xml) throws IOException, SAXException, ParserConfigurationException {
-        var factory = DocumentBuilderFactory.newInstance();
-        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        var root = factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml)).getDocumentElement();
-        LocalDate date = LocalDate.parse(root.getAttribute("Date"), CBR_DATE);
-        Map<String, BigDecimal> values = new LinkedHashMap<>();
-        var rates = root.getElementsByTagName("Valute");
-        for (int i = 0; i < rates.getLength(); i++) {
-            var rate = (Element) rates.item(i);
-            String currency = child(rate, "CharCode");
-            if (!FOREIGN.contains(currency)) continue;
-            BigDecimal nominal = decimal(child(rate, "Nominal"), 0);
-            BigDecimal value = decimal(child(rate, "Value"), 12);
-            if (nominal.signum() == 0 || value.signum() == 0) throw new IOException("Invalid CBR rate");
-            values.put(currency, value.divide(nominal, MathContext.DECIMAL128));
-        }
-        if (values.size() != FOREIGN.size()) throw new IOException("Missing CBR rates");
-        return new Publication(date, values.get("USD"), values.get("EUR"));
-    }
-
-    private static String child(Element node, String tag) {
-        return node.getElementsByTagName(tag).item(0).getTextContent();
+                """).params(date.toString(), publication.date().toString(), SAVED_TIME.format(refreshedAt)).update();
     }
 
     private static Publication synthetic(LocalDate date) {
