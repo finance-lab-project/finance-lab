@@ -187,6 +187,31 @@ test('periodic mode ages the retained quote at Moscow midnight and warns after a
     assert.equal(after.replace('8 · Котировка устарела', '7'), before);
 });
 
+test('a periodic refresh failure before Moscow midnight keeps its status while the cached quote ages', async t => {
+    let requests = 0;
+    const { page, panel } = await openValuationPanel(t, '2026-12-04T20:58:30Z', route =>
+        ++requests === 1 ? route.fulfill({ json: [retainedQuote] }) : route.fulfill({ status: 503 }));
+    const row = panel.locator('[data-positions] li');
+    const status = panel.getByRole('status');
+    await row.waitFor();
+    await panel.locator('[data-interval]').selectOption('1');
+
+    await page.clock.fastForward(60_000);
+    await status.filter({ hasText: 'Не удалось обновить котировки' }).waitFor();
+    const failure = await status.innerText();
+    const before = await row.innerText();
+    assert.match(before, /Возраст \(дней\): 7/);
+    assert.doesNotMatch(before, /Котировка устарела/);
+    assert.equal(requests, 2);
+
+    await page.clock.fastForward(31_000);
+    await row.filter({ hasText: 'Котировка устарела' }).waitFor();
+    assert.equal(await row.innerText(), before.replace('Возраст (дней): 7',
+        'Возраст (дней): 8 · Котировка устарела'));
+    assert.equal(await status.innerText(), failure);
+    assert.equal(requests, 2);
+});
+
 test('manual mode preserves the dated quote and last successful button refresh across Moscow midnight', async t => {
     let requests = 0;
     const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight, route =>
