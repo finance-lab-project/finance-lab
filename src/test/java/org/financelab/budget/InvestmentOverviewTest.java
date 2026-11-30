@@ -46,8 +46,8 @@ class InvestmentOverviewTest {
 
         assertEquals(new InvestmentOverview.CurrencySummary("USD", "250", "250", "250", "0", "250", "0", "250", "0"),
                 totals.get(1));
-        assertEquals(new InvestmentOverview.CurrencySummary("RUB", "Нет полной оценки", "-25", "0", "0", "0",
-                "0", "Нет полной оценки", "Нет полной оценки"), totals.get(0));
+        assertEquals(new InvestmentOverview.CurrencySummary("RUB", null, "-25", "0", "0", "0",
+                "0", null, null), totals.get(0));
     }
 
     @Test
@@ -63,7 +63,7 @@ class InvestmentOverviewTest {
         assertEquals(new InvestmentOverview.CurrencySummary("USD", "250", "250", "250", "0", "250", "0", "250", "0"),
                 totals.get(1));
         assertEquals(new InvestmentOverview.CurrencySummary("RUB", "5", "5", "0", "0", "0", "0",
-                "Нет полной оценки", "Нет полной оценки"), totals.get(0));
+                null, null), totals.get(0));
     }
 
     @Test
@@ -77,8 +77,8 @@ class InvestmentOverviewTest {
                 new InvestmentLedger.Entry(0, "2026-10-16", InvestmentLedger.Type.COUPON,
                         "", "", "", "300", "RUB", ""));
 
-        assertEquals(List.of(new InvestmentOverview.CurrencySummary("RUB", "Нет полной оценки",
-                "Нет полной оценки", "0", "0", "0", "300", "Нет полной оценки", "Нет полной оценки")), totals);
+        assertEquals(List.of(new InvestmentOverview.CurrencySummary("RUB", null,
+                null, "0", "0", "0", "300", null, null)), totals);
         assertEquals(totals, overview.forMonth("owner", 1L, YearMonth.of(2026, 10)).totals());
         assertEquals(3, ledger.read("owner", 1).size());
         assertEquals(List.of(), overview.forMonth("other-owner", 1L, YearMonth.of(2026, 10)).totals());

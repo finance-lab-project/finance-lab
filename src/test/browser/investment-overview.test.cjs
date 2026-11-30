@@ -7,13 +7,22 @@ async function signInNewOwner(page) {
     const username = 'overview-' + randomUUID();
     const password = randomUUID();
     await page.goto('/register');
-    const form = page.locator('main form');
+    const form = page.locator('form[action="/register"]');
     await form.locator('#username').fill(username);
     await form.locator('#password').fill(password);
     await form.locator('[name="privacyNotice"]').check();
     await form.locator('button[type="submit"]').click();
     await page.locator('#recovery-code').waitFor();
     await signIn(page, username, password);
+}
+
+async function switchLanguage(page, language) {
+    const path = new URL(page.url()).pathname;
+    const picker = page.locator('.language-picker');
+    await picker.locator('select').selectOption(language);
+    await Promise.all([page.waitForNavigation(), picker.locator('button').click()]);
+    assert.equal(new URL(page.url()).pathname, path);
+    assert.equal(await page.locator('html').getAttribute('lang'), language);
 }
 
 async function createAccount(page) {
@@ -48,6 +57,11 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     await page.goto(overviewPath);
     const account = await createAccount(page);
     const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+    const overview = page.locator('#ledger-overview');
+    await overview.getByText('No transactions through the selected period.', { exact: true }).waitFor();
+    await overview.getByText('No open positions.', { exact: true }).waitFor();
+    await switchLanguage(page, 'ru');
     const add = (type, fields) => addTransaction(page, type, fields);
 
     await add('TRANSFER_IN', { date: '2026-11-25', amount: '10000' });
@@ -108,6 +122,25 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     for (const [metric, expected] of Object.entries({ value: '250', change: '250', profit: '0' })) {
         assert.equal(await usd.locator('[data-' + metric + ']').innerText(), expected, metric);
     }
+
+    await switchLanguage(page, 'en');
+    assert.equal(await page.locator('#account-overview-title').innerText(), 'Account overview · November 2026');
+    assert.equal(await rub.locator('[data-value]').innerText(), 'Incomplete valuation');
+    assert.equal(await rub.locator('[data-cash]').innerText(), '4055');
+    assert.equal(await rub.locator('[data-net-transfers]').innerText(), '10000');
+    assert.equal(await overview.locator('#portfolio-valuation-date').innerText(), 'November 30, 2026');
+    assert.match(await holding.innerText(), /Quantity: 50.*November 27, 2026.*6000 RUB/s);
+    assert.doesNotMatch(await overview.innerText(), /[А-Яа-яЁё]/u);
+
+    await page.getByRole('link', { name: 'Back to accounts' }).click();
+    await page.getByRole('heading', { name: 'Portfolio from the transaction ledger' }).waitFor();
+    assert.equal(await usd.locator('[data-cash]').innerText(), '250');
+    await page.route('**/investments/2026-11/overview', route => route.abort(), { times: 1 });
+    await page.reload();
+    await page.getByText('Could not load the valuation. Reload the page to try again.', { exact: true }).waitFor();
+    await switchLanguage(page, 'ru');
+    assert.equal(await rub.locator('[data-value]').innerText(), 'Нет полной оценки');
+    assert.equal(await rub.locator('[data-cash]').innerText(), '4055');
 });
 
 test('portfolio combines two accounts and drill-down scopes totals and transactions', async t => {

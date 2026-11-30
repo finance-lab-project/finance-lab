@@ -7,6 +7,6 @@
         overview.innerHTML = await response.text();
         status.textContent = '';
     } catch {
-        status.textContent = 'Не удалось загрузить оценку портфеля. Обновите страницу.';
+        status.textContent = status.dataset.failure;
     }
 })();

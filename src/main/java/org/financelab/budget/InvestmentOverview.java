@@ -118,6 +118,6 @@ class InvestmentOverview {
     }
 
     private static String display(BigDecimal value) {
-        return value == null ? "Нет полной оценки" : value.stripTrailingZeros().toPlainString();
+        return value == null ? null : value.stripTrailingZeros().toPlainString();
     }
 }
