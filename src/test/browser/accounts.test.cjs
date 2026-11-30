@@ -369,6 +369,15 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     assert.equal(await reached.innerText(), '2028-03');
     await assertScenarioAmounts(150, 0);
 
+    await editFire(page, 113);
+    await form.locator('[name=target]').fill('2028-03');
+    await form.locator('[name=contribution]').fill('0');
+    await form.locator('[name=nominal]').fill('13');
+    await form.locator('[name=inflation]').fill('0');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await reached.innerText(), '2028-03');
+    await assertScenarioAmounts(113, 0);
+
     await page.goto(investments);
     const account = page.locator('.investment-account').filter({ hasText: 'Projection balance' });
     await account.locator('[name="closingValue"]').fill('0');

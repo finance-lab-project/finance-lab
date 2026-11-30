@@ -22,6 +22,16 @@ test('an exact annual growth boundary reaches the goal in the twelfth month', ()
     });
 });
 
+test('distinguishes an exact growth-only target from a genuine sub-kopeck monthly contribution', () => {
+    const scenario = { ...input, goal: 113, nominal: 13, contribution: 0 };
+    const exact = projectFire(scenario);
+    assert.equal(exact.required, 0);
+    assert.equal(exact.reached, '2027-11');
+    assert.ok(Math.abs(exact.projected - 113) < 1e-12);
+    const nearby = projectFire({ ...scenario, goal: 113.01 });
+    assert.ok(nearby.required > 0 && nearby.required < 0.01);
+});
+
 test('a nominal return just above minus 100 percent retains positive monthly growth factor', () => {
     const { projected, required } = projectFire({
         ...input, target: '2026-12', nominal: -99.99999999999999, inflation: 100

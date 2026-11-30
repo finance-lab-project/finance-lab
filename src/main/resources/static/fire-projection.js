@@ -24,11 +24,15 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     const annuity = rate === 0 ? months : Math.expm1(exponent) / rate;
     const logAnnuity = Number.isFinite(annuity) ? Math.log(annuity)
             : exponent + Math.log(-Math.expm1(-exponent)) - Math.log(rate);
-    const grownCapital = scaleByGrowth(capital, growth, exponent);
+    // For modest changes compare the interest earned with the interest needed.
+    // This avoids rounding the entire starting balance before testing the goal.
+    const interest = Math.abs(exponent) < 0.5 ? capital * Math.expm1(exponent) : null;
+    const grownCapital = interest === null ? scaleByGrowth(capital, growth, exponent) : capital + interest;
     const projected = grownCapital + scaleByGrowth(contribution, annuity, logAnnuity);
-    const shortfall = goal - grownCapital;
+    const shortfall = interest === null ? goal - grownCapital : (goal - capital) - interest;
+    const roundingError = 4 * Number.EPSILON * Math.abs(interest ?? grownCapital);
     // Preserve a positive flow when the exact result is below the floating-point range.
-    const required = shortfall <= 0 ? 0 : Math.max(Number.MIN_VALUE, Number.isFinite(annuity)
+    const required = shortfall <= roundingError ? 0 : Math.max(Number.MIN_VALUE, Number.isFinite(annuity)
             ? shortfall / annuity : Math.exp(Math.log(shortfall) - logAnnuity));
     if (![projected, required].every(Number.isFinite)) return null;
 
