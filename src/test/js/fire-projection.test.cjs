@@ -67,3 +67,10 @@ test('a declining portfolio can approach its equilibrium without reaching it', (
     }
     assert.equal(projectFire({ ...scenario, goal: 362 }).reached, '2043-11');
 });
+
+test('a positive gain just above equilibrium reaches the goal in December 2326', () => {
+    const scenario = { ...input, start: '2027-03', target: '2028-03', goal: 1000, nominal: -11.36151282838707 };
+    const result = projectFire(scenario);
+    assert.equal(result.reached, '2326-12');
+    assert.equal(result.beyondCalendar, false);
+});

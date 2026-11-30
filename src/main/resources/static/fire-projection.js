@@ -9,17 +9,54 @@ function scaleByGrowth(amount, factor, logFactor) {
     return Math.sign(amount) * Math.exp(Math.log(Math.abs(amount)) + logFactor);
 }
 
-function monthsToGoal(capital, goal, contribution, rate, logRate) {
+// Express decimal inputs as integers in a common unit, preserving their ratios.
+function decimalIntegers(values) {
+    const parts = values.map(value => {
+        const [mantissa, exponent = '0'] = String(value).split('e');
+        const decimals = mantissa.split('.')[1]?.length ?? 0;
+        return { digits: BigInt(mantissa.replace('.', '')), power: Number(exponent) - decimals };
+    });
+    const unit = Math.min(...parts.map(part => part.power));
+    return parts.map(part => part.digits * 10n ** BigInt(part.power - unit));
+}
+
+function ratioAsNumber(numerator, denominator) {
+    if (numerator === 0n) return 0;
+    const magnitude = numerator < 0n ? -numerator : numerator;
+    const places = 18 + denominator.toString().length - magnitude.toString().length;
+    const digits = places >= 0 ? numerator * 10n ** BigInt(places) / denominator
+            : numerator / (denominator * 10n ** BigInt(-places));
+    return Number(digits.toString() + 'e' + String(-places));
+}
+
+function monthlyGain(balance, flow, rate, logRate, nominal, inflation) {
+    const interest = balance * rate;
+    const gain = flow + interest;
+    if (interest >= 0 || Math.abs(gain) > Math.sqrt(Number.EPSILON) * Math.abs(interest)) return gain;
+
+    const factor = Math.exp(logRate);
+    const neutral = (balance - flow) / balance;
+    if (neutral <= 0) return balance * factor + (flow - balance);
+    // gain = balance × (factor − neutral). Their difference can round to zero
+    // even when the decimal annual inputs put the goal on one side of equilibrium.
+    // Subtract the twelfth powers exactly, then divide by their geometric sum.
+    const [b, f] = decimalIntegers([balance, flow]);
+    const [hundred, n, i] = decimalIntegers([100, nominal, inflation]);
+    const b12 = b ** 12n;
+    const difference = (hundred + n) * b12 - (hundred + i) * (b - f) ** 12n;
+    const annualGap = ratioAsNumber(difference, (hundred + i) * b12);
+    let sum = 0;
+    for (let j = 0; j < 12; j++) sum += factor ** j * neutral ** (11 - j);
+    return balance * annualGap / sum;
+}
+
+function monthsToGoal(capital, goal, contribution, rate, logRate, nominal, inflation) {
     if (capital >= goal) return 0;
-    const initialGain = capital * rate + contribution;
+    const initialGain = monthlyGain(capital, contribution, rate, logRate, nominal, inflation);
     if (initialGain <= 0) return null;
 
-    const gainAtGoal = goal * rate + contribution;
-    if (rate < 0) {
-        // At equilibrium the contribution merely replaces the monthly loss.
-        const roundoff = 4 * Number.EPSILON * Math.max(contribution, -goal * rate);
-        if (gainAtGoal <= roundoff) return null;
-    }
+    const gainAtGoal = monthlyGain(goal, contribution, rate, logRate, nominal, inflation);
+    if (gainAtGoal <= 0) return null;
     let months = (goal - capital) / initialGain;
     if (rate !== 0) {
         const change = (goal - capital) * rate / initialGain;
@@ -60,7 +97,7 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
             ? shortfall / annuity : Math.exp(Math.log(shortfall) - logAnnuity));
     if (![projected, required].every(Number.isFinite)) return null;
 
-    const elapsed = monthsToGoal(capital, goal, contribution, rate, logRate);
+    const elapsed = monthsToGoal(capital, goal, contribution, rate, logRate, nominal, inflation);
     const index = elapsed === null ? null : first + elapsed;
     const reached = index === null || index > monthIndex('9999-12') ? null
             : String(Math.floor(index / 12)).padStart(4, '0') + '-' + String(index % 12 + 1).padStart(2, '0');
