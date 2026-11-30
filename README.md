@@ -41,7 +41,7 @@ Report suspected vulnerabilities privately using the instructions in [SECURITY.m
 
 ### Hosted acceptance checks
 
-The [Build and tests workflow](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml) runs on pull requests targeting `main`. Its required `verify` job runs Maven verification with the versions in the POM, starts the built JAR against a temporary synthetic demo database, and runs the Node tests in `src/test/js`, `src/test/browser` and, when present, `src/test/lighthouse`. Browser tests can reuse `demoPage` and `signIn` from `src/test/browser/fixture.cjs`. If Maven Central, loopback sockets or Chromium are unavailable locally, use the workflow results for the tested revision.
+The [Build and tests workflow](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml) runs on pull requests targeting `main`. Its required `verify` job runs Maven verification with the versions in the POM. It checks the packaged runtime dependencies against the original Maven JARs and records their notice files. It starts the built JAR with the `fixture` profile and a fresh temporary database, signs in with both disposable accounts, and checks their empty budgets. The job also runs the Node tests in `src/test/js` and starts the seeded demo separately for `src/test/browser` and, when present, `src/test/lighthouse`. Browser tests can reuse `demoPage` and `signIn` from `src/test/browser/fixture.cjs`. If Maven Central, loopback sockets or Chromium are unavailable locally, use the workflow results for the tested revision.
 
 ## Documentation
 
