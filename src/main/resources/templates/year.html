@@ -50,7 +50,7 @@
                 <div><dt th:text="#{year.annual-contributions}">Инвестиционные взносы за год</dt><dd id="year-contributions" th:text="${@rubles.display(totals.contributions())}"></dd></div>
                 <div><dt th:text="#{year.annual-investments}">План инвестиций на весь год</dt><dd id="year-planned-investments" th:text="${@rubles.display(report.investmentPlan())}"></dd></div>
             </dl>
-            <a class="report-month" href="#months-heading">К факту по месяцам</a>
+            <a class="report-month" href="#months-heading" th:text="#{year.months-link}">К факту по месяцам</a>
         </section>
         <section aria-labelledby="averages-heading" aria-describedby="average-period">
             <h2 id="averages-heading" th:text="#{year.rolling-average}">Среднее за последние 12 завершённых месяцев</h2>
@@ -96,19 +96,19 @@
             </th:block>
         </section>
         <section aria-labelledby="months-heading">
-            <h2 id="months-heading">Факт по месяцам</h2>
+            <h2 id="months-heading" th:text="#{year.months-heading}">Факт по месяцам</h2>
             <table id="year-months" aria-labelledby="months-heading">
                 <thead><tr>
-                    <th scope="col">Месяц</th><th scope="col">Доход</th>
-                    <th scope="col">Расходы</th><th scope="col">Инвестиционные взносы</th>
+                    <th scope="col" th:text="#{ui.month}">Месяц</th><th scope="col" th:text="#{ui.income}">Доход</th>
+                    <th scope="col" th:text="#{ui.spending}">Расходы</th><th scope="col" th:text="#{ui.investment-contributions}">Инвестиционные взносы</th>
                 </tr></thead>
                 <tbody>
                     <tr th:each="row, i : ${report.months()}">
                         <th scope="row"><a class="report-month" th:href="@{/months/{p}(p=${row.period()})}"
                             th:text="${months[i.index]}"></a></th>
-                        <td data-label="Доход" th:text="${@rubles.display(row.actuals().income())}"></td>
-                        <td data-label="Расходы" th:text="${@rubles.display(row.actuals().spending())}"></td>
-                        <td data-label="Инвестиционные взносы" th:text="${@rubles.display(row.actuals().contributions())}"></td>
+                        <td data-label="Доход" th:data-label="#{ui.income}" th:text="${@rubles.display(row.actuals().income())}"></td>
+                        <td data-label="Расходы" th:data-label="#{ui.spending}" th:text="${@rubles.display(row.actuals().spending())}"></td>
+                        <td data-label="Инвестиционные взносы" th:data-label="#{ui.investment-contributions}" th:text="${@rubles.display(row.actuals().contributions())}"></td>
                     </tr>
                 </tbody>
             </table>

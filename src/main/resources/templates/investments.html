@@ -40,7 +40,7 @@
                 <div><dt th:text="#{investments.period-value(${previousTitle})}"></dt>
                     <dd id="previous-value" th:text="${previousValue == null ? #messages.msg('ui.incomplete-valuation') : @rubles.display(previousValue)}"></dd></div>
                 <div><dt th:text="#{investments.period-change(${previousTitle}, ${title})}"></dt>
-                    <dd id="value-change" th:text="${valueChange == null ? 'Нет данных для сравнения' :
+                    <dd id="value-change" th:text="${valueChange == null ? #messages.msg('investments.no-comparison') :
                             (valueChange.signum() > 0 ? '+' : '') + @rubles.display(valueChange)}"></dd></div>
                 <div><dt th:text="#{ui.credited-income}">Зачисленный доход</dt>
                     <dd id="portfolio-income" th:text="${portfolioIncome == null ? #messages.msg('ui.incomplete-total') : @rubles.display(portfolioIncome)}"></dd></div>
