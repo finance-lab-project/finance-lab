@@ -357,4 +357,14 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     const reached = form.locator('[data-reached]');
     assert.equal(await reached.isVisible(), true);
     assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
+
+    await editFire(page, 150);
+    await form.locator('[name=target]').fill('2028-03');
+    await form.locator('[name=contribution]').fill('0');
+    await form.locator('[name=nominal]').fill('50');
+    await form.locator('[name=inflation]').fill('0');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await reached.innerText(), '2028-03');
+    assert.equal(await amount(form.locator('[data-projected]')), 150);
+    assert.equal(await amount(form.locator('[data-required]')), 0);
 });

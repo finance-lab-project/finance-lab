@@ -15,6 +15,13 @@ test('positive real growth compounds end-of-month contributions', () => {
     assert.ok(Math.abs(required - 8.771554) < 1e-6, `Required monthly contribution: ${required}`);
     assert.equal(reached, '2027-10');
 });
+
+test('an exact annual growth boundary reaches the goal in the twelfth month', () => {
+    assert.deepEqual(projectFire({ ...input, goal: 150, nominal: 50, contribution: 0 }), {
+        projected: 150, required: 0, reached: '2027-11', beyondCalendar: false
+    });
+});
+
 test('a nominal return just above minus 100 percent retains positive monthly growth factor', () => {
     const { projected, required } = projectFire({
         ...input, target: '2026-12', nominal: -99.99999999999999, inflation: 100
