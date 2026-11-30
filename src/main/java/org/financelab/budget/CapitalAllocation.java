@@ -42,7 +42,9 @@ class CapitalAllocation {
         var incomplete = new ArrayList<String>();
         for (var account : selected) {
             var history = ledger.overviewHistory(owner, account.id(), date);
-            if (history.latestOpening() == null ? history.entries().isEmpty() : history.unknownOpeningComposition()) {
+            boolean unitemized = history.unknownOpeningComposition() && (history.latestOpening() != null
+                    || ledger.latestSnapshot(owner, account.id(), java.time.YearMonth.from(date)).isPresent());
+            if (unitemized || (history.entries().isEmpty() && history.latestOpening() == null)) {
                 incomplete.add(account.name());
                 // An unitemized opening cannot be safely reconstructed from later trades alone.
                 continue;

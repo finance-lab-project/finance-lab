@@ -83,6 +83,13 @@ class CapitalAllocationTest {
             assertThat(eight.valued()).isEqualByComparingTo("100");
             assertThat(eight.covered()).isEqualByComparingTo("60");
             assertThat(eight.excluded()).isOne();
+
+            // A legacy monthly balance may include assets acquired before recorded trades.
+            app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
+                    new InvestmentStore.Figures(9000, 0));
+            var partial = allocation.at(owner, accounts, seven);
+            assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
+            assertThat(partial.holdings()).isEmpty();
         }
     }
 
