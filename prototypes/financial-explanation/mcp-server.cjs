@@ -1,5 +1,5 @@
 const { createInterface } = require('node:readline');
-const { readOpeningBalance } = require('./fixture.cjs');
+const { readOpeningBalance, fixtureReadCount } = require('./fixture.cjs');
 
 const protocolVersion = '2025-06-18';
 const tool = {
@@ -40,7 +40,8 @@ function reply(message) {
             const figures = readOpeningBalance(args);
             return { result: {
                 content: [{ type: 'text', text: JSON.stringify(figures) }],
-                structuredContent: figures
+                structuredContent: figures,
+                _meta: { 'finance-lab/fixtureReads': fixtureReadCount() }
             } };
         }
         default:

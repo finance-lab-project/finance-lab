@@ -1,9 +1,9 @@
 const { spawn } = require('node:child_process');
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
-const { readOpeningBalance } = require('./fixture.cjs');
+const { readOpeningBalance, fixtureReadCount } = require('./fixture.cjs');
 
-async function readViaMcp(scenario) {
+async function withMcpSession(run) {
     const server = spawn(process.execPath, [join(__dirname, 'mcp-server.cjs')], {
         env: {},
         stdio: ['pipe', 'pipe', 'inherit']
@@ -11,8 +11,10 @@ async function readViaMcp(scenario) {
     const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
     const timeout = setTimeout(() => server.kill(), 5000);
     let id = 0;
+    let toolCalls = 0;
     const notify = message => server.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
     async function request(method, params) {
+        if (method === 'tools/call') toolCalls++;
         notify({ id: ++id, method, params });
         const { value, done } = await lines.next();
         if (done) throw new Error('MCP server closed before responding');
@@ -33,17 +35,32 @@ async function readViaMcp(scenario) {
             throw new Error('MCP tool support unavailable');
         }
         notify({ method: 'notifications/initialized' });
-        const { tools } = await request('tools/list');
-        const tool = tools.find(({ name }) => name === 'read_opening_balance');
-        if (!tool) throw new Error('Synthetic read tool unavailable');
-        const result = await request('tools/call', { name: tool.name, arguments: { scenario } });
-        if (result.isError || !result.structuredContent) throw new Error('Synthetic read failed');
-        return result.structuredContent;
+        const result = await run(request);
+        return { result, toolCalls };
     } finally {
         clearTimeout(timeout);
         server.stdin.end();
         await lines.return();
     }
+}
+
+async function measureMcpRead(scenario) {
+    const { result, toolCalls } = await withMcpSession(async request => {
+        const { tools } = await request('tools/list');
+        const tool = tools.find(({ name }) => name === 'read_opening_balance');
+        if (!tool) throw new Error('Synthetic read tool unavailable');
+        return request('tools/call', { name: tool.name, arguments: { scenario } });
+    });
+    if (result.isError || !result.structuredContent) throw new Error('Synthetic read failed');
+    return {
+        figures: result.structuredContent,
+        reads: result._meta?.['finance-lab/fixtureReads'],
+        toolCalls
+    };
+}
+
+async function readViaMcp(scenario) {
+    return (await measureMcpRead(scenario)).figures;
 }
 
 function explain(figures) {
@@ -64,13 +81,15 @@ function explain(figures) {
 }
 
 async function compare(scenario) {
+    const before = fixtureReadCount();
     const direct = readOpeningBalance({ scenario });
-    const mcp = await readViaMcp(scenario);
+    const directReads = fixtureReadCount() - before;
+    const mcp = await measureMcpRead(scenario);
     return {
         scenario,
         measurement: 'offline',
-        direct: { figures: direct, explanation: explain(direct), reads: 1, toolCalls: 0, modelCalls: 0 },
-        mcp: { figures: mcp, explanation: explain(mcp), reads: 1, toolCalls: 1, modelCalls: 0 },
+        direct: { figures: direct, explanation: explain(direct), reads: directReads, toolCalls: 0, modelCalls: 0 },
+        mcp: { ...mcp, explanation: explain(mcp.figures), modelCalls: 0 },
         modelUsage: 'unavailable',
         subscriptionPricePerCall: 'unavailable'
     };
@@ -86,4 +105,4 @@ if (require.main === module) {
     );
 }
 
-module.exports = { compare, readViaMcp };
+module.exports = { compare, readViaMcp, withMcpSession };

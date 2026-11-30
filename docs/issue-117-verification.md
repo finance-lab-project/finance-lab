@@ -24,10 +24,17 @@ The fixture uses the figures reproduced in Issue #117 and cites the Issue #79 op
 | Direct | 1 | 0 | 0 | Unavailable | Unavailable |
 | MCP | 1 | 1 | 0 | Unavailable | Unavailable |
 
-The MCP call count includes only `tools/call`. Initialization and discovery are protocol exchanges. Counts describe offline execution. No model cost estimate was made.
+The fixture reader counts successful reads where they occur. The MCP server reports its process-local read count in response metadata and the client counts each outgoing `tools/call`, including rejected calls. Initialization and discovery are protocol exchanges. The acceptance test checks that discovery exposes only `read_opening_balance` and that a rejected write call does not read the fixture. These counts describe offline execution. No model cost estimate was made.
 
 ## Model-backed verification
 
-Pending for both paths. This run had no verified signed-in subscription route for the model comparison. The offline results verify fixture access, MCP transport and reference arithmetic. Model accuracy, model call counts and token usage remain unmeasured.
+This workspace did not expose a verified signed-in subscription runner. All four model-backed cases remain pending.
+
+| Scenario | Path | Answer accuracy | Observed model calls | Observed tool calls | Model usage | Subscription price per call |
+| --- | --- | --- | --- | --- | --- | --- |
+| Complete | Direct | Pending | Unmeasured | Unmeasured | Unmeasured | Unavailable |
+| Complete | MCP | Pending | Unmeasured | Unmeasured | Unmeasured | Unavailable |
+| Missing observation | Direct | Pending | Unmeasured | Unmeasured | Unmeasured | Unavailable |
+| Missing observation | MCP | Pending | Unmeasured | Unmeasured | Unmeasured | Unavailable |
 
 For a subscription-backed run, use separate conversations for each scenario and path. Give the direct conversation the `direct.figures` JSON printed by the comparison. For the MCP conversation, configure the subscription client to launch `mcp-server.cjs` over stdio and have it call `read_opening_balance` with the same scenario. Ask each conversation to explain the implied opening balance and the balance after the expense, cite the fixture and figures, and identify any missing input. Record the answers against the table above along with visible model calls, tool calls and usage. Record hidden metrics and per-call pricing as unavailable.

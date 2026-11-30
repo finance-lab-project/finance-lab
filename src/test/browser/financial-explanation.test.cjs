@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { compare, readViaMcp } = require('../../../prototypes/financial-explanation/compare.cjs');
+const { compare, readViaMcp, withMcpSession } = require('../../../prototypes/financial-explanation/compare.cjs');
 
 for (const scenario of ['complete', 'missing-observation']) {
     test(`direct and MCP explanations use the same synthetic figures for ${scenario}`, async () => {
@@ -39,4 +39,21 @@ for (const scenario of ['complete', 'missing-observation']) {
 
 test('MCP rejects requests outside the synthetic scenarios', async () => {
     await assert.rejects(readViaMcp('private-account'), /Expected the synthetic read tool and a scenario/);
+});
+
+test('MCP discovers only the synthetic read tool and rejects an unlisted write', async () => {
+    const { toolCalls } = await withMcpSession(async request => {
+        const { tools } = await request('tools/list');
+        assert.deepEqual(tools.map(({ name }) => name), ['read_opening_balance']);
+        assert.equal(tools[0].annotations.readOnlyHint, true);
+
+        const args = { scenario: 'complete' };
+        await assert.rejects(
+            request('tools/call', { name: 'write_opening_balance', arguments: args }),
+            /Expected the synthetic read tool and a scenario/
+        );
+        const read = await request('tools/call', { name: 'read_opening_balance', arguments: args });
+        assert.equal(read._meta['finance-lab/fixtureReads'], 1);
+    });
+    assert.equal(toolCalls, 2);
 });

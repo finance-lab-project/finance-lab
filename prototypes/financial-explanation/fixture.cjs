@@ -1,7 +1,10 @@
+let reads = 0;
+
 function readOpeningBalance({ scenario }) {
     if (scenario !== 'complete' && scenario !== 'missing-observation') {
         throw new RangeError('Unknown synthetic scenario');
     }
+    reads++;
     return {
         fixture: 'Issue #79 synthetic opening-balance example',
         currency: 'RUB',
@@ -11,4 +14,4 @@ function readOpeningBalance({ scenario }) {
     };
 }
 
-module.exports = { readOpeningBalance };
+module.exports = { readOpeningBalance, fixtureReadCount: () => reads };
