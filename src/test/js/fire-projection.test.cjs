@@ -74,3 +74,15 @@ test('a positive gain just above equilibrium reaches the goal in December 2326',
     assert.equal(result.reached, '2326-12');
     assert.equal(result.beyondCalendar, false);
 });
+
+test('a return just below 50 percent misses the March goal and requires a positive contribution', () => {
+    const scenario = { ...input, start: '2027-03', target: '2028-03', goal: 150, contribution: 0 };
+    const exact = projectFire({ ...scenario, nominal: 50 });
+    assert.equal(exact.required, 0);
+    assert.equal(exact.reached, '2028-03');
+    for (const nominal of [49.99999999999999, '49.9999999999999999']) {
+        const below = projectFire({ ...scenario, nominal });
+        assert.ok(below.required > 0 && below.required < 0.01);
+        assert.equal(below.reached, '2028-04');
+    }
+});

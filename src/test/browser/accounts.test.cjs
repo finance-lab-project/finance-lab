@@ -371,6 +371,11 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('button[type=submit]').click();
     assert.equal(await reached.innerText(), '2028-03');
     await assertScenarioAmounts(150, 0);
+    await form.locator('[name=nominal]').fill('49.99999999999999');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await reached.innerText(), '2028-04');
+    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
+            '<' + currency.format(0.01).replace(/\s/gu, ''));
 
     await editFire(page, 113);
     await form.locator('[name=target]').fill('2028-03');
