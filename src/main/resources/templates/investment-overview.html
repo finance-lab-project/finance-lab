@@ -4,6 +4,9 @@
         <p>Дата оценки:
             <time id="portfolio-valuation-date" th:datetime="${snapshot.date()}" th:text="${snapshot.date()}"></time>
         </p>
+        <p class="hint" th:if="${snapshot.unknownOpeningComposition()}">Состав начальной позиции неизвестен.
+            Выплаты и переводы учитываются по операциям после даты начальной позиции.
+            Полную стоимость, остаток денег и прибыль определить нельзя.</p>
         <p class="hint">Переводы и выплаты за выбранный месяц. Прибыль равна изменению стоимости за вычетом чистого внешнего притока. Итоги по валютам показаны отдельно.</p>
         <div th:each="total : ${snapshot.totals()}" th:attr="data-currency=${total.currency()}">
             <h3 th:text="${total.currency()}"></h3>
@@ -18,8 +21,8 @@
             </dl>
         </div>
     </div>
-    <h3 id="portfolio-holdings">Позиции портфеля</h3>
-    <p th:if="${snapshot.holdings().isEmpty()}">Открытых позиций нет.</p>
+    <h3 id="portfolio-holdings" th:text="${snapshot.unknownOpeningComposition() ? 'Изменение позиций по известным операциям' : 'Позиции портфеля'}"></h3>
+    <p th:if="${snapshot.holdings().isEmpty()}" th:text="${snapshot.unknownOpeningComposition() ? 'Изменений по известным сделкам нет.' : 'Открытых позиций нет.'}"></p>
     <ul th:unless="${snapshot.holdings().isEmpty()}">
         <li class="plan-row" th:each="holding : ${snapshot.holdings()}">
             <strong th:text="${holding.instrument()}"></strong>

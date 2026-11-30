@@ -3,7 +3,6 @@ package org.financelab.budget;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,24 +13,32 @@ import org.springframework.stereotype.Component;
 @Component
 class InvestmentOverview {
     private static final BigDecimal ZERO = BigDecimal.ZERO;
+    private final InvestmentLedger ledger;
     private final MarketValuations valuations;
+    private final BudgetPeriod period;
 
-    InvestmentOverview(MarketValuations valuations) {
+    InvestmentOverview(InvestmentLedger ledger, MarketValuations valuations, BudgetPeriod period) {
+        this.ledger = ledger;
         this.valuations = valuations;
+        this.period = period;
     }
 
-    record Snapshot(LocalDate date, boolean hasEntries, List<CurrencySummary> totals,
+    record Snapshot(LocalDate date, boolean hasEntries, boolean unknownOpeningComposition, List<CurrencySummary> totals,
                     List<MarketValuations.Position> holdings) {}
 
     record CurrencySummary(String currency, String value, String cash, String inflows, String outflows,
                            String payouts, String change, String profit) {}
 
-    Snapshot forMonth(List<InvestmentLedger.Entry> entries, YearMonth month) {
-        LocalDate today = LocalDate.now(ZoneId.of("Europe/Moscow"));
+    Snapshot forMonth(String owner, Long accountId, YearMonth month) {
+        LocalDate today = period.todayInMoscow();
         LocalDate start = month.atDay(1);
         LocalDate date = month.atEndOfMonth().isBefore(today) ? month.atEndOfMonth() : today;
-        if (date.isBefore(start)) return new Snapshot(date, false, List.of(), List.of());
+        if (date.isBefore(start)) return new Snapshot(date, false, false, List.of(), List.of());
 
+        var history = ledger.overviewHistory(owner, accountId, date);
+        var entries = history.entries();
+        boolean unknownOpening = history.unknownOpeningComposition();
+        boolean includesOpeningDay = history.latestOpening() != null && !history.latestOpening().isBefore(start);
         var closing = snapshot(entries, date);
         var opening = snapshot(entries, start.minusDays(1));
         var inflows = new TreeMap<String, BigDecimal>();
@@ -50,18 +57,20 @@ class InvestmentOverview {
 
         var currencies = new TreeSet<>(closing.value.keySet());
         currencies.addAll(opening.value.keySet());
+        if (history.latestOpening() != null) currencies.add("RUB");
         var totals = currencies.stream().map(currency -> {
             var in = inflows.getOrDefault(currency, ZERO);
             var out = outflows.getOrDefault(currency, ZERO);
-            var value = closing.incompleteCurrencies.contains(currency) ? null : closing.value.getOrDefault(currency, ZERO);
-            var change = value != null && !opening.incompleteCurrencies.contains(currency)
+            var value = unknownOpening || closing.incompleteCurrencies.contains(currency)
+                    ? null : closing.value.getOrDefault(currency, ZERO);
+            var change = value != null && !includesOpeningDay && !opening.incompleteCurrencies.contains(currency)
                     ? value.subtract(opening.value.getOrDefault(currency, ZERO)) : null;
             var profit = change == null ? null : change.subtract(in).add(out);
-            return new CurrencySummary(currency, display(value), display(closing.cash.getOrDefault(currency, ZERO)),
+            return new CurrencySummary(currency, display(value), display(unknownOpening ? null : closing.cash.getOrDefault(currency, ZERO)),
                     display(in), display(out), display(payouts.getOrDefault(currency, ZERO)),
                     display(change), display(profit));
         }).toList();
-        return new Snapshot(date, !closing.cash.isEmpty(), totals, closing.holdings);
+        return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings);
     }
 
     private record Valuation(Map<String, BigDecimal> cash, Map<String, BigDecimal> value,

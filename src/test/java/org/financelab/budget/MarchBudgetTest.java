@@ -199,8 +199,8 @@ class MarchBudgetTest {
                 assertThat(visitor.measure("GET", screen.getValue(), 200, null).error())
                         .as("Warm-up GET %s (expected HTTP 200)", screen.getKey()).isFalse();
             }
-            assertThat(probe.measure("HEAD", "/", 302, "/login").error())
-                    .as("Warm-up HEAD / (expected HTTP 302)").isFalse();
+            assertThat(probe.measure("HEAD", "/", 200, null).error())
+                    .as("Warm-up HEAD / (expected HTTP 200)").isFalse();
 
             Map<String, List<RequestSample>> samples = new LinkedHashMap<>();
             screens.keySet().forEach(route -> samples.put("GET " + route, new ArrayList<>()));
@@ -224,7 +224,7 @@ class MarchBudgetTest {
                 if (complete) {
                     completedJourneys++;
                 }
-                samples.get(probeRoute).add(probe.measure("HEAD", "/", 302, "/login"));
+                samples.get(probeRoute).add(probe.measure("HEAD", "/", 200, null));
                 maxSampledHeap = Math.max(maxSampledHeap, memory.getHeapMemoryUsage().getUsed());
             }
             Instant end = Instant.now();
@@ -269,9 +269,9 @@ class MarchBudgetTest {
     void classifiesUnexpectedStatusesAndRedirectDestinationsAsErrors() throws Exception {
         try (var app = start()) {
             var client = new Browser(app);
-            assertThat(client.measure("HEAD", "/", 200, null).error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/fire").error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/login").error()).isFalse();
+            assertThat(client.measure("HEAD", MARCH, 200, null).error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/fire").error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/login").error()).isFalse();
         }
     }
 
@@ -296,8 +296,9 @@ class MarchBudgetTest {
             var browser = new Browser(app);
             var publicPolicy = browser.get("/privacy");
             assertThat(publicPolicy.status()).isEqualTo(200);
+            assertThat(publicPolicy.html().expectFirst("main time").text()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
             assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
-                    "Вход и сессия", "Данные бюджета", "Журналы приложения", "Аналитика");
+                    "Регистрация, вход и восстановление доступа", "Данные бюджета", "Журналы приложения", "Аналитика");
             assertThat(publicPolicy.html().select("form, script")).isEmpty();
             assertThat(publicPolicy.html().selectFirst("main").text()).contains(
                     "Yandex Cloud Object Storage",
@@ -310,6 +311,14 @@ class MarchBudgetTest {
             assertThat(login.status()).isEqualTo(200);
             assertThat(login.html().select("main p:has(a[href=/privacy]) + form[action=/login]")).hasSize(1);
             assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
+            assertThat(login.html().select("a[href=/register]")).isEmpty();
+            assertThat(browser.get("/register").status()).isEqualTo(404);
+            String blockedUsername = "synthetic-disabled-registration";
+            var registration = browser.post("/register", Map.of(
+                    "username", blockedUsername, "password", "synthetic-registration-password",
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(login.html())));
+            assertThat(registration.status()).isEqualTo(404);
+            assertThat(app.getBean(RegisteredAccounts.class).find(blockedUsername)).isEmpty();
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
 
             browser.login("pilot-owner", password);
@@ -405,6 +414,112 @@ class MarchBudgetTest {
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
             browser.login(login, replacement);
             assertThat(browser.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+        }
+    }
+
+    @Test
+    void registrationCoexistsWithAnExistingPilotBudget() throws Exception {
+        String pilotUsername = "synthetic-configured-pilot";
+        String pilotPassword = "synthetic-pilot-password";
+        String pilotOption = "--budget.pilot-username=" + pilotUsername;
+        String registrationOnlyNotice = "2026-11-28";
+        try (var app = startPilot(pilotPassword, pilotOption)) {
+            app.getBean(RegisteredAccounts.class).register("existing-owner", "synthetic-existing-password").orElseThrow();
+            app.getBean(JdbcClient.class).sql("UPDATE registered_account SET privacy_notice = ? WHERE username = ?")
+                    .params(registrationOnlyNotice, "existing-owner").update();
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.save(pilot.get(EDIT).html(), Map.of("income", "12345")).status()).isEqualTo(302);
+        }
+
+        try (var app = startPilot(pilotPassword, pilotOption, "--budget.registration-enabled=true")) {
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+
+            var newcomer = new Browser(app);
+            String password = "synthetic-registration-password";
+            var registration = newcomer.get("/register");
+            assertThat(registration.status()).isEqualTo(200);
+            var collision = newcomer.post("/register", Map.of(
+                    "username", "SYNTHETIC-CONFIGURED-PILOT", "password", password,
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(registration.html())));
+            assertThat(collision.html().expectFirst("main [role=alert]").text())
+                    .isEqualTo("Это имя пользователя недоступно.");
+            assertThat(collision.html().select("#recovery-code")).isEmpty();
+
+            String username = "synthetic-new-owner";
+            var jdbc = app.getBean(JdbcClient.class);
+            var stale = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", registrationOnlyNotice, "_csrf", csrf(collision.html())));
+            assertThat(stale.html().expectFirst("main [role=alert]").text())
+                    .contains("Подтвердите ознакомление");
+            assertThat(jdbc.sql("SELECT COUNT(*) FROM registered_account WHERE username = ?")
+                    .param(username).query(Integer.class).single()).isZero();
+            String currentNotice = stale.html().expectFirst("input[name=privacyNotice]").val();
+            var created = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", currentNotice, "_csrf", csrf(stale.html())));
+            assertThat(created.html().expectFirst("#recovery-code").text()).matches("[A-Za-z0-9_-]{43}");
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param(username).query(String.class).single()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param("existing-owner").query(String.class).single()).isEqualTo(registrationOnlyNotice);
+            newcomer.login(username, password);
+            Document budget = newcomer.get(MARCH).html();
+            assertThat(budget.expectFirst("#actual-income").text()).isEqualTo("0 ₽");
+            assertThat(budget.text()).contains("План пока не задан");
+        }
+    }
+
+    @Test
+    void conflictingPilotRenameStopsBeforeMigrationAndPreservesBothOwners() throws Exception {
+        String pilotPassword = "synthetic-configured-pilot-password";
+        String registeredPassword = "synthetic-registered-owner-password";
+        String registeredLogin = "registered-owner";
+        String registeredId;
+        try (var app = startPilot(mockPilot(), pilotPassword)) {
+            var accounts = app.getBean(RegisteredAccounts.class);
+            accounts.register(registeredLogin, registeredPassword).orElseThrow();
+            registeredId = accounts.find(registeredLogin).orElseThrow().owner();
+            var investments = app.getBean(InvestmentStore.class);
+            investments.addAccount(registeredId, "Registered investment");
+            investments.addAccount(PilotIdentity.LEGACY_LOGIN, "Legacy pilot investment");
+            app.getBean(JdbcClient.class).sql(
+                    "INSERT INTO category_month VALUES (?, '2027-01', 'food', 7000, 0, 0)")
+                    .param(PilotIdentity.LEGACY_LOGIN).update();
+        }
+
+        assertThatThrownBy(() -> startPilot(mockPilot(), pilotPassword, "--budget.pilot-username=REGISTERED-Owner"))
+                .hasRootCauseMessage("The configured pilot username belongs to a registered account. "
+                        + "Choose an unused budget.pilot-username and restart.");
+        var jdbc = JdbcClient.create(new DriverManagerDataSource("jdbc:sqlite:" + directory.resolve("pilot.sqlite")));
+        assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                .query(String.class).single()).isEqualTo(PilotIdentity.LEGACY_LOGIN);
+
+        String januarySettings = "SELECT owner FROM planning_settings WHERE since = '2027-01'";
+        String januaryFoodPlan = "SELECT plan FROM planning_category WHERE since = '2027-01' AND category = 'food'";
+        assertThat(jdbc.sql(januarySettings).query(String.class).list()).isEmpty();
+        assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).list()).isEmpty();
+
+        String pilotLogin = "renamed-pilot";
+        try (var app = startPilot(pilotPassword, "--budget.pilot-username=" + pilotLogin)) {
+            var pilot = new Browser(app);
+            pilot.login(pilotLogin, pilotPassword);
+            var registered = new Browser(app);
+            registered.login(registeredLogin, registeredPassword);
+            String investments = "/investments/2027-03";
+            assertThat(pilot.get(investments).html().text())
+                    .contains("Legacy pilot investment").doesNotContain("Registered investment");
+            assertThat(registered.get(investments).html().text())
+                    .contains("Registered investment").doesNotContain("Legacy pilot investment");
+            assertThat(app.getBean(RegisteredAccounts.class).find(registeredLogin).orElseThrow().owner())
+                    .isEqualTo(registeredId);
+            assertThat(jdbc.sql("SELECT owner FROM investment_account WHERE name = 'Legacy pilot investment'")
+                    .query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januarySettings).query(String.class).single()).isEqualTo(PilotIdentity.ID);
+            assertThat(jdbc.sql(januaryFoodPlan).query(Integer.class).single()).isEqualTo(7000);
         }
     }
 
@@ -2389,6 +2504,60 @@ class MarchBudgetTest {
     }
 
     @Test
+    void guestsExploreOnlyTheReadOnlySyntheticDemo() throws Exception {
+        String password = "synthetic-pilot-password";
+        try (var app = new SpringApplicationBuilder(FinanceLabApplication.class)
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()))
+                .run("--budget.current-month=2027-03",
+                        "--spring.datasource.url=jdbc:sqlite:" + directory.resolve("guest-test.sqlite"),
+                        "--budget.pilot-password-hash=" + new BCryptPasswordEncoder().encode(password),
+                        "--spring.main.banner-mode=off", "--logging.level.root=WARN")) {
+            app.getBean(InvestmentStore.class).addAccount(PilotIdentity.ID, "Private pilot account");
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                    .addFilters(app.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class)).build();
+            var landing = mvc.perform(get("/")).andExpect(status().isOk()).andReturn();
+            assertThat(Jsoup.parse(landing.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                    .select("main a").eachAttr("href")).containsExactly("/demo", "/login");
+
+            var result = mvc.perform(get("/demo").param("owner", "pilot-owner").param("edit", "true"))
+                    .andExpect(status().isOk()).andReturn();
+            Document demo = Jsoup.parse(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(demo.select("main nav a").eachAttr("href")).containsExactly("#budget", "#investments-demo", "#fire");
+            assertThat(demo.select("#budget td").text().replace('\u00a0', ' ')).contains("16 500 ₽");
+            assertThat(demo.select("#investments-demo th[scope=row]").eachText())
+                    .containsExactly("Брокерский счёт", "Вклад");
+            assertThat(demo.select("#fire dd").eachText()).contains("20%");
+            assertThat(demo.select("form, input")).isEmpty();
+            assertThat(demo.text()).doesNotContain("Private pilot account");
+
+            for (String path : List.of(MARCH, "/investments/2027-03", "/fire", "/settings", "/history", "/years/2027")) {
+                mvc.perform(get(path)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+            }
+            var login = mvc.perform(get("/login")).andExpect(status().isOk()).andReturn();
+            var session = (MockHttpSession) login.getRequest().getSession(false);
+            String token = csrf(Jsoup.parse(login.getResponse().getContentAsString(StandardCharsets.UTF_8)));
+            mvc.perform(post("/investments/2027-03/accounts").session(session)
+                    .param("_csrf", token).param("name", "Guest write")).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+            mvc.perform(post("/demo").session(session).param("_csrf", token)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+
+            var signedIn = mvc.perform(post("/login").session(session).param("_csrf", token)
+                            .param("username", "pilot-owner").param("password", password))
+                    .andExpect(status().isFound()).andReturn();
+            var ownerSession = (MockHttpSession) signedIn.getRequest().getSession(false);
+            mvc.perform(get("/").session(ownerSession)).andExpect(status().isFound());
+            var owner = mvc.perform(get("/investments/2027-03").session(ownerSession))
+                    .andExpect(status().isOk()).andReturn();
+            Document investments = Jsoup.parse(owner.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(investments.text()).contains("Private pilot account").doesNotContain("Guest write", "Брокерский счёт");
+            mvc.perform(post("/demo").session(ownerSession).param("_csrf", csrf(investments)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
     void directMonthRequestsUseOnlyTheAuthenticatedOwner() throws Exception {
         try (var app = start()) {
             var guest = new Browser(app);
@@ -2826,8 +2995,8 @@ class MarchBudgetTest {
                 "--spring.main.banner-mode=off", "--logging.level.root=WARN");
     }
 
-    private ConfigurableApplicationContext startPilot(String password) {
-        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password);
+    private ConfigurableApplicationContext startPilot(String password, String... options) {
+        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password, options);
     }
 
     private SpringApplicationBuilder mockPilot() {

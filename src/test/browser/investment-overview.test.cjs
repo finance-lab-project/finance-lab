@@ -3,6 +3,19 @@ const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const { demoPage, signIn } = require('./fixture.cjs');
 
+async function signInNewOwner(page) {
+    const username = 'overview-' + randomUUID();
+    const password = randomUUID();
+    await page.goto('/register');
+    const form = page.locator('main form');
+    await form.locator('#username').fill(username);
+    await form.locator('#password').fill(password);
+    await form.locator('[name="privacyNotice"]').check();
+    await form.locator('button[type="submit"]').click();
+    await page.locator('#recovery-code').waitFor();
+    await signIn(page, username, password);
+}
+
 async function createAccount(page) {
     const accountName = 'Synthetic overview ' + randomUUID();
     const create = page.locator('#add-investment-account');
@@ -28,8 +41,7 @@ async function addTransaction(page, type, fields) {
 
 test('ledger portfolio shows dated value, cash, flows, payouts and account drill-down', async t => {
     const page = await demoPage(t, true);
-    // Isolate portfolio totals from other suites' November trades in owner-a.
-    await signIn(page, 'owner-b');
+    await signInNewOwner(page);
 
     // November is the synthetic quote month.
     const overviewPath = '/investments/2026-11';
@@ -100,9 +112,8 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
 
 test('portfolio combines two accounts and drill-down scopes totals and transactions', async t => {
     const page = await demoPage(t);
-    await signIn(page);
+    await signInNewOwner(page);
 
-    // Use a month before the November browser fixtures so their entries cannot affect this snapshot.
     const overviewPath = '/investments/2026-10';
     await page.goto(overviewPath);
     const firstAccount = await createAccount(page);
