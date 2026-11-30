@@ -99,8 +99,9 @@ test('registration, owner-scoped edits and single-use recovery', async t => {
         form: { _csrf: csrf, username: usernameA, password: initialPassword },
     });
     assert.match(await unacknowledged.text(), /Подтвердите ознакомление/u);
+    const currentNotice = await registration.locator('[name="privacyNotice"]').inputValue();
     const noCsrf = await recovery.request.post('/register', {
-        form: { username: usernameA, password: initialPassword, privacyNotice: '2026-11-28' },
+        form: { username: usernameA, password: initialPassword, privacyNotice: currentNotice },
     });
     assert.equal(noCsrf.status(), 403);
 

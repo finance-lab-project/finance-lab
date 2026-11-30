@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 class RegisteredAccounts {
-    static final String PRIVACY_NOTICE = "2026-11-28";
+    static final String PRIVACY_NOTICE = "2026-11-30";
     private final JdbcClient jdbc;
     private final SecureRandom random = new SecureRandom();
     private final PasswordEncoder passwords =
