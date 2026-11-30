@@ -2,7 +2,6 @@ package org.financelab.budget;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.security.Principal;
 import java.time.YearMonth;
 import java.util.HashMap;
@@ -151,8 +150,9 @@ class InvestmentController {
         model.addAttribute("marketPortfolioValue", sumComplete(values.values().stream().map(item -> item.market().total()).toList()));
         model.addAttribute("previousValue", previous);
         model.addAttribute("valueChange", value != null && previous != null ? value.subtract(previous) : null);
+        model.addAttribute("missingIncomeRate", accounts.stream().anyMatch(AccountMonth::missingIncomeRate));
         model.addAttribute("portfolioIncome", !accounts.isEmpty() && accounts.stream().allMatch(account -> account.income() != null)
-                ? accounts.stream().map(AccountMonth::income).reduce(BigInteger.ZERO, BigInteger::add) : null);
+                ? accounts.stream().map(AccountMonth::income).reduce(BigDecimal.ZERO, BigDecimal::add) : null);
         var contributions = budget.savedFigures(owner, month)
                 .filter(MonthBudget.Figures::contributionsRecorded)
                 .map(MonthBudget.Figures::contributions);

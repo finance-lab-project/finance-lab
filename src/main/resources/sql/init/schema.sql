@@ -254,6 +254,14 @@ CREATE TABLE IF NOT EXISTS investment_stock_refresh (
     failed INTEGER NOT NULL CHECK (failed IN (0, 1))
 );
 
+CREATE TABLE IF NOT EXISTS investment_closing_date (
+    account_id INTEGER NOT NULL,
+    period TEXT NOT NULL,
+    valuation_date TEXT NOT NULL,
+    PRIMARY KEY (account_id, period),
+    FOREIGN KEY (account_id, period) REFERENCES investment_month(account_id, period) ON DELETE CASCADE
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS investment_closing_fx (
     account_id INTEGER NOT NULL REFERENCES investment_account(id),
     period TEXT NOT NULL,
@@ -264,6 +272,15 @@ CREATE TABLE IF NOT EXISTS investment_closing_fx (
     effective_date TEXT,
     source TEXT,
     PRIMARY KEY (account_id, period, currency)
+);
+
+CREATE TABLE IF NOT EXISTS registered_account (
+    owner TEXT PRIMARY KEY NOT NULL,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    recovery_hash TEXT NOT NULL UNIQUE,
+    session_version INTEGER NOT NULL DEFAULT 0,
+    privacy_notice TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS budget_actual_fx (

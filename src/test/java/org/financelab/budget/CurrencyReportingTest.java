@@ -165,6 +165,81 @@ class CurrencyReportingTest {
     }
 
     @Test
+    void rubleOnlyClosingKeepsItsSavedDayAfterReopenWhileTheLedgerUsesMonthEnd() throws Exception {
+        var november = YearMonth.of(2026, 11);
+        var midmonth = new BudgetPeriod(november.toString()) {
+            @Override LocalDate todayInMoscow() { return november.atDay(15); }
+        };
+        long account;
+        String report = "/investments/2026-11";
+        try (var app = start(null, midmonth)) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            store.addAccount("owner-a", "RUB snapshot");
+            account = store.read("owner-a", november).getLast().id();
+            String path = report + "/accounts/" + account;
+            mvc.perform(post(path).principal(() -> "owner-a").param("closingValue", "8000").param("creditedIncome", "0"))
+                    .andExpect(status().isFound());
+            mvc.perform(post(path + "/ledger").principal(() -> "owner-a").param("date", "2026-11-27")
+                    .param("type", "TRANSFER_IN").param("currency", "RUB").param("amount", "200")).andExpect(status().isFound());
+            mvc.perform(post(path + "/ledger").principal(() -> "owner-a").param("date", "2026-11-28")
+                    .param("type", "BUY").param("currency", "RUB").param("instrument", "XX0000000017")
+                    .param("units", "2").param("unitPrice", "100")).andExpect(status().isFound());
+            app.getBean(FireStore.class).saveAccounts("owner-a", List.of(account));
+        }
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            for (String path : List.of(report, "/fire")) {
+                var values = page(mvc, path).expectFirst(path.equals("/fire") ? ".account-valuations"
+                        : "#account-" + account + " .account-valuations");
+                assertThat(values.select("dt").eachText()).containsExactly("Остаток на конец месяца · 2026-11-15",
+                        "Рыночная стоимость по операциям · 2026-11-30");
+                assertThat(values.expectFirst("[data-closing-rub]").text()).isEqualTo("8 000 ₽");
+                assertThat(values.expectFirst("[data-market-rub]").text()).isEqualTo("240 ₽");
+            }
+        }
+    }
+
+    @Test
+    void creditedPayoutsUseBookedRatesAndStayIncompleteUntilAMissingRateOrMonthlySnapshotIsRecorded() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            store.addAccount("owner-a", "Mixed payout account");
+            long id = store.read("owner-a", YearMonth.of(2026, 10)).getLast().id();
+            String report = "/investments/2026-10";
+            String account = report + "/accounts/" + id;
+            String ledger = account + "/ledger";
+            app.getBean(FireStore.class).saveAccounts("owner-a", List.of(id));
+            mvc.perform(post(ledger).principal(() -> "owner-a").param("date", "2026-10-20")
+                    .param("type", "COUPON").param("amount", "10").param("currency", "USD").param("exchangeRate", "90"))
+                    .andExpect(status().isFound());
+            assertPayoutReports(mvc, report, "900 ₽");
+            mvc.perform(post(ledger).principal(() -> "owner-a").param("date", "2026-10-21")
+                    .param("type", "INTEREST").param("amount", "50.25").param("currency", "RUB")).andExpect(status().isFound());
+            assertPayoutReports(mvc, report, "950,25 ₽");
+            mvc.perform(post(ledger).principal(() -> "owner-a").param("date", "2026-10-22")
+                    .param("type", "DIVIDEND").param("amount", "2").param("currency", "EUR")).andExpect(status().isFound());
+            assertPayoutReports(mvc, report, "Неполный итог в ₽ · нет сохранённого курса");
+            var euro = app.getBean(InvestmentLedger.class).read("owner-a", id).getFirst();
+            mvc.perform(post(ledger + "/" + euro.id()).principal(() -> "owner-a").param("date", "2026-10-22")
+                    .param("type", "DIVIDEND").param("amount", "2").param("currency", "EUR").param("exchangeRate", "100"))
+                    .andExpect(status().isFound());
+            assertPayoutReports(mvc, report, "1 150,25 ₽");
+            assertThat(page(mvc, "/fire").select("#income-average")).isEmpty();
+            mvc.perform(post(account).principal(() -> "owner-a").param("closingValue", "5000").param("creditedIncome", "1200"))
+                    .andExpect(status().isFound());
+            assertPayoutReports(mvc, report, "1 200 ₽");
+            assertThat(page(mvc, "/fire").expectFirst("#income-average").text()).isEqualTo("1 200 ₽");
+        }
+    }
+
+    private static void assertPayoutReports(MockMvc mvc, String report, String expected) throws Exception {
+        assertThat(page(mvc, report).expectFirst("#portfolio-income").text()).isEqualTo(expected);
+        assertThat(page(mvc, "/fire").expectFirst("#income-total").text()).isEqualTo(expected);
+    }
+
+    @Test
     void stockSourceKeepsItsPartialSnapshotWhenAPreviouslyDatedQuoteDisappears() throws Exception {
         var first = Clock.fixed(Instant.parse("2026-11-28T20:59:00Z"), ZoneOffset.UTC);
         var next = Clock.fixed(Instant.parse("2026-11-29T20:59:00Z"), ZoneOffset.UTC);
@@ -418,8 +493,16 @@ class CurrencyReportingTest {
     }
 
     private GenericWebApplicationContext start(MoexQuotes provider) {
+        return start(provider, null);
+    }
+
+    private GenericWebApplicationContext start(MoexQuotes provider, BudgetPeriod period) {
         var builder = new SpringApplicationBuilder(FinanceLabApplication.class).profiles("fixture")
                 .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()));
+        if (period != null) {
+            builder.initializers(context -> ((GenericWebApplicationContext) context).registerBean(
+                    "testPeriod", BudgetPeriod.class, () -> period, definition -> definition.setPrimary(true)));
+        }
         if (provider != null) {
             builder.initializers(context -> ((GenericWebApplicationContext) context).registerBean(
                     "testMoex", MoexQuotes.class, () -> provider, definition -> definition.setPrimary(true)));

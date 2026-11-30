@@ -62,8 +62,8 @@
                     <time th:attr="datetime=${incomeLast}" th:text="${incomeLastTitle}"></time>
                 </p>
                 <dl class="summary monthly-figures">
-                    <div th:if="${incomeTotal != null}"><dt>Зачислено по сохранённым данным</dt>
-                        <dd id="income-total" th:text="${@rubles.display(incomeTotal)}"></dd></div>
+                    <div th:if="${incomeTotal != null or missingIncomeRate == true}"><dt>Зачислено по сохранённым данным</dt>
+                        <dd id="income-total" th:text="${missingIncomeRate == true ? 'Неполный итог в ₽ · нет сохранённого курса' : @rubles.display(incomeTotal)}"></dd></div>
                     <div th:if="${incomeAverage != null}"><dt>В среднем в месяц<br><span th:text="${incomeDuration}"></span></dt>
                         <dd id="income-average" th:text="${@rubles.display(incomeAverage)}"></dd></div>
                     <div><dt>Цель по доходу в месяц</dt>

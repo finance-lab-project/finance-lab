@@ -71,8 +71,10 @@ class CurrencyBalances {
         var parts = jdbc.sql("SELECT * FROM investment_closing_fx WHERE account_id = ? AND period = ? ORDER BY currency")
                 .params(account, month.toString()).query((rs, index) -> new DatedPart(
                         LocalDate.parse(rs.getString("valuation_date")), part(rs))).list();
-        return new ClosingSnapshot(parts.isEmpty() ? valuationDate(month) : parts.getFirst().date(),
-                parts.stream().map(DatedPart::part).toList());
+        var date = jdbc.sql("SELECT valuation_date FROM investment_closing_date WHERE account_id = ? AND period = ?")
+                .params(account, month.toString()).query(String.class).optional().map(LocalDate::parse)
+                .orElseGet(() -> parts.isEmpty() ? valuationDate(month) : parts.getFirst().date());
+        return new ClosingSnapshot(date, parts.stream().map(DatedPart::part).toList());
     }
 
     LocalDate closingDate(YearMonth month, ClosingSnapshot saved) {
@@ -172,6 +174,10 @@ class CurrencyBalances {
     }
 
     void saveClosing(long account, YearMonth month, LocalDate date, List<ExchangeRates.Part> parts) {
+        jdbc.sql("""
+                INSERT INTO investment_closing_date (account_id, period, valuation_date) VALUES (?, ?, ?)
+                ON CONFLICT (account_id, period) DO UPDATE SET valuation_date = excluded.valuation_date
+                """).params(account, month.toString(), date.toString()).update();
         jdbc.sql("DELETE FROM investment_closing_fx WHERE account_id = ? AND period = ?")
                 .params(account, month.toString()).update();
         for (var part : parts) {

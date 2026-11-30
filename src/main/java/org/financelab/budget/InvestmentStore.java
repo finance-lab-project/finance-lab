@@ -1,6 +1,6 @@
 package org.financelab.budget;
 
-import java.math.BigInteger;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -29,7 +29,10 @@ class InvestmentStore {
 
     record Figures(long closingValue, long creditedIncome) {}
     record AccountMonth(long id, String name, AccountKind kind, @Nullable Figures figures, @Nullable Long previousValue,
-                        @Nullable Long value, @Nullable BigInteger income, @Nullable String openingDate) {}
+                        @Nullable Long value, @Nullable InvestmentLedger.Payout payout, @Nullable String openingDate) {
+        public BigDecimal income() { return payout == null ? null : payout.rubles(); }
+        public boolean missingIncomeRate() { return payout != null && income() == null; }
+    }
 
     private final JdbcClient jdbc;
     private final CurrencyBalances currencies;
@@ -61,7 +64,7 @@ class InvestmentStore {
                         rs.getObject("previous_value") == null ? null : rs.getLong("previous_value"),
                         rs.getObject("account_value") == null ? null : rs.getLong("account_value"),
                         rs.getString("period") == null ? income.get(new InvestmentLedger.IncomeKey(rs.getLong("id"), month))
-                                : BigInteger.valueOf(rs.getLong("credited_income")), rs.getString("opening_date")))
+                                : new InvestmentLedger.Payout(BigDecimal.valueOf(rs.getLong("credited_income"))), rs.getString("opening_date")))
                 .list();
     }
 
@@ -87,18 +90,21 @@ class InvestmentStore {
     @Transactional
     boolean saveMonth(String owner, long accountId, YearMonth month, Figures figures,
                       LocalDate valuationDate, List<ExchangeRates.Part> parts) {
-        if (!saveMonth(owner, accountId, month, figures)) return false;
-        currencies.saveClosing(accountId, month, valuationDate, parts);
-        return true;
-    }
-
-    boolean saveMonth(String owner, long accountId, YearMonth month, Figures figures) {
-        return jdbc.sql("""
+        int updated = jdbc.sql("""
                 INSERT INTO investment_month (account_id, period, closing_value, credited_income)
                 SELECT id, ?, ?, ? FROM investment_account WHERE owner = ? AND id = ?
                 ON CONFLICT (account_id, period) DO UPDATE SET
                     closing_value = excluded.closing_value, credited_income = excluded.credited_income
                 """).params(month.toString(), figures.closingValue(), figures.creditedIncome(), owner, accountId)
-                .update() == 1;
+                .update();
+        if (updated == 0) return false;
+        currencies.saveClosing(accountId, month, valuationDate, parts);
+        return true;
+    }
+
+    @Transactional
+    boolean saveMonth(String owner, long accountId, YearMonth month, Figures figures) {
+        var saved = currencies.closing(accountId, month);
+        return saveMonth(owner, accountId, month, figures, currencies.closingDate(month, saved), saved.parts());
     }
 }
