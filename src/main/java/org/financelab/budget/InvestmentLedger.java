@@ -183,7 +183,10 @@ class InvestmentLedger {
 
     OverviewHistory overviewHistory(String owner, Long accountId, LocalDate date) {
         var statement = jdbc.sql("""
-                SELECT t.*, o.position_date, o.value AS opening_value
+                SELECT t.*, o.position_date, o.value AS opening_value,
+                       o.account_id IS NULL AND EXISTS (
+                           SELECT 1 FROM investment_month m WHERE m.account_id = a.id
+                       ) AS missing_opening
                   FROM investment_account a
                   LEFT JOIN investment_opening o ON o.account_id = a.id AND o.position_date <= :date
                   LEFT JOIN investment_transaction t ON t.account_id = a.id AND t.operation_date <= :date
@@ -198,6 +201,7 @@ class InvestmentLedger {
             LocalDate latestOpening = null;
             boolean unknownComposition = false;
             while (rs.next()) {
+                unknownComposition |= rs.getBoolean("missing_opening");
                 if (rs.getString("position_date") != null) {
                     var opening = LocalDate.parse(rs.getString("position_date"));
                     if (latestOpening == null || opening.isAfter(latestOpening)) latestOpening = opening;
