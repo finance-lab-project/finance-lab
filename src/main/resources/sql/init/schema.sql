@@ -239,3 +239,15 @@ CREATE TABLE IF NOT EXISTS fx_refresh (
     effective_date TEXT NOT NULL REFERENCES fx_publication(effective_date),
     refreshed_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS budget_actual_fx (
+    owner TEXT NOT NULL,
+    period TEXT NOT NULL,
+    field TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    rate TEXT,
+    effective_date TEXT,
+    source TEXT,
+    PRIMARY KEY (owner, period, field, currency)
+);

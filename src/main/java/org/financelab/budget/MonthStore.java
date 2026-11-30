@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
@@ -127,8 +128,11 @@ class MonthStore {
     private final String readHistorySql;
     private final String replaceMonthSql;
 
-    MonthStore(JdbcClient jdbc, PlanStore plans, BudgetPeriod period) throws IOException {
+    private final CurrencyBalances currencies;
+
+    MonthStore(JdbcClient jdbc, PlanStore plans, BudgetPeriod period, CurrencyBalances currencies) throws IOException {
         this.plans = plans;
+        this.currencies = currencies;
         this.period = period;
         this.jdbc = jdbc;
         var categoryPlanPeriods = new ClassPathResource("sql/queries/category-plan-periods.sql")
@@ -301,10 +305,18 @@ class MonthStore {
     @Transactional
     public boolean replace(String owner, YearMonth month, MonthBudget saved, long revision, MonthActuals actuals,
                            LocalDate correction) {
-        var figures = submittedFigures(actuals.income(), actuals.contributions(), revision);
-        boolean changed = !figures.equals(saved.figures())
+        return replace(owner, month, saved, revision, actuals, correction, currencies.budget(owner, month));
+    }
+
+    @Transactional
+    public boolean replace(String owner, YearMonth month, MonthBudget saved, long revision, MonthActuals actuals,
+                           LocalDate correction, Map<String, List<ExchangeRates.Part>> foreign) {
+        boolean currencyChanged = !foreign.equals(currencies.budget(owner, month));
+        var figures = submittedFigures(recordedBase(actuals.income(), foreign, "income"),
+                recordedBase(actuals.contributions(), foreign, "contributions"), revision);
+        boolean changed = currencyChanged || !figures.equals(saved.figures())
                 || saved.categories().stream().anyMatch(row -> {
-                    Long actual = actuals.spending().get(row.code());
+                    Long actual = recordedBase(actuals.spending().get(row.code()), foreign, "amount-" + row.code());
                     return actual != null && (!row.actualRecorded() || row.actual() != actual);
                 });
         if (!claim(owner, month, month, revision, saved.planRevision(), figures, changed ? revision + 1 : revision)) {
@@ -314,12 +326,13 @@ class MonthStore {
         BigInteger change = net(figures.income(), figures.contributions())
                 .subtract(net(saved.figures().income(), saved.figures().contributions()));
         for (var row : saved.categories()) {
-            Long actual = actuals.spending().get(row.code());
+            Long actual = recordedBase(actuals.spending().get(row.code()), foreign, "amount-" + row.code());
             if (actual == null && !row.actualRecorded()) continue;
             change = change.add(net(row.actual(), actual == null ? 0 : actual));
             saveCategory(owner, month, row.code(), row.plan(), actual == null ? 0 : actual, false,
                     actual == null ? 0 : 1);
         }
+        if (currencyChanged) currencies.saveBudget(owner, month, foreign);
         trackMovement(owner, month, correction, change);
         if (changed) refreshPlan(owner, month, period.current());
         return true;
@@ -328,9 +341,18 @@ class MonthStore {
     @Transactional
     public boolean replaceHistory(String owner, YearMonth month, History saved, Long income, Long contributions,
                                   List<HistoricalEdit> categories, LocalDate correction) {
+        return replaceHistory(owner, month, saved, income, contributions, categories, correction,
+                currencies.budget(owner, month));
+    }
+
+    @Transactional
+    public boolean replaceHistory(String owner, YearMonth month, History saved, Long income, Long contributions,
+                                  List<HistoricalEdit> categories, LocalDate correction,
+                                  Map<String, List<ExchangeRates.Part>> foreign) {
         YearMonth current = period.currentInMoscow();
         long revision = saved.figures().revision();
-        var figures = submittedFigures(income, contributions, revision);
+        var figures = submittedFigures(recordedBase(income, foreign, "income"),
+                recordedBase(contributions, foreign, "contributions"), revision);
         if (!month.isBefore(current) || !claim(owner, month, current, revision, saved.planRevision(), figures, revision + 1)) {
             return false;
         }
@@ -343,9 +365,14 @@ class MonthStore {
                 .reduce(BigInteger.ZERO, BigInteger::add));
         change = change.subtract(categories.stream().map(row -> BigInteger.valueOf(row.actual()))
                 .reduce(BigInteger.ZERO, BigInteger::add));
+        currencies.saveBudget(owner, month, foreign);
         trackMovement(owner, month, correction, change);
         refreshPlan(owner, month, current);
         return true;
+    }
+
+    private static Long recordedBase(Long amount, Map<String, List<ExchangeRates.Part>> additions, String key) {
+        return amount == null && additions.containsKey(key) ? Long.valueOf(0) : amount;
     }
 
     private static MonthBudget.Figures submittedFigures(Long income, Long contributions, long revision) {

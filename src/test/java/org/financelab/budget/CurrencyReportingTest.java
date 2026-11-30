@@ -19,6 +19,27 @@ class CurrencyReportingTest {
     @TempDir Path directory;
 
     @Test
+    void budgetsConsolidateByMonthAndYearAndRetainOriginalsWhenRatesAreMissing() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            for (String month : new String[]{"2026-11", "2026-10"}) {
+                mvc.perform(post("/months/" + month).principal(() -> "owner-a")
+                        .param("revision", "0").param("planRevision", "0")
+                        .param("income", "0").param("contributions", "0")
+                        .param("income-USD", "100").param("income-EUR", "50"))
+                        .andExpect(status().isFound());
+                var page = Jsoup.parse(mvc.perform(get("/months/" + month).principal(() -> "owner-a"))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+                assertThat(page.expectFirst("#actual-income").text()).contains("100 USD", "50 EUR",
+                        month.endsWith("11") ? "14 000 ₽" : "Неполный итог в ₽");
+            }
+            var annual = Jsoup.parse(mvc.perform(get("/years/2026").principal(() -> "owner-a"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(annual.expectFirst("#year-income").text()).contains("Неполный итог в ₽", "200 USD", "100 EUR");
+        }
+    }
+
+    @Test
     void fxRefreshPageKeepsTheDisplayedRateAndSuccessTimeAfterAnUnsuccessfulAttempt() throws Exception {
         try (var app = start()) {
             var mvc = MockMvcBuilders.webAppContextSetup(app).build();
