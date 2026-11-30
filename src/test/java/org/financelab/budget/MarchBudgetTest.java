@@ -297,7 +297,7 @@ class MarchBudgetTest {
             var publicPolicy = browser.get("/privacy");
             assertThat(publicPolicy.status()).isEqualTo(200);
             assertThat(publicPolicy.html().select("main h2").eachText()).containsExactly(
-                    "Вход и сессия", "Данные бюджета", "Журналы приложения", "Аналитика");
+                    "Регистрация, вход и восстановление доступа", "Данные бюджета", "Журналы приложения", "Аналитика");
             assertThat(publicPolicy.html().select("form, script")).isEmpty();
             assertThat(publicPolicy.html().selectFirst("main").text()).contains(
                     "Yandex Cloud Object Storage",
@@ -310,6 +310,14 @@ class MarchBudgetTest {
             assertThat(login.status()).isEqualTo(200);
             assertThat(login.html().select("main p:has(a[href=/privacy]) + form[action=/login]")).hasSize(1);
             assertThat(login.html().select("footer a[href=/privacy]")).hasSize(1);
+            assertThat(login.html().select("a[href=/register]")).isEmpty();
+            assertThat(browser.get("/register").status()).isEqualTo(404);
+            String blockedUsername = "synthetic-disabled-registration";
+            var registration = browser.post("/register", Map.of(
+                    "username", blockedUsername, "password", "synthetic-registration-password",
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(login.html())));
+            assertThat(registration.status()).isEqualTo(404);
+            assertThat(app.getBean(RegisteredAccounts.class).find(blockedUsername)).isEmpty();
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
 
             browser.login("pilot-owner", password);
@@ -405,6 +413,55 @@ class MarchBudgetTest {
             assertThat(browser.get(MARCH).status()).isEqualTo(302);
             browser.login(login, replacement);
             assertThat(browser.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+        }
+    }
+
+    @Test
+    void registrationCoexistsWithAnExistingPilotBudget() throws Exception {
+        String pilotUsername = "synthetic-configured-pilot";
+        String pilotPassword = "synthetic-pilot-password";
+        String pilotOption = "--budget.pilot-username=" + pilotUsername;
+        try (var app = startPilot(pilotPassword, pilotOption)) {
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.save(pilot.get(EDIT).html(), Map.of("income", "12345")).status()).isEqualTo(302);
+        }
+
+        try (var app = startPilot(pilotPassword, pilotOption, "--budget.registration-enabled=true")) {
+            var pilot = new Browser(app);
+            pilot.login(pilotUsername, pilotPassword);
+            assertThat(pilot.get(MARCH).html().expectFirst("#actual-income").text()).isEqualTo("12 345 ₽");
+
+            var newcomer = new Browser(app);
+            String password = "synthetic-registration-password";
+            var registration = newcomer.get("/register");
+            assertThat(registration.status()).isEqualTo(200);
+            var collision = newcomer.post("/register", Map.of(
+                    "username", "SYNTHETIC-CONFIGURED-PILOT", "password", password,
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(registration.html())));
+            assertThat(collision.html().expectFirst("main [role=alert]").text())
+                    .isEqualTo("Это имя пользователя недоступно.");
+            assertThat(collision.html().select("#recovery-code")).isEmpty();
+
+            String username = "synthetic-new-owner";
+            var jdbc = app.getBean(JdbcClient.class);
+            var stale = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", "superseded-notice", "_csrf", csrf(collision.html())));
+            assertThat(stale.html().expectFirst("main [role=alert]").text())
+                    .contains("Подтвердите ознакомление");
+            assertThat(jdbc.sql("SELECT COUNT(*) FROM registered_account WHERE username = ?")
+                    .param(username).query(Integer.class).single()).isZero();
+            var created = newcomer.post("/register", Map.of(
+                    "username", username, "password", password,
+                    "privacyNotice", RegisteredAccounts.PRIVACY_NOTICE, "_csrf", csrf(collision.html())));
+            assertThat(created.html().expectFirst("#recovery-code").text()).matches("[A-Za-z0-9_-]{43}");
+            assertThat(jdbc.sql("SELECT privacy_notice FROM registered_account WHERE username = ?")
+                    .param(username).query(String.class).single()).isEqualTo(RegisteredAccounts.PRIVACY_NOTICE);
+            newcomer.login(username, password);
+            Document budget = newcomer.get(MARCH).html();
+            assertThat(budget.expectFirst("#actual-income").text()).isEqualTo("0 ₽");
+            assertThat(budget.text()).contains("План пока не задан");
         }
     }
 
@@ -2826,8 +2883,8 @@ class MarchBudgetTest {
                 "--spring.main.banner-mode=off", "--logging.level.root=WARN");
     }
 
-    private ConfigurableApplicationContext startPilot(String password) {
-        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password);
+    private ConfigurableApplicationContext startPilot(String password, String... options) {
+        return startPilot(new SpringApplicationBuilder(FinanceLabApplication.class), password, options);
     }
 
     private SpringApplicationBuilder mockPilot() {
