@@ -73,6 +73,7 @@
                 <p class="notice error" id="preview-shortfall" hidden></p>
             </section>
         </form>
+        <dialog th:replace="~{period-dialog :: unsaved}"></dialog>
         <template id="category-template">
             <fieldset class="plan-row">
                 <legend th:text="#{ui.category}">Категория</legend>

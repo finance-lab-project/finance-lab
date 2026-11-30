@@ -8,6 +8,7 @@ const queue = [];
 const rubles = new Intl.NumberFormat("ru-RU");
 let view = JSON.parse(form.dataset.initial);
 let draft = view.draft;
+const savedDraft = JSON.stringify(draft);
 let validation = view.error;
 let running;
 let timer;
@@ -180,8 +181,7 @@ form.addEventListener("input", event => {
     }
 });
 
-form.addEventListener("submit", async event => {
-    event.preventDefault();
+async function savePlan(onSaved) {
     if (blocked) return;
     blocked = true;
     form.inert = true;
@@ -189,7 +189,7 @@ form.addEventListener("submit", async event => {
         if (!await flush()) return;
         const response = await post(form.action, {period: form.dataset.period, revision: form.dataset.revision, draft});
         if (response.status === 204) {
-            window.location.assign(form.dataset.month);
+            onSaved();
             return;
         }
         showError((await response.json()).error);
@@ -199,4 +199,29 @@ form.addEventListener("submit", async event => {
         form.inert = false;
         blocked = false;
     }
+}
+
+form.addEventListener("submit", event => {
+    event.preventDefault();
+    savePlan(() => window.location.assign(form.dataset.month));
+});
+
+const languagePicker = document.querySelector(".language-picker");
+const dialog = document.querySelector("#unsaved-dialog");
+languagePicker.addEventListener("submit", event => {
+    if (blocked) {
+        event.preventDefault();
+        return;
+    }
+    if (!running && !queue.length && JSON.stringify(draft) === savedDraft) return;
+    event.preventDefault();
+    dialog.returnValue = "stay";
+    dialog.showModal();
+});
+dialog.addEventListener("click", event => {
+    if (event.target === dialog) dialog.close("stay");
+});
+dialog.addEventListener("close", () => {
+    if (dialog.returnValue === "discard") languagePicker.submit();
+    if (dialog.returnValue === "save" && form.reportValidity()) savePlan(() => languagePicker.submit());
 });

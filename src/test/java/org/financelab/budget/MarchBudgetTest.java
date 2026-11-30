@@ -202,8 +202,8 @@ class MarchBudgetTest {
                 assertThat(visitor.measure("GET", screen.getValue(), 200, null).error())
                         .as("Warm-up GET %s (expected HTTP 200)", screen.getKey()).isFalse();
             }
-            assertThat(probe.measure("HEAD", "/", 302, "/login").error())
-                    .as("Warm-up HEAD / (expected HTTP 302)").isFalse();
+            assertThat(probe.measure("HEAD", "/", 200, null).error())
+                    .as("Warm-up HEAD / (expected HTTP 200)").isFalse();
 
             Map<String, List<RequestSample>> samples = new LinkedHashMap<>();
             screens.keySet().forEach(route -> samples.put("GET " + route, new ArrayList<>()));
@@ -227,7 +227,7 @@ class MarchBudgetTest {
                 if (complete) {
                     completedJourneys++;
                 }
-                samples.get(probeRoute).add(probe.measure("HEAD", "/", 302, "/login"));
+                samples.get(probeRoute).add(probe.measure("HEAD", "/", 200, null));
                 maxSampledHeap = Math.max(maxSampledHeap, memory.getHeapMemoryUsage().getUsed());
             }
             Instant end = Instant.now();
@@ -272,9 +272,9 @@ class MarchBudgetTest {
     void classifiesUnexpectedStatusesAndRedirectDestinationsAsErrors() throws Exception {
         try (var app = start()) {
             var client = new Browser(app);
-            assertThat(client.measure("HEAD", "/", 200, null).error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/fire").error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/login").error()).isFalse();
+            assertThat(client.measure("HEAD", MARCH, 200, null).error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/fire").error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/login").error()).isFalse();
         }
     }
 
@@ -395,6 +395,8 @@ class MarchBudgetTest {
                     .andExpect(status().isOk()).andReturn());
             assertThat(englishLogin.expectFirst("html").attr("lang")).isEqualTo("en");
             assertThat(englishLogin.text()).contains("Sign in to your budget", "Incorrect username or password.");
+            assertThat(englishLogin.expectFirst("main a[href=/privacy]").text()).isEqualTo("Privacy policy (Russian)");
+            assertThat(englishLogin.expectFirst("footer a[href=/privacy]").text()).isEqualTo("Privacy policy (Russian)");
 
             var owner = languageTestLogin(mvc, "owner-a");
             Document editor = page(mvc.perform(get(EDIT).session(owner)).andExpect(status().isOk()).andReturn());
@@ -439,6 +441,30 @@ class MarchBudgetTest {
             Document restored = page(mvc.perform(get(EDIT).session(returningOwner)).andExpect(status().isOk()).andReturn());
             assertThat(restored.expectFirst("h1").text()).isEqualTo("Март 2027");
             assertThat(restored.expectFirst("#actual-income").wholeText()).isEqualTo(amount);
+        }
+    }
+
+    @Test
+    void languageSwitchReturnsToSupportedScreens() throws Exception {
+        try (var app = startCashTest("2027-03")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                    .addFilters(app.getBean("springSecurityFilterChain", Filter.class)).build();
+            var login = mvc.perform(get("/login")).andExpect(status().isOk()).andReturn();
+            var session = (MockHttpSession) login.getRequest().getSession(false);
+            String token = csrf(page(login));
+            for (var route : Map.of(
+                    "/", "/",
+                    EDIT, EDIT,
+                    "/investments?month=3&year=2027", "/investments?month=3&year=2027",
+                    "/investments/2027-03/accounts/2/ledger", "/investments/2027-03/accounts/2/ledger",
+                    "/settings?tab=archive", "/settings",
+                    "/archived", "/",
+                    "/months/spring", "/").entrySet()) {
+                var result = mvc.perform(post("/language").session(session).param("_csrf", token)
+                                .param("language", "en").param("screen", route.getKey()))
+                        .andExpect(status().isSeeOther()).andReturn();
+                assertThat(result.getResponse().getHeader("Location")).as(route.getKey()).isEqualTo(route.getValue());
+            }
         }
     }
 
@@ -2476,6 +2502,71 @@ class MarchBudgetTest {
     }
 
     @Test
+    void guestsExploreOnlyTheReadOnlySyntheticDemo() throws Exception {
+        String password = "synthetic-pilot-password";
+        try (var app = new SpringApplicationBuilder(FinanceLabApplication.class)
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()))
+                .run("--budget.current-month=2027-03",
+                        "--spring.datasource.url=jdbc:sqlite:" + directory.resolve("guest-test.sqlite"),
+                        "--budget.pilot-password-hash=" + new BCryptPasswordEncoder().encode(password),
+                        "--spring.main.banner-mode=off", "--logging.level.root=WARN")) {
+            app.getBean(InvestmentStore.class).addAccount(PilotIdentity.ID, "Private pilot account");
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                    .addFilters(app.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class)).build();
+            var landing = mvc.perform(get("/")).andExpect(status().isOk()).andReturn();
+            assertThat(Jsoup.parse(landing.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                    .select("main a").eachAttr("href")).containsExactly("/demo", "/login");
+
+            var result = mvc.perform(get("/demo").param("owner", "pilot-owner").param("edit", "true"))
+                    .andExpect(status().isOk()).andReturn();
+            Document demo = Jsoup.parse(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(demo.select("main nav a").eachAttr("href")).containsExactly("#budget", "#investments-demo", "#fire");
+            assertThat(demo.select("#budget td").text().replace('\u00a0', ' ')).contains("16 500 ₽");
+            assertThat(demo.select("#investments-demo th[scope=row]").eachText())
+                    .containsExactly("Брокерский счёт", "Вклад");
+            assertThat(demo.select("#fire dd").eachText()).contains("20%");
+            assertThat(demo.select("main form, main input")).isEmpty();
+            assertThat(demo.select("form").eachAttr("action")).containsExactly("/language");
+            assertThat(demo.text()).doesNotContain("Private pilot account");
+
+            assertThat(switchLanguage(mvc, result, "en").getHeader("Location")).isEqualTo("/demo");
+            var english = new Cookie("budget-language", "en");
+            Document englishLanding = page(mvc.perform(get("/").cookie(english)).andExpect(status().isOk()).andReturn());
+            assertThat(englishLanding.expectFirst("a[href=/demo]").text()).isEqualTo("Open demo");
+            Document englishDemo = page(mvc.perform(get("/demo").cookie(english)).andExpect(status().isOk()).andReturn());
+            assertThat(englishDemo.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(englishDemo.expectFirst("h1").text()).isEqualTo("Finance Lab demo");
+            assertThat(englishDemo.select("#investments-demo th[scope=row]").eachText()).containsExactly("Brokerage account", "Deposit");
+            assertThat(englishDemo.select("#budget td").eachText()).isEqualTo(demo.select("#budget td").eachText());
+
+            for (String path : List.of(MARCH, "/investments/2027-03", "/fire", "/settings", "/history", "/years/2027")) {
+                mvc.perform(get(path)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+            }
+            var login = mvc.perform(get("/login")).andExpect(status().isOk()).andReturn();
+            var session = (MockHttpSession) login.getRequest().getSession(false);
+            String token = csrf(Jsoup.parse(login.getResponse().getContentAsString(StandardCharsets.UTF_8)));
+            mvc.perform(post("/investments/2027-03/accounts").session(session)
+                    .param("_csrf", token).param("name", "Guest write")).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+            mvc.perform(post("/demo").session(session).param("_csrf", token)).andExpect(status().isFound())
+                    .andExpect(r -> assertThat(java.net.URI.create(r.getResponse().getRedirectedUrl()).getPath()).isEqualTo("/login"));
+
+            var signedIn = mvc.perform(post("/login").session(session).param("_csrf", token)
+                            .param("username", "pilot-owner").param("password", password))
+                    .andExpect(status().isFound()).andReturn();
+            var ownerSession = (MockHttpSession) signedIn.getRequest().getSession(false);
+            mvc.perform(get("/").session(ownerSession)).andExpect(status().isFound());
+            var owner = mvc.perform(get("/investments/2027-03").session(ownerSession))
+                    .andExpect(status().isOk()).andReturn();
+            Document investments = Jsoup.parse(owner.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(investments.text()).contains("Private pilot account").doesNotContain("Guest write", "Брокерский счёт");
+            mvc.perform(post("/demo").session(ownerSession).param("_csrf", csrf(investments)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
     void directMonthRequestsUseOnlyTheAuthenticatedOwner() throws Exception {
         try (var app = start()) {
             var guest = new Browser(app);
@@ -2572,6 +2663,19 @@ class MarchBudgetTest {
             assertThat(shortfall.select("#summary-heading + dl #actual-contributions").eachText())
                     .containsExactly("10 000 ₽");
             assertThat(shortfall.select("#plan-shortfall")).isEmpty();
+            var english = new Cookie("budget-language", "en");
+            Document englishMonth = page(mvc.perform(get(MARCH).principal(() -> "owner-a").cookie(english))
+                    .andExpect(status().isOk()).andReturn());
+            assertThat(englishMonth.expectFirst("#investment-shortfall").text())
+                    .isEqualTo("After essential expenses, the investment target is short by 15 000 ₽.");
+            var negative = new PlanDraft("65000", "amount", "40000", List.of(
+                    new PlanDraft.Row("", "Essential", "essential", "annual", "-1200")));
+            mvc.perform(post("/settings/preview").principal(() -> "owner-a").cookie(english)
+                            .contentType("application/json").content(JSON.writeValueAsString(negative)))
+                    .andExpect(status().is(422))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.error")
+                            .value("The planned amount cannot be negative."));
+
         }
     }
 

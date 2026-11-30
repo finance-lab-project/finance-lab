@@ -5,6 +5,7 @@ import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializat
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -38,8 +39,12 @@ class BudgetSecurityConfiguration {
     @Bean
     SecurityFilterChain budgetAccess(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(access -> access
-                        .requestMatchers("/budget.css", "/month.js", "/error", "/privacy", "/language").permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers("/budget.css", "/month.js", "/error", "/privacy").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/language").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/demo").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/", "/demo").permitAll()
+                        .requestMatchers("/demo", "/demo/**").denyAll()
+                        .anyRequest().hasRole("OWNER"))
                 .formLogin(login -> login.loginPage("/login")
                         .defaultSuccessUrl("/", true).permitAll())
                 .logout(logout -> logout.logoutSuccessUrl("/login"))

@@ -19,6 +19,8 @@ function initMonthForm() {
     const form = main.querySelector("#month-form, #history-form");
     const notice = main.querySelector("#unsaved");
     const yearLink = document.querySelector("[data-year-report]");
+    const languagePicker = document.querySelector(".language-picker");
+    if (languagePicker) languagePicker.onsubmit = null;
     if (!notice) {
         yearLink.onclick = null;
         return;
@@ -29,7 +31,7 @@ function initMonthForm() {
     // Thymeleaf can omit data-saved for an empty original amount.
     const fields = form.querySelectorAll(".actual-field input, [data-saved]");
     const shares = form.querySelectorAll("[data-history-share]");
-    let destination;
+    let continueNavigation;
     formatMoneyFields(form);
 
     function fieldValue(field, value = "") {
@@ -110,7 +112,7 @@ function initMonthForm() {
         }
     }
 
-    async function save(target) {
+    async function save(onSaved) {
         if (main.inert) return;
         const data = new URLSearchParams(new FormData(form));
         main.inert = true;
@@ -120,8 +122,12 @@ function initMonthForm() {
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
             const updated = page.getElementById(main.id);
             if (response.ok && updated?.querySelector("#save-success")) {
-                if (target) {
-                    window.location.assign(target);
+                if (languagePicker) {
+                    const savedScreen = new URL(form.action);
+                    languagePicker.elements.screen.value = savedScreen.pathname + savedScreen.search;
+                }
+                if (onSaved) {
+                    onSaved();
                     return;
                 }
                 history.replaceState(null, "", form.action);
@@ -151,22 +157,27 @@ function initMonthForm() {
 
     picker.addEventListener("submit", event => {
         if (event.defaultPrevented) return;
-        confirmNavigation(event, periodPickerDestination(picker));
+        const target = periodPickerDestination(picker);
+        confirmNavigation(event, () => window.location.assign(target));
     });
 
     yearLink.onclick = event => {
         if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        confirmNavigation(event, yearLink.href);
+        confirmNavigation(event, () => window.location.assign(yearLink.href));
     };
 
-    function confirmNavigation(event, target) {
+    if (languagePicker) {
+        languagePicker.onsubmit = event => confirmNavigation(event, () => languagePicker.submit());
+    }
+
+    function confirmNavigation(event, navigate) {
         if (main.inert) {
             event.preventDefault();
             return;
         }
         if (!markChanges()) return;
         event.preventDefault();
-        destination = target;
+        continueNavigation = navigate;
         dialog.returnValue = "stay";
         dialog.showModal();
     }
@@ -176,8 +187,8 @@ function initMonthForm() {
     });
     dialog.addEventListener("close", () => {
         picker.reset();
-        if (dialog.returnValue === "discard") window.location.assign(destination);
-        if (dialog.returnValue === "save") save(destination);
+        if (dialog.returnValue === "discard") continueNavigation();
+        if (dialog.returnValue === "save") save(continueNavigation);
     });
 }
 
