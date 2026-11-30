@@ -53,6 +53,7 @@ class BudgetSecurityConfiguration {
         return http.authorizeHttpRequests(access -> access
                         .requestMatchers("/budget.css", "/month.js", "/error", "/privacy", "/register", "/recover",
                                 "/favicon.svg", "/robots.txt").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/language").permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/demo").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/", "/demo").permitAll()
                         .requestMatchers("/demo", "/demo/**").denyAll()
