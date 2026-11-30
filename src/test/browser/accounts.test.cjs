@@ -355,6 +355,16 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await assertScenarioAmounts(235.41, 8.77);
     assert.equal(new URL(page.url()).search, '');
 
+    const pageErrors = [];
+    const recordPageError = error => pageErrors.push(error.message);
+    page.on('pageerror', recordPageError);
+    await form.locator('[name=nominal]').fill('1e-9999999999999999');
+    await form.locator('button[type=submit]').click();
+    await form.locator('[data-error]').waitFor({ state: 'visible' });
+    assert.equal(await form.locator('[data-results]').isVisible(), false);
+    assert.deepEqual(pageErrors, []);
+    page.off('pageerror', recordPageError);
+
     await form.locator('[name=nominal]').fill('0');
     await form.locator('[name=inflation]').fill('0');
     await form.locator('[name=contribution]').fill('0');
@@ -388,6 +398,17 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     assert.equal(await reached.innerText(), '2027-05');
     assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
             '<' + currency.format(0.01).replace(/\s/gu, ''));
+
+    await editFire(page, 160);
+    await form.locator('[name=target]').fill('2027-04');
+    await form.locator('[name=contribution]').fill('10');
+    await form.locator('[name=inflation]').fill('0');
+    await form.locator('[name=nominal]').fill('12874.6337890625');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await reached.innerText(), '2027-04');
+    await form.locator('[name=nominal]').fill('12874.6337890624' + '9'.repeat(63));
+    await form.locator('button[type=submit]').click();
+    assert.equal(await reached.innerText(), '2027-05');
 
     await editFire(page, 225);
     await form.locator('[name=target]').fill('2027-05');

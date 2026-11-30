@@ -113,3 +113,13 @@ test('distinguishes exact two-month growth from a return just below the threshol
     const below = projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) });
     assert.deepEqual([below.required > 0 && below.required < 0.01, below.reached], [true, '2027-06']);
 });
+
+test('an April balance just below the goal with a contribution first reaches it in May', () => {
+    const scenario = { ...input, start: '2027-03', target: '2027-04', goal: 160 };
+    assert.equal(projectFire({ ...scenario, nominal: '12874.6337890625' }).reached, '2027-04');
+    assert.equal(projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) }).reached, '2027-05');
+});
+
+test('an out-of-range decimal exponent is invalid', () => {
+    assert.equal(projectFire({ ...input, nominal: '1e-9999999999999999' }), null);
+});

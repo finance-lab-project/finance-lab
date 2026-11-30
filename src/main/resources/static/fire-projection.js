@@ -17,7 +17,16 @@ function annuityTerms(factor, periods) {
     return periods % 2 ? { growth: growth.times(factor), payments: payments.plus(growth) } : { growth, payments };
 }
 
-function projectFire({ capital, goal, start, target, contribution, nominal, inflation }) {
+function projectFire(inputs) {
+    try {
+        return calculateProjection(inputs);
+    } catch (error) {
+        if (error.message.startsWith('[DecimalError] Exponent out of range:')) return null;
+        throw error;
+    }
+}
+
+function calculateProjection({ capital, goal, start, target, contribution, nominal, inflation }) {
     const first = monthIndex(start);
     const months = monthIndex(target) - first;
     const validAmount = v => (typeof v === 'number' || (typeof v === 'string'
@@ -97,6 +106,12 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
         // Constant end-month flow makes the trajectory monotone. Search whole months directly.
         const last = monthIndex('9999-12') - first;
         const meetsGoal = n => {
+            if (n === 1 && principal.isPositive()) {
+                // Remove the end-of-month payment, then compare without rounding the twelfth root.
+                const threshold = targetCapital.minus(flow);
+                return !threshold.isPositive()
+                        || principal.pow(12).times(nominalBase).gte(threshold.pow(12).times(inflationBase));
+            }
             const t = terms(n);
             if (flow.isZero() && principal.isPositive()) {
                 return growthShortfall(n, t.growth).lte(0);
