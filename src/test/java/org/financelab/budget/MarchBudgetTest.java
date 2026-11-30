@@ -527,6 +527,8 @@ class MarchBudgetTest {
             accounts.register("owner-one", password).orElseThrow();
             accounts.register("owner-two", password).orElseThrow();
             var first = new Browser(app);
+            var guestPicker = first.get("/login").html().expectFirst("form.language-picker");
+            assertThat(first.postForm(guestPicker, Map.of("language", "ru", "screen", "/login")).status()).isEqualTo(303);
             first.login("OWNER-ONE", password);
             var picker = first.get("/recover").html().expectFirst("form.language-picker");
             assertThat(first.postForm(picker, Map.of("language", "en", "screen", "/recover")).status()).isEqualTo(303);
@@ -539,9 +541,12 @@ class MarchBudgetTest {
             var returning = new Browser(app);
             returning.login("owner-one", password);
             assertThat(returning.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Recover access");
-            var other = new Browser(app);
-            other.login("owner-two", password);
-            assertThat(other.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Восстановить доступ");
+            assertThat(first.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Recover access");
+            var logout = first.get(MARCH).html().expectFirst("form[action=/logout]");
+            assertThat(first.postForm(logout, Map.of()).status()).isEqualTo(302);
+            assertThat(first.get("/login").html().expectFirst("html").attr("lang")).isEqualTo("ru");
+            first.login("owner-two", password);
+            assertThat(first.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Восстановить доступ");
         }
     }
 

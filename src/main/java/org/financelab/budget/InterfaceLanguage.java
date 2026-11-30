@@ -77,18 +77,18 @@ class InterfaceLanguage {
         if (!"en".equals(language) && !"ru".equals(language)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        URI destination = screen(screen);
+        var redirect = ResponseEntity.status(HttpStatus.SEE_OTHER).location(screen(screen));
         if (owner != null) {
             jdbc.sql("""
                     INSERT INTO account_preferences (owner, language) VALUES (:owner, :language)
                     ON CONFLICT (owner) DO UPDATE SET language = excluded.language
                     """).param("owner", PilotIdentity.ownerId(owner)).param("language", language).update();
+            return redirect.build();
         }
         String cookie = ResponseCookie.from(COOKIE, language).path("/")
                 .httpOnly(true).secure(request.isSecure()).sameSite("Lax")
                 .maxAge(Duration.ofDays(365)).build().toString();
-        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(destination)
-                .header("Set-Cookie", cookie).build();
+        return redirect.header("Set-Cookie", cookie).build();
     }
 
     private static URI screen(String value) {
