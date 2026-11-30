@@ -26,6 +26,7 @@ test('dated manual entries can be reopened and edited from the investment accoun
     const form = page.locator('section[aria-labelledby="add-transaction"] form');
     const entries = page.locator('[data-entry-id]');
     assert.equal(await entries.count(), 0);
+    assert.equal(await page.locator('[data-snapshot-period]').count(), 0);
 
     await addEntry(form, 'TRANSFER_IN', { date: '2026-11-28', amount: '10000', currency: 'RUB' });
     const transfer = entries.filter({ has: page.locator('summary').filter({ hasText: 'Пополнение' }) });
@@ -150,4 +151,67 @@ test('catalogue selection persists its ISIN and manual entry works when search f
     });
     await page.locator('[data-entry-id] summary').filter({ hasText: 'MANUAL' }).waitFor();
     await summary.waitFor();
+});
+
+test('monthly snapshots and dated payouts coexist without carrying account value into cash', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+    const accountName = 'Synthetic transition ' + randomUUID();
+    const account = page.locator('.investment-account').filter({ hasText: accountName });
+    await page.goto('/investments/2026-10');
+    const create = page.locator('#add-investment-account');
+    await create.locator('[name="name"]').fill(accountName);
+    await create.locator('button[type="submit"]').click();
+    const accountId = await account.getAttribute('id');
+    const saveSnapshot = async (value, income) => {
+        await account.locator('[name="closingValue"]').fill(value);
+        await account.locator('[name="creditedIncome"]').fill(income);
+        await account.locator('button[type="submit"]').click();
+        await account.getByRole('status').waitFor();
+    };
+    await saveSnapshot('240000', '1000');
+    await page.goto('/investments/2026-12');
+    await saveSnapshot('260000', '0');
+    await page.goto('/investments/2026-11');
+    assert.equal(await account.locator('[name="closingValue"]').inputValue(), '');
+    await account.locator('[data-investment-ledger]').click();
+
+    const snapshot = page.locator('[data-snapshot-period]');
+    const amount = async selector => (await page.locator(selector).innerText()).replace(/\s/g, '');
+    assert.equal(await snapshot.innerText(), '2026-10');
+    assert.equal(await amount('[data-snapshot-value]'), '240000₽');
+    assert.equal(await amount('[data-snapshot-income]'), '1000₽');
+    const movements = page.locator('[data-movement-currency]');
+    assert.equal(await movements.count(), 0);
+
+    const form = page.locator('section[aria-labelledby="add-transaction"] form');
+    const operations = [
+        ['INTEREST', { date: '2026-10-31', currency: 'RUB', amount: '1000' }],
+        ['TRANSFER_IN', { date: '2026-11-01', currency: 'RUB', amount: '30' }],
+        ['COUPON', { date: '2026-11-12', currency: 'RUB', amount: '6', instrument: 'XX0000000025' }],
+        ['INTEREST', { date: '2026-11-13', currency: 'RUB', amount: '4' }],
+        ['BUY', { date: '2026-11-14', currency: 'RUB', units: '2', unitPrice: '4', fee: '2', instrument: 'XX0000000033' }],
+        ['DIVIDEND', { date: '2026-11-30', currency: 'USD', amount: '12.5', instrument: 'XX0000000017' }],
+        ['TAX', { date: '2026-11-30', currency: 'USD', amount: '2.5' }],
+        ['INTEREST', { date: '2026-12-01', currency: 'RUB', amount: '500' }],
+    ];
+    for (const [type, fields] of operations) {
+        const expectedCount = await page.locator('[data-entry-id]').count() + 1;
+        await addEntry(form, type, fields);
+        await page.waitForFunction(count => document.querySelectorAll('[data-entry-id]').length === count, expectedCount);
+    }
+    assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'RUB' }) }).locator('dd').allTextContents(),
+        ['30', '10', '30']);
+    assert.deepEqual(await movements.filter({ has: page.locator('h3', { hasText: 'USD' }) }).locator('dd').allTextContents(),
+        ['10', '12.5', '0']);
+    assert.equal(await snapshot.innerText(), '2026-10');
+    assert.equal(await amount('[data-snapshot-value]'), '240000₽');
+
+    await page.goto('/investments/2026-12');
+    assert.equal(await account.getAttribute('id'), accountId);
+    await account.locator('[data-investment-ledger]').click();
+    assert.equal(await snapshot.innerText(), '2026-12');
+    assert.equal(await amount('[data-snapshot-value]'), '260000₽');
+    assert.equal(await amount('[data-snapshot-income]'), '0₽');
+    assert.deepEqual(await movements.locator('dd').allTextContents(), ['500', '500', '0']);
 });

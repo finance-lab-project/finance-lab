@@ -84,6 +84,8 @@ class InvestmentLedgerController {
         model.addAttribute("ledgerPath", path);
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
+        model.addAttribute("snapshot", ledger.latestSnapshot(owner, accountId, month).orElse(null));
+        model.addAttribute("movements", InvestmentLedger.movements(entries, month));
         model.addAttribute("newFields", draftId == null && model.containsAttribute("draft")
                 ? model.getAttribute("draft") : Map.of("currency", "RUB"));
         return "investment-ledger";

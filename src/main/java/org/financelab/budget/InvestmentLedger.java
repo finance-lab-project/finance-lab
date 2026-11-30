@@ -1,9 +1,11 @@
 package org.financelab.budget;
 
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -43,13 +45,53 @@ class InvestmentLedger {
         }
 
         public String cashChange() {
+            return decimalText(netCash());
+        }
+
+        BigDecimal netCash() {
             BigDecimal gross = type.trade()
                     ? new BigDecimal(units).multiply(new BigDecimal(unitPrice))
                     : new BigDecimal(amount);
             BigDecimal signed = type.inflow ? gross : gross.negate();
-            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee))
-                    .stripTrailingZeros().toPlainString();
+            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee));
         }
+    }
+
+    record Snapshot(String period, long closingValue, long creditedIncome) {}
+
+    record MonthlyMovement(BigDecimal net, BigDecimal payouts, BigDecimal transfers) {
+        private MonthlyMovement add(Entry entry) {
+            BigDecimal payout = switch (entry.type()) {
+                case DIVIDEND, COUPON, INTEREST -> new BigDecimal(entry.amount());
+                default -> BigDecimal.ZERO;
+            };
+            BigDecimal transfer = switch (entry.type()) {
+                case TRANSFER_IN -> new BigDecimal(entry.amount());
+                case TRANSFER_OUT -> new BigDecimal(entry.amount()).negate();
+                default -> BigDecimal.ZERO;
+            };
+            return new MonthlyMovement(net.add(entry.netCash()), payouts.add(payout), transfers.add(transfer));
+        }
+
+        public String netText() { return decimalText(net); }
+        public String payoutsText() { return decimalText(payouts); }
+        public String transfersText() { return decimalText(transfers); }
+    }
+
+    static Map<String, MonthlyMovement> movements(List<Entry> entries, YearMonth month) {
+        var totals = new TreeMap<String, MonthlyMovement>();
+        var zero = new MonthlyMovement(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        String prefix = month + "-";
+        for (Entry entry : entries) {
+            if (entry.date().startsWith(prefix)) {
+                totals.compute(entry.currency(), (currency, total) -> (total == null ? zero : total).add(entry));
+            }
+        }
+        return totals;
+    }
+
+    private static String decimalText(BigDecimal amount) {
+        return amount.stripTrailingZeros().toPlainString();
     }
 
     private final JdbcClient jdbc;
@@ -61,6 +103,17 @@ class InvestmentLedger {
     Optional<String> accountName(String owner, long accountId) {
         return jdbc.sql("SELECT name FROM investment_account WHERE owner = ? AND id = ?")
                 .params(owner, accountId).query(String.class).optional();
+    }
+
+    Optional<Snapshot> latestSnapshot(String owner, long accountId, YearMonth month) {
+        return jdbc.sql("""
+                SELECT m.period, m.closing_value, m.credited_income
+                FROM investment_month m JOIN investment_account a ON a.id = m.account_id
+                WHERE a.owner = ? AND a.id = ? AND m.period <= ?
+                ORDER BY m.period DESC LIMIT 1
+                """).params(owner, accountId, month.toString())
+                .query((rs, index) -> new Snapshot(rs.getString("period"), rs.getLong("closing_value"),
+                        rs.getLong("credited_income"))).optional();
     }
 
     List<Entry> read(String owner, long accountId) {

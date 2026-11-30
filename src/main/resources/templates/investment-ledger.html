@@ -20,6 +20,34 @@
         <a th:href="@{/investments/{p}(p=${period})}">К счетам</a>
         <h1 th:text="|Операции · ${accountName}|"></h1>
         <p th:if="${error}" class="error" role="alert" th:text="${error}"></p>
+        <section aria-labelledby="recorded-balance">
+            <h2 id="recorded-balance">Последняя месячная запись</h2>
+            <p th:if="${snapshot == null}">К выбранному месяцу записей нет.</p>
+            <dl th:if="${snapshot != null}">
+                <dt>Месяц</dt>
+                <dd data-snapshot-period th:text="${snapshot.period()}"></dd>
+                <dt>Стоимость или остаток на конец месяца</dt>
+                <dd data-snapshot-value th:text="${@rubles.display(snapshot.closingValue())}"></dd>
+                <dt>Зачисленный доход по записи</dt>
+                <dd data-snapshot-income th:text="${@rubles.display(snapshot.creditedIncome())}"></dd>
+            </dl>
+        </section>
+        <section aria-labelledby="monthly-movements">
+            <h2 id="monthly-movements" th:text="|Движение денег · ${period}|"></h2>
+            <p th:if="${movements.isEmpty()}">За этот месяц операций нет.</p>
+            <div th:each="movement : ${movements}" th:attr="data-movement-currency=${movement.key}">
+                <h3 th:text="${movement.key}"></h3>
+                <dl>
+                    <dt>Чистое движение денег</dt>
+                    <dd data-net-cash th:text="${movement.value.netText()}"></dd>
+                    <dt>Выплаты до комиссий и налогов</dt>
+                    <dd data-payouts th:text="${movement.value.payoutsText()}"></dd>
+                    <dt>Пополнения за вычетом выводов</dt>
+                    <dd data-net-transfers th:text="${movement.value.transfersText()}"></dd>
+                </dl>
+            </div>
+            <p class="hint">Для расчёта остатка денег нужен начальный остаток. Месячная запись показана отдельно от операций.</p>
+        </section>
         <section aria-labelledby="add-transaction">
             <h2 id="add-transaction">Добавить операцию</h2>
             <form th:replace="~{investment-transaction-form :: editor(
