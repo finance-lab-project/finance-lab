@@ -15,6 +15,9 @@ for (const mobile of [false, true]) {
             assert.ok(await page.locator('#' + section + ' h2').isVisible());
         }
         assert.equal(await page.locator('main form').count(), 0);
+        const login = page.getByRole('link', { name: 'Вход для владельца' });
+        await Promise.all([page.waitForURL('**/login'), mobile ? login.tap() : login.click()]);
+        assert.ok(await page.locator('#username').isVisible());
         await page.goto('/months/2027-03');
         assert.equal(new URL(page.url()).pathname, '/login');
         assert.ok(await page.locator('#username').isVisible());

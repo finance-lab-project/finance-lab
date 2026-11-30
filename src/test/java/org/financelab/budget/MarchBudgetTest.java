@@ -199,8 +199,8 @@ class MarchBudgetTest {
                 assertThat(visitor.measure("GET", screen.getValue(), 200, null).error())
                         .as("Warm-up GET %s (expected HTTP 200)", screen.getKey()).isFalse();
             }
-            assertThat(probe.measure("HEAD", "/", 302, "/login").error())
-                    .as("Warm-up HEAD / (expected HTTP 302)").isFalse();
+            assertThat(probe.measure("HEAD", "/", 200, null).error())
+                    .as("Warm-up HEAD / (expected HTTP 200)").isFalse();
 
             Map<String, List<RequestSample>> samples = new LinkedHashMap<>();
             screens.keySet().forEach(route -> samples.put("GET " + route, new ArrayList<>()));
@@ -224,7 +224,7 @@ class MarchBudgetTest {
                 if (complete) {
                     completedJourneys++;
                 }
-                samples.get(probeRoute).add(probe.measure("HEAD", "/", 302, "/login"));
+                samples.get(probeRoute).add(probe.measure("HEAD", "/", 200, null));
                 maxSampledHeap = Math.max(maxSampledHeap, memory.getHeapMemoryUsage().getUsed());
             }
             Instant end = Instant.now();
@@ -269,9 +269,9 @@ class MarchBudgetTest {
     void classifiesUnexpectedStatusesAndRedirectDestinationsAsErrors() throws Exception {
         try (var app = start()) {
             var client = new Browser(app);
-            assertThat(client.measure("HEAD", "/", 200, null).error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/fire").error()).isTrue();
-            assertThat(client.measure("HEAD", "/", 302, "/login").error()).isFalse();
+            assertThat(client.measure("HEAD", MARCH, 200, null).error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/fire").error()).isTrue();
+            assertThat(client.measure("HEAD", MARCH, 302, "/login").error()).isFalse();
         }
     }
 
