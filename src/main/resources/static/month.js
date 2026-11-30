@@ -1,3 +1,5 @@
+const messages = document.currentScript.dataset;
+
 function comparisonValue(text, money = false) {
     const value = (money ? moneyNumber(text) : text.trim()).replace(/[  ]/g, " ").replace("−", "-").replace(",", ".");
     return /^[+-]?(?:\d+|\d{1,3}(?: \d{3})+)(?:\.\d+)?$/.test(value)
@@ -125,8 +127,8 @@ function initMonthForm() {
                 history.replaceState(null, "", form.action);
             } else if (!updated || (response.status !== 409 && response.status !== 422)) {
                 error.textContent = response.status === 403 || page.getElementById("username")
-                    ? "Сеанс завершён. Войдите в бюджет в другой вкладке. Черновик остался в форме."
-                    : "Сервер не подтвердил сохранение. Черновик остался в форме. Повторите попытку.";
+                    ? messages.monthSessionEnded
+                    : messages.monthSaveFailed;
                 error.hidden = false;
                 return;
             }
@@ -134,7 +136,7 @@ function initMonthForm() {
             initMonthForm();
             updated.querySelector("#save-success, #save-conflict, [aria-invalid=true]")?.focus();
         } catch {
-            error.textContent = "Нет подтверждения от сервера. Проверьте соединение и нажмите «Сохранить» ещё раз.";
+            error.textContent = messages.saveUnconfirmed;
             error.hidden = false;
         } finally {
             main.inert = false;
