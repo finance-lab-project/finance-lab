@@ -27,8 +27,9 @@ async function addTransaction(page, type, fields) {
 }
 
 test('ledger portfolio shows dated value, cash, flows, payouts and account drill-down', async t => {
-    const page = await demoPage(t);
-    await signIn(page);
+    const page = await demoPage(t, true);
+    // Isolate portfolio totals from other suites' November trades in owner-a.
+    await signIn(page, 'owner-b');
 
     // November is the synthetic quote month.
     const overviewPath = '/investments/2026-11';
@@ -54,26 +55,26 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
         assert.equal(await rub.locator('[data-' + metric + ']').innerText(), expected, metric);
     }
     assert.match(await page.locator('#portfolio-valuation-date').innerText(), /^2026-11-(2[7-9]|30)$/);
-    await page.getByRole('link', { name: 'Позиции за выбранный месяц', exact: true }).click();
+    await page.getByRole('link', { name: 'Позиции за выбранный месяц', exact: true }).tap();
     assert.equal(new URL(page.url()).hash, '#portfolio-holdings');
     const holding = page.locator('#ledger-overview li').filter({ hasText: 'XX0000000017' });
     assert.match(await holding.innerText(), /Количество: 50.*2026-11-27.*6000 RUB/s);
 
-    const narrow = { width: 390, height: 844 };
-    await page.setViewportSize(narrow);
     async function assertFits() {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     }
     await assertFits();
     await page.goto(overviewPath);
-    await page.locator('#ledger-overview #portfolio-holdings').waitFor();
+    assert.equal(await rub.locator('[data-cash]').innerText(), '4080');
+    assert.equal(await rub.locator('[data-value]').innerText(), '10080');
+    assert.match(await holding.innerText(), /Количество: 50.*2026-11-27.*6000 RUB/s);
     await assertFits();
-    await page.getByRole('link', { name: 'Операции по счетам', exact: true }).click();
-    await account.locator('[data-investment-ledger]').click();
-    await page.getByRole('link', { name: 'История операций', exact: true }).click();
+    await page.getByRole('link', { name: 'Операции по счетам', exact: true }).tap();
+    await account.locator('[data-investment-ledger]').tap();
+    await page.getByRole('link', { name: 'История операций', exact: true }).tap();
     // The editor contains all operation labels, so identify the dividend by its visible summary.
     const dividendSummary = page.locator('summary').filter({ hasText: 'Дивиденды' });
-    await dividendSummary.click();
+    await dividendSummary.tap();
     assert.match(await dividendSummary.innerText(), /100 RUB/);
     assert.equal(await page.locator('[data-entry-id]').filter({ has: dividendSummary }).locator('[name="amount"]').inputValue(), '100');
     await assertFits();
@@ -87,9 +88,14 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     await add('BUY', {
         date: '2026-11-27', instrument: 'UNQUOTED', units: '1', unitPrice: '25', currency: 'RUB',
     });
-    await rub.locator('[data-value]').filter({ hasText: 'Нет полной оценки' }).waitFor();
+    for (const metric of ['value', 'change', 'profit']) {
+        assert.equal(await rub.locator('[data-' + metric + ']').innerText(), 'Нет полной оценки', metric);
+    }
     assert.equal(await rub.locator('[data-cash]').innerText(), '4055');
     assert.equal(await rub.locator('[data-inflows]').innerText(), '10000');
+    for (const [metric, expected] of Object.entries({ value: '250', change: '250', profit: '0' })) {
+        assert.equal(await usd.locator('[data-' + metric + ']').innerText(), expected, metric);
+    }
 });
 
 test('portfolio combines two accounts and drill-down scopes totals and transactions', async t => {

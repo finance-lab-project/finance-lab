@@ -6,6 +6,7 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.springframework.stereotype.Component;
@@ -52,8 +53,8 @@ class InvestmentOverview {
         var totals = currencies.stream().map(currency -> {
             var in = inflows.getOrDefault(currency, ZERO);
             var out = outflows.getOrDefault(currency, ZERO);
-            var value = closing.complete ? closing.value.getOrDefault(currency, ZERO) : null;
-            var change = value != null && opening.complete
+            var value = closing.incompleteCurrencies.contains(currency) ? null : closing.value.getOrDefault(currency, ZERO);
+            var change = value != null && !opening.incompleteCurrencies.contains(currency)
                     ? value.subtract(opening.value.getOrDefault(currency, ZERO)) : null;
             var profit = change == null ? null : change.subtract(in).add(out);
             return new CurrencySummary(currency, display(value), display(closing.cash.getOrDefault(currency, ZERO)),
@@ -64,7 +65,7 @@ class InvestmentOverview {
     }
 
     private record Valuation(Map<String, BigDecimal> cash, Map<String, BigDecimal> value,
-                             boolean complete, List<MarketValuations.Position> holdings) {}
+                             Set<String> incompleteCurrencies, List<MarketValuations.Position> holdings) {}
 
     private Valuation snapshot(List<InvestmentLedger.Entry> entries, LocalDate date) {
         var cash = new TreeMap<String, BigDecimal>();
@@ -75,15 +76,35 @@ class InvestmentOverview {
         }
         var value = new TreeMap<>(cash);
         var holdings = valuations.asOf(entries, date, true);
-        boolean complete = true;
+        var incompleteCurrencies = new TreeSet<String>();
         for (var holding : holdings) {
             if (holding.value() == null) {
-                complete = false;
+                if (holding.currency() != null) {
+                    incompleteCurrencies.add(holding.currency());
+                    value.putIfAbsent(holding.currency(), ZERO);
+                } else {
+                    incompleteCurrencies.addAll(positionCurrencies(entries, date, holding.instrument()));
+                }
             } else {
                 value.merge(holding.currency(), new BigDecimal(holding.value()), BigDecimal::add);
             }
         }
-        return new Valuation(cash, value, complete, holdings);
+        return new Valuation(cash, value, incompleteCurrencies, holdings);
+    }
+
+    private static List<String> positionCurrencies(List<InvestmentLedger.Entry> entries, LocalDate date,
+                                                   String instrument) {
+        // Without a quote, use the ledger currencies with outstanding units for this instrument.
+        var unitsByCurrency = new TreeMap<String, BigDecimal>();
+        for (var entry : entries) {
+            if (!entry.type().trade() || LocalDate.parse(entry.date()).isAfter(date)
+                    || !instrument.equals(MoexQuotes.holdingKey(entry.instrument()))) continue;
+            var units = new BigDecimal(entry.units());
+            unitsByCurrency.merge(entry.currency(),
+                    entry.type() == InvestmentLedger.Type.SELL ? units.negate() : units, BigDecimal::add);
+        }
+        return unitsByCurrency.entrySet().stream().filter(entry -> entry.getValue().signum() != 0)
+                .map(Map.Entry::getKey).toList();
     }
 
     private static String display(BigDecimal value) {
