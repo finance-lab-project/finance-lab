@@ -382,7 +382,8 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('[name=inflation]').fill('0');
     await form.locator('button[type=submit]').click();
     assert.equal(await form.locator('[data-results]').isVisible(), true);
-    assert.equal(await amount(form.locator('[data-projected]')), 0);
+    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''),
+            currency.format(0).replace(/\s/gu, ''));
     assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
             '<' + currency.format(0.01).replace(/\s/gu, ''));
     assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
