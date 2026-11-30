@@ -43,12 +43,19 @@ class InvestmentLedger {
         }
 
         public String cashChange() {
-            BigDecimal gross = type.trade()
+            return cashDelta().stripTrailingZeros().toPlainString();
+        }
+
+        BigDecimal gross() {
+            return type.trade()
                     ? new BigDecimal(units).multiply(new BigDecimal(unitPrice))
                     : new BigDecimal(amount);
+        }
+
+        BigDecimal cashDelta() {
+            BigDecimal gross = gross();
             BigDecimal signed = type.inflow ? gross : gross.negate();
-            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee))
-                    .stripTrailingZeros().toPlainString();
+            return signed.subtract(fee.isEmpty() ? BigDecimal.ZERO : new BigDecimal(fee));
         }
     }
 
@@ -64,12 +71,19 @@ class InvestmentLedger {
     }
 
     List<Entry> read(String owner, long accountId) {
+        return read("WHERE a.owner = ? AND a.id = ?", owner, accountId);
+    }
+
+    List<Entry> read(String owner) {
+        return read("WHERE a.owner = ?", owner);
+    }
+
+    private List<Entry> read(String scope, Object... parameters) {
         return jdbc.sql("""
                 SELECT t.* FROM investment_transaction t
                 JOIN investment_account a ON a.id = t.account_id
-                WHERE a.owner = ? AND a.id = ?
-                ORDER BY t.operation_date DESC, t.id DESC
-                """).params(owner, accountId)
+                """ + scope + " ORDER BY t.operation_date DESC, t.id DESC")
+                .params(parameters)
                 .query((rs, index) -> new Entry(rs.getLong("id"), rs.getString("operation_date"),
                         Type.valueOf(rs.getString("type")), rs.getString("instrument"), rs.getString("units"),
                         rs.getString("unit_price"), rs.getString("amount"), rs.getString("currency"),

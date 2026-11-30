@@ -30,10 +30,14 @@ class InvestmentLedgerController {
     private final InstrumentCatalogue catalogue;
     private final MarketValuations valuations;
 
-    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations) {
+    private final InvestmentOverview overview;
+
+    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations,
+                               InvestmentOverview overview) {
         this.ledger = ledger;
         this.catalogue = catalogue;
         this.valuations = valuations;
+        this.overview = overview;
     }
 
     @GetMapping("/instruments")
@@ -53,6 +57,17 @@ class InvestmentLedgerController {
         ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
         response.setHeader("Cache-Control", "no-store");
         return valuations.current(ledger.read(owner, accountId));
+    }
+
+    @GetMapping("/overview")
+    String overview(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+                    @PathVariable long accountId, Model model, HttpServletResponse response) {
+        path(month, accountId);
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        response.setHeader("Cache-Control", "no-store");
+        model.addAttribute("snapshot", overview.forMonth(ledger.read(owner, accountId), month));
+        return "investment-overview :: content";
     }
 
     @GetMapping

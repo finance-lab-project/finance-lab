@@ -1,0 +1,34 @@
+<div xmlns:th="http://www.thymeleaf.org" th:fragment="content">
+    <p th:unless="${snapshot.hasEntries()}">За выбранный период и ранее операций нет.</p>
+    <div th:if="${snapshot.hasEntries()}">
+        <p>Дата оценки:
+            <time id="portfolio-valuation-date" th:datetime="${snapshot.date()}" th:text="${snapshot.date()}"></time>
+        </p>
+        <p class="hint">Переводы и выплаты за выбранный месяц. Прибыль равна изменению стоимости за вычетом чистого внешнего притока. Итоги по валютам показаны отдельно.</p>
+        <div th:each="total : ${snapshot.totals()}" th:attr="data-currency=${total.currency()}">
+            <h3 th:text="${total.currency()}"></h3>
+            <dl class="summary">
+                <div><dt>Общая стоимость</dt><dd data-value th:text="${total.value()}"></dd></div>
+                <div><dt>Свободные деньги</dt><dd data-cash th:text="${total.cash()}"></dd></div>
+                <div><dt>Внешние пополнения</dt><dd data-inflows th:text="${total.inflows()}"></dd></div>
+                <div><dt>Внешние выводы</dt><dd data-outflows th:text="${total.outflows()}"></dd></div>
+                <div><dt>Выплаты</dt><dd data-payouts th:text="${total.payouts()}"></dd></div>
+                <div><dt>Изменение стоимости</dt><dd data-change th:text="${total.change()}"></dd></div>
+                <div><dt>Прибыль с учётом переводов</dt><dd data-profit th:text="${total.profit()}"></dd></div>
+            </dl>
+        </div>
+    </div>
+    <h3 id="portfolio-holdings">Позиции портфеля</h3>
+    <p th:if="${snapshot.holdings().isEmpty()}">Открытых позиций нет.</p>
+    <ul th:unless="${snapshot.holdings().isEmpty()}">
+        <li class="plan-row" th:each="holding : ${snapshot.holdings()}">
+            <strong th:text="${holding.instrument()}"></strong>
+            <span th:text="| · Количество: ${holding.units()}|"></span>
+            <span th:if="${holding.tradeDate() != null}">
+                · Дата торгов: <time th:datetime="${holding.tradeDate()}" th:text="${holding.tradeDate()}"></time>
+            </span>
+            <span th:if="${holding.stale()}"> · Котировка устарела</span>
+            <span th:text="${holding.value() == null ? ' · Нет полной оценки' : ' · Оценка: ' + holding.value() + ' ' + holding.currency()}"></span>
+        </li>
+    </ul>
+</div>

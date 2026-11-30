@@ -30,10 +30,16 @@ class InvestmentController {
     private final BudgetPeriod period;
     private final MonthStore budget;
 
-    InvestmentController(InvestmentStore store, BudgetPeriod period, MonthStore budget) {
+    private final InvestmentLedger ledger;
+    private final InvestmentOverview overview;
+
+    InvestmentController(InvestmentStore store, BudgetPeriod period, MonthStore budget,
+                         InvestmentLedger ledger, InvestmentOverview overview) {
         this.store = store;
         this.period = period;
         this.budget = budget;
+        this.ledger = ledger;
+        this.overview = overview;
     }
 
     @GetMapping
@@ -52,6 +58,15 @@ class InvestmentController {
         String owner = PilotIdentity.ownerId(principal);
         requireValidYear(month.getYear());
         return view(model, owner, month, store.read(owner, month));
+    }
+
+    @GetMapping("/{month}/overview")
+    String overview(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+                    Model model, HttpServletResponse response) {
+        requireValidYear(month.getYear());
+        response.setHeader("Cache-Control", "no-store");
+        model.addAttribute("snapshot", overview.forMonth(ledger.read(PilotIdentity.ownerId(principal)), month));
+        return "investment-overview :: content";
     }
 
     @PostMapping("/{month}/accounts")
