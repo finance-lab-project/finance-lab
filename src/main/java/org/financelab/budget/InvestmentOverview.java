@@ -81,7 +81,7 @@ class InvestmentOverview {
         var cash = new TreeMap<String, BigDecimal>();
         for (var entry : entries) {
             if (!LocalDate.parse(entry.date()).isAfter(date)) {
-                cash.merge(entry.currency(), entry.cashDelta(), BigDecimal::add);
+                cash.merge(entry.currency(), entry.netCash(), BigDecimal::add);
             }
         }
         var value = new TreeMap<>(cash);
