@@ -38,13 +38,9 @@ class MonthController {
         return owner == null ? "landing" : "redirect:/months/" + period.current();
     }
 
-    @GetMapping("/login")
-    String login() {
-        return "login";
-    }
-
     @GetMapping("/privacy")
-    String privacy() {
+    String privacy(Model model) {
+        model.addAttribute("privacyVersion", RegisteredAccounts.PRIVACY_NOTICE);
         return "privacy";
     }
 
