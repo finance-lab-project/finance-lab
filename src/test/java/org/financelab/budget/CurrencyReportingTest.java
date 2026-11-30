@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -128,40 +129,52 @@ class CurrencyReportingTest {
     }
 
     @Test
-    void stockSourceKeepsItsSuccessfulSnapshotAcrossReloadAndNextDayFailure() throws Exception {
+    void stockSourceKeepsItsPartialSnapshotWhenAPreviouslyDatedQuoteDisappears() throws Exception {
         var first = Clock.fixed(Instant.parse("2026-11-28T20:59:00Z"), ZoneOffset.UTC);
+        var next = Clock.fixed(Instant.parse("2026-11-29T20:59:00Z"), ZoneOffset.UTC);
+        var tradeDate = LocalDate.parse("2026-11-27");
+        var provider = new MoexQuotes() {
+            @Override
+            MarketValuations.Quote latest(String instrument, LocalDate date) {
+                if (instrument.equals("NOQUOTE") || (instrument.equals("DROPS") && date.isAfter(tradeDate.plusDays(1)))) {
+                    return null;
+                }
+                return new MarketValuations.Quote(instrument, tradeDate, "TEST", "RUB", new BigDecimal("120"), null, null);
+            }
+        };
+        var trades = List.of("QUOTED", "DROPS", "NOQUOTE").stream().map(instrument ->
+                new InvestmentLedger.Entry(0, "2026-11-27", InvestmentLedger.Type.BUY,
+                        instrument, "2", "100", "", "RUB", "")).toList();
         long account;
         StockRefreshes.Saved success;
-        var trade = new InvestmentLedger.Entry(0, "2026-11-27", InvestmentLedger.Type.BUY,
-                "XX0000000017", "2", "100", "", "RUB", "");
-        try (var app = start()) {
+        try (var app = start(provider)) {
             var store = app.getBean(InvestmentStore.class);
             store.addAccount("owner-a", "Stock snapshot");
             account = store.read("owner-a", YearMonth.of(2026, 11)).getLast().id();
             var stocks = app.getBean(StockRefreshes.class);
             assertThat(stocks.saved(account).succeededAt()).isNull();
-            success = stocks.refresh(account, List.of(trade), first);
+            success = stocks.refresh(account, trades, first);
             assertThat(success.succeededAt()).isEqualTo(first.instant().toString());
-            assertThat(success.positions()).contains("2026-11-27", "DEMO-S", "240");
+            assertThat(success.positions()).contains("2026-11-27", "TEST", "240", "QUOTED", "DROPS", "NOQUOTE");
         }
-        try (var app = start()) {
+        try (var app = start(provider)) {
             var stocks = app.getBean(StockRefreshes.class);
             assertThat(stocks.saved(account)).isEqualTo(success);
-            var missing = new InvestmentLedger.Entry(0, "2026-11-29", InvestmentLedger.Type.BUY,
-                    "NOQUOTE", "1", "10", "", "RUB", "");
-            var next = Clock.fixed(Instant.parse("2026-11-29T20:59:00Z"), ZoneOffset.UTC);
-            assertThatThrownBy(() -> stocks.refresh(account, List.of(trade, missing), next))
+            assertThatThrownBy(() -> stocks.refresh(account, trades, next))
                     .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
             String path = "/investments/2026-11/accounts/" + account + "/ledger";
             var mvc = MockMvcBuilders.webAppContextSetup(app).build();
-            var page = Jsoup.parse(mvc.perform(get(path).principal(() -> "owner-a")).andExpect(status().isOk())
-                    .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
-            var panel = page.expectFirst("#market-valuations");
+            var panel = page(mvc, path).expectFirst("#market-valuations");
             assertThat(panel.attr("data-succeeded-at")).isEqualTo(success.succeededAt());
             assertThat(panel.attr("data-quotes")).isEqualTo(success.positions());
             assertThat(panel.attr("data-failed")).isEqualTo("true");
             mvc.perform(get(path).principal(() -> "owner-b")).andExpect(status().isNotFound());
             mvc.perform(post(path + "/valuations").principal(() -> "owner-b")).andExpect(status().isNotFound());
+
+            var recovered = stocks.refresh(account, List.of(trades.getFirst(), trades.getLast()), next);
+            assertThat(recovered.succeededAt()).isEqualTo(next.instant().toString());
+            assertThat(recovered.positions()).contains("QUOTED", "NOQUOTE").doesNotContain("DROPS");
+            assertThat(stocks.saved(account)).isEqualTo(recovered);
         }
     }
 
@@ -300,11 +313,20 @@ class CurrencyReportingTest {
     }
 
     private GenericWebApplicationContext start() {
-        return (GenericWebApplicationContext) new SpringApplicationBuilder(FinanceLabApplication.class).profiles("fixture")
-                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()))
-                .run("--spring.datasource.url=jdbc:sqlite:" + directory.resolve("reporting.sqlite"),
-                        "--budget.owner-a-password=fixture-owner-a", "--budget.owner-b-password=fixture-owner-b",
-                        "--budget.current-month=2027-03", "--budget.instrument-catalogue.synthetic=true",
-                        "--spring.main.banner-mode=off", "--logging.level.root=WARN");
+        return start(null);
+    }
+
+    private GenericWebApplicationContext start(MoexQuotes provider) {
+        var builder = new SpringApplicationBuilder(FinanceLabApplication.class).profiles("fixture")
+                .contextFactory(webType -> new GenericWebApplicationContext(new MockServletContext()));
+        if (provider != null) {
+            builder.initializers(context -> ((GenericWebApplicationContext) context).registerBean(
+                    "testMoex", MoexQuotes.class, () -> provider, definition -> definition.setPrimary(true)));
+        }
+        return (GenericWebApplicationContext) builder.run(
+                "--spring.datasource.url=jdbc:sqlite:" + directory.resolve("reporting.sqlite"),
+                "--budget.owner-a-password=fixture-owner-a", "--budget.owner-b-password=fixture-owner-b",
+                "--budget.current-month=2027-03", "--budget.instrument-catalogue.synthetic=" + (provider == null),
+                "--spring.main.banner-mode=off", "--logging.level.root=WARN");
     }
 }

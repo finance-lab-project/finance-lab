@@ -94,7 +94,7 @@
         try {
             const response = await fetch(panel.dataset.url, {
                 method: byButton ? 'POST' : 'GET',
-                body: byButton ? new FormData(refreshForm) : undefined,
+                body: byButton ? new URLSearchParams(new FormData(refreshForm)) : undefined,
                 cache: 'no-store',
                 headers: { Accept: 'application/json' },
             });
@@ -102,9 +102,6 @@
             const data = await response.json();
             if (!Array.isArray(data)) throw new Error('Invalid quote response');
             const dated = data.filter(position => position.tradeDate);
-            const lostQuote = data.some(position => !position.tradeDate &&
-                quotes.some(previous => previous.instrument === position.instrument && previous.tradeDate));
-            if (byButton && data.length && (!dated.length || lostQuote)) throw new Error('Missing dated quotes');
             if (byButton && dated.length) {
                 const time = response.headers.get('X-Quote-Refreshed-At');
                 if (!time) throw new Error('Missing refresh time');

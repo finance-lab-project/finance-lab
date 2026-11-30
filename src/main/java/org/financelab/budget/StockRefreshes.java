@@ -31,12 +31,31 @@ class StockRefreshes {
     }
 
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {
-        List<MarketValuations.Position> positions;
         try {
-            positions = markets.asOf(entries, LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));
-            if (positions.stream().anyMatch(position -> position.tradeDate() == null)) {
+            var positions = markets.asOf(entries, LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));
+            if (positions.isEmpty()) {
+                jdbc.sql("UPDATE investment_stock_refresh SET failed = 0 WHERE account_id = ?").param(account).update();
+                return new Saved(null, "[]", false);
+            }
+            if (positions.stream().noneMatch(position -> position.tradeDate() != null)) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
+            var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
+            // A never-quoted holding can coexist with dated quotes. Keep the whole last snapshot
+            // if an open holding that previously had a dated quote no longer has one.
+            int written = jdbc.sql("""
+                    INSERT INTO investment_stock_refresh (account_id, succeeded_at, positions, failed) VALUES (?, ?, ?, 0)
+                    ON CONFLICT (account_id) DO UPDATE SET succeeded_at = excluded.succeeded_at,
+                        positions = excluded.positions, failed = 0
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM json_each(investment_stock_refresh.positions) prior
+                        JOIN json_each(excluded.positions) fresh
+                            ON (fresh.value ->> 'instrument') = (prior.value ->> 'instrument')
+                        WHERE prior.value ->> 'tradeDate' IS NOT NULL AND fresh.value ->> 'tradeDate' IS NULL
+                    )
+                    """).params(account, result.succeededAt(), result.positions()).update();
+            if (written == 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            return result;
         } catch (ResponseStatusException unavailable) {
             jdbc.sql("""
                     INSERT INTO investment_stock_refresh (account_id, failed) VALUES (?, 1)
@@ -44,16 +63,5 @@ class StockRefreshes {
                     """).param(account).update();
             throw unavailable;
         }
-        if (positions.isEmpty()) {
-            jdbc.sql("UPDATE investment_stock_refresh SET failed = 0 WHERE account_id = ?").param(account).update();
-            return new Saved(null, "[]", false);
-        }
-        var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
-        jdbc.sql("""
-                INSERT INTO investment_stock_refresh (account_id, succeeded_at, positions, failed) VALUES (?, ?, ?, 0)
-                ON CONFLICT (account_id) DO UPDATE SET succeeded_at = excluded.succeeded_at,
-                    positions = excluded.positions, failed = 0
-                """).params(account, result.succeededAt(), result.positions()).update();
-        return result;
     }
 }

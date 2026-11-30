@@ -245,39 +245,59 @@ test('manual mode preserves the dated quote and last successful button refresh a
     assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
 });
 
-test('a manual quote snapshot survives navigation and a failed click remains visible after reload', async t => {
+test('a real manual refresh saves a partial portfolio and retains it after an all-missing refresh', async t => {
     const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight);
     const refresh = panel.locator('[data-refresh]');
     const lastRefresh = panel.locator('[data-manual-refresh] time');
     const source = panel.locator('[data-successful-source]');
     const rows = panel.locator('[data-positions] li');
-    async function buy(instrument) {
+    async function trade(type, instrument) {
         const form = page.locator('section[aria-labelledby="add-transaction"] form');
-        await form.locator('[name="type"]').selectOption('BUY');
+        await form.locator('[name="type"]').selectOption(type);
         for (const [key, value] of Object.entries({
             date: '2026-11-26', instrument, units: '2', unitPrice: '100', currency: 'RUB',
         })) await form.locator('[name="' + key + '"]').fill(value);
         await Promise.all([page.waitForNavigation(), form.locator('button[type="submit"]').click()]);
     }
 
-    await buy('XX0000000017');
-    await rows.filter({ hasText: 'Оценка: 240 RUB' }).waitFor();
-    await refresh.click();
+    async function manualPost(expectedStatus) {
+        const [response] = await Promise.all([
+            page.waitForResponse(response => response.url().endsWith('/ledger/valuations')
+                && response.request().method() === 'POST'),
+            refresh.click(),
+        ]);
+        const request = response.request();
+        assert.match(request.headers()['content-type'], /^application\/x-www-form-urlencoded/);
+        assert.ok(new URLSearchParams(request.postData()).get('_csrf'));
+        assert.equal(response.status(), expectedStatus);
+        return response;
+    }
+
+    await trade('BUY', 'XX0000000017');
+    await trade('BUY', 'NOQUOTE');
+    await rows.filter({ hasText: 'NOQUOTE · Количество: 2 · Нет котировки' }).waitFor();
+    const response = await manualPost(200);
     await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
     const succeededAt = await lastRefresh.getAttribute('datetime');
+    assert.equal(succeededAt, response.headers()['x-quote-refreshed-at']);
     const successfulSource = await source.innerText();
     const quotes = await rows.allTextContents();
     assert.match(successfulSource, /Синтетические данные.*2026-11-27/);
+    assert.equal(quotes.length, 2);
+    assert.match(quotes.join(' '), /Оценка: 240 RUB/);
+    assert.match(quotes.join(' '), /NOQUOTE · Количество: 2 · Нет котировки/);
 
     await page.reload();
     await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
     assert.equal(await lastRefresh.getAttribute('datetime'), succeededAt);
     await page.clock.fastForward(31_000);
-    await buy('NOQUOTE');
-    await rows.filter({ hasText: 'NOQUOTE' }).waitFor();
-    await refresh.click();
+    await trade('SELL', 'XX0000000017');
+    await panel.getByRole('status').filter({ hasText: 'Котировки проверены' }).waitFor();
+    assert.equal(await rows.count(), 1);
+    await manualPost(503);
     const failure = panel.getByRole('status').filter({ hasText: 'Не удалось обновить котировки' });
     await failure.waitFor();
+    assert.deepEqual(await rows.allTextContents(), quotes);
     await page.reload();
     await failure.waitFor();
     assert.equal(await lastRefresh.getAttribute('datetime'), succeededAt);
