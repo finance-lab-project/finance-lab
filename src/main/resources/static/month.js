@@ -1,3 +1,5 @@
+const messages = document.currentScript.dataset;
+
 function comparisonValue(text, money = false) {
     const value = (money ? moneyNumber(text) : text.trim()).replace(/[  ]/g, " ").replace("−", "-").replace(",", ".");
     return /^[+-]?(?:\d+|\d{1,3}(?: \d{3})+)(?:\.\d+)?$/.test(value)
@@ -10,13 +12,15 @@ function wholeRubles(text) {
     return /^[+-]?\d+$/.test(value) ? Number(value) : NaN;
 }
 
-const historyPercent = new Intl.NumberFormat("ru-RU", {style: "percent", maximumSignificantDigits: 5});
+const historyPercent = new Intl.NumberFormat(document.documentElement.lang, {style: "percent", maximumSignificantDigits: 5});
 
 function initMonthForm() {
     const main = document.querySelector("#month, #history");
     const form = main.querySelector("#month-form, #history-form");
     const notice = main.querySelector("#unsaved");
     const yearLink = document.querySelector("[data-year-report]");
+    const languagePicker = document.querySelector(".language-picker");
+    if (languagePicker) languagePicker.onsubmit = null;
     if (!notice) {
         yearLink.onclick = null;
         return;
@@ -27,7 +31,7 @@ function initMonthForm() {
     // Thymeleaf can omit data-saved for an empty original amount.
     const fields = form.querySelectorAll(".actual-field input, [data-saved]");
     const shares = form.querySelectorAll("[data-history-share]");
-    let destination;
+    let continueNavigation;
     formatMoneyFields(form);
 
     function fieldValue(field, value = "") {
@@ -101,14 +105,32 @@ function initMonthForm() {
 
     function updateShares() {
         if (shares.length === 0) return;
-        const income = wholeRubles(form.elements.income.value);
+        const income = convertedField("income");
         for (const output of shares) {
-            const amount = wholeRubles(form.elements[output.dataset.historyShare].value);
-            output.value = income && Number.isFinite(amount) ? historyPercent.format(amount / income) : "—";
+            const amount = convertedField(output.dataset.historyShare);
+            output.value = income && Number.isFinite(income) && Number.isFinite(amount)
+                ? historyPercent.format(amount / income) : "—";
         }
     }
 
-    async function save(target) {
+    function convertedField(key) {
+        let rubles = wholeRubles(form.elements[key].value);
+        for (const currency of ["RUB", "USD", "EUR"]) {
+            const input = form.elements[key + "-" + currency];
+            if (!input || !input.value.trim()) continue;
+            const raw = input.value.trim().replace("−", "-").replace(",", ".");
+            if (!/^-?\d+(?:\.\d{1,2})?$/.test(raw)) return NaN;
+            const amount = Number(raw);
+            if (amount === 0) continue;
+            const unchanged = input.dataset.saved && Number(input.dataset.saved) === amount;
+            const rate = unchanged ? input.dataset.savedRate : input.dataset.rate;
+            if (!rate) return NaN;
+            rubles += amount * Number(rate);
+        }
+        return Math.sign(rubles) * Math.round(Math.abs(rubles) * 100) / 100;
+    }
+
+    async function save(onSaved) {
         if (main.inert) return;
         const data = new URLSearchParams(new FormData(form));
         main.inert = true;
@@ -118,15 +140,19 @@ function initMonthForm() {
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
             const updated = page.getElementById(main.id);
             if (response.ok && updated?.querySelector("#save-success")) {
-                if (target) {
-                    window.location.assign(target);
+                if (languagePicker) {
+                    const savedScreen = new URL(form.action);
+                    languagePicker.elements.screen.value = savedScreen.pathname + savedScreen.search;
+                }
+                if (onSaved) {
+                    onSaved();
                     return;
                 }
                 history.replaceState(null, "", form.action);
             } else if (!updated || (response.status !== 409 && response.status !== 422)) {
                 error.textContent = response.status === 403 || page.getElementById("username")
-                    ? "Сеанс завершён. Войдите в бюджет в другой вкладке. Черновик остался в форме."
-                    : "Сервер не подтвердил сохранение. Черновик остался в форме. Повторите попытку.";
+                    ? messages.monthSessionEnded
+                    : messages.monthSaveFailed;
                 error.hidden = false;
                 return;
             }
@@ -134,7 +160,7 @@ function initMonthForm() {
             initMonthForm();
             updated.querySelector("#save-success, #save-conflict, [aria-invalid=true]")?.focus();
         } catch {
-            error.textContent = "Нет подтверждения от сервера. Проверьте соединение и нажмите «Сохранить» ещё раз.";
+            error.textContent = messages.saveUnconfirmed;
             error.hidden = false;
         } finally {
             main.inert = false;
@@ -149,22 +175,27 @@ function initMonthForm() {
 
     picker.addEventListener("submit", event => {
         if (event.defaultPrevented) return;
-        confirmNavigation(event, periodPickerDestination(picker));
+        const target = periodPickerDestination(picker);
+        confirmNavigation(event, () => window.location.assign(target));
     });
 
     yearLink.onclick = event => {
         if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        confirmNavigation(event, yearLink.href);
+        confirmNavigation(event, () => window.location.assign(yearLink.href));
     };
 
-    function confirmNavigation(event, target) {
+    if (languagePicker) {
+        languagePicker.onsubmit = event => confirmNavigation(event, () => languagePicker.submit());
+    }
+
+    function confirmNavigation(event, navigate) {
         if (main.inert) {
             event.preventDefault();
             return;
         }
         if (!markChanges()) return;
         event.preventDefault();
-        destination = target;
+        continueNavigation = navigate;
         dialog.returnValue = "stay";
         dialog.showModal();
     }
@@ -174,8 +205,8 @@ function initMonthForm() {
     });
     dialog.addEventListener("close", () => {
         picker.reset();
-        if (dialog.returnValue === "discard") window.location.assign(destination);
-        if (dialog.returnValue === "save") save(destination);
+        if (dialog.returnValue === "discard") continueNavigation();
+        if (dialog.returnValue === "save") save(continueNavigation);
     });
 }
 

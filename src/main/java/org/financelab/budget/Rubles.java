@@ -31,7 +31,7 @@ public class Rubles {
         try {
             return parseWhole(draft).longValueExact();
         } catch (ArithmeticException e) {
-            throw new IllegalArgumentException("Сумма слишком велика. Уменьшите её и попробуйте снова.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("validation.amount-too-large"));
         }
     }
 
@@ -40,7 +40,7 @@ public class Rubles {
                 .replace('\u00a0', ' ').replace('\u202f', ' ').strip().replace('−', '-');
         if (value.endsWith("₽")) value = value.substring(0, value.length() - 1).stripTrailing();
         if (!WHOLE_AMOUNT.matcher(value).matches()) {
-            throw new IllegalArgumentException("Введите сумму в целых рублях, без копеек.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("validation.whole-rubles"));
         }
         return new BigDecimal(value.replace(" ", "").replace(',', '.')).toBigIntegerExact();
     }
@@ -70,6 +70,12 @@ public class Rubles {
      * @return formatted amount followed by a nonbreaking space and the ruble sign
      */
     public String display(Number value) {
+        if (value instanceof BigDecimal decimal && decimal.stripTrailingZeros().scale() > 0) {
+            var format = NumberFormat.getNumberInstance(RUSSIAN);
+            format.setMinimumFractionDigits(2);
+            format.setMaximumFractionDigits(2);
+            return format.format(decimal) + "\u00a0₽";
+        }
         return number(value) + "\u00a0₽";
     }
 }
