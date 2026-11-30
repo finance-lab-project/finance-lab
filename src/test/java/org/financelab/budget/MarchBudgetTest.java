@@ -2,6 +2,7 @@ package org.financelab.budget;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.SessionTrackingMode;
+import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.math.BigInteger;
@@ -47,8 +48,10 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.web.csrf.DefaultCsrfToken;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.LinkedMultiValueMap;
@@ -374,6 +377,39 @@ class MarchBudgetTest {
             assertThat(percent.status()).isEqualTo(200);
             assertThat(percent.html().body().text()).isEqualTo("100");
         }
+    }
+
+    @Test
+    void guestLanguageChoicePreservesLoginDestination() throws Exception {
+        try (var app = startCashTest("2027-03")) {
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app)
+                    .addFilters(app.getBean("springSecurityFilterChain", Filter.class)).build();
+            var guest = mvc.perform(get("/login?error")).andExpect(status().isOk()).andReturn();
+            Document russianLogin = page(guest);
+            assertThat(russianLogin.expectFirst("html").attr("lang")).isEqualTo("ru");
+            var guestSwitch = switchLanguage(mvc, guest, "en");
+            assertThat(guestSwitch.getHeader("Location")).isEqualTo("/login?error");
+            assertThat(guestSwitch.getHeader("Set-Cookie")).contains("budget-language=en", "Max-Age=31536000");
+            var languageCookie = new Cookie("budget-language", "en");
+            Document englishLogin = page(mvc.perform(get("/login?error").cookie(languageCookie))
+                    .andExpect(status().isOk()).andReturn());
+            assertThat(englishLogin.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(englishLogin.text()).contains("Sign in to your budget", "Incorrect username or password.");
+
+        }
+    }
+
+    private static Document page(MvcResult result) throws Exception {
+        return Jsoup.parse(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private static MockHttpServletResponse switchLanguage(
+            MockMvc mvc, MvcResult current, String language) throws Exception {
+        Element picker = page(current).expectFirst(".language-picker");
+        return mvc.perform(post(picker.attr("action")).session((MockHttpSession) current.getRequest().getSession(false))
+                .param("language", language).param("screen", picker.expectFirst("input[name=screen]").val())
+                .param("_csrf", picker.expectFirst("input[name=_csrf]").val()))
+                .andExpect(status().isSeeOther()).andReturn().getResponse();
     }
 
     @Test

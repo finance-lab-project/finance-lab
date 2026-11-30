@@ -227,3 +227,8 @@ CREATE TABLE IF NOT EXISTS investment_transaction (
 
 CREATE INDEX IF NOT EXISTS investment_transaction_account_date
     ON investment_transaction (account_id, operation_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS account_preferences (
+    owner TEXT PRIMARY KEY,
+    language TEXT NOT NULL CHECK (language IN ('ru', 'en'))
+) STRICT;

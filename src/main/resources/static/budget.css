@@ -168,3 +168,6 @@ input[aria-invalid="true"] { border-color: var(--error); }
     #fire { padding: .6rem 1rem 2rem; }
     .fire-progress .monthly-figures div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+
+.language-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.app-bar { flex-wrap: wrap; gap: .5rem; }
