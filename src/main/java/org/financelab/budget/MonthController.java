@@ -34,8 +34,8 @@ class MonthController {
     }
 
     @GetMapping("/")
-    String home() {
-        return "redirect:/months/" + period.current();
+    String home(Principal owner) {
+        return owner == null ? "landing" : "redirect:/months/" + period.current();
     }
 
     @GetMapping("/login")
