@@ -480,6 +480,72 @@ class MarchBudgetTest {
     }
 
     @Test
+    void guestUsesEnglishForRegistrationAndRecovery() throws Exception {
+        try (var app = startPilot("synthetic-pilot-password", "--budget.registration-enabled=true")) {
+            var guest = new Browser(app);
+            var registration = guest.get("/register").html();
+            var picker = registration.expectFirst("form.language-picker");
+            var language = guest.postForm(picker, Map.of("language", "en", "screen", picker.expectFirst("[name=screen]").val()));
+            assertThat(language.status()).isEqualTo(303);
+            assertThat(language.location()).isEqualTo("/register");
+
+            registration = guest.get(language.location()).html();
+            assertThat(registration.expectFirst("html").attr("lang")).isEqualTo("en");
+            assertThat(registration.expectFirst("main h1").text()).isEqualTo("Create an account");
+            assertThat(registration.expectFirst("main a[href=/privacy]").text()).contains("privacy policy (Russian)");
+            String password = "synthetic-registered-password";
+            var form = registration.expectFirst("form[action=/register]");
+            var missing = guest.postForm(form, Map.of("username", "english-owner", "password", password)).html();
+            assertThat(missing.expectFirst("[role=alert]").text()).isEqualTo("Confirm that you have read the privacy policy.");
+            form = missing.expectFirst("form[action=/register]");
+            var created = guest.postForm(form, Map.of("username", "english-owner", "password", password,
+                    "privacyNotice", form.expectFirst("[name=privacyNotice]").val())).html();
+            assertThat(created.expectFirst("[role=status]").text()).isEqualTo("Your account has been created.");
+            assertThat(created.expectFirst("main").text()).contains("Keep this single-use code in a safe place.");
+            String code = created.expectFirst("#recovery-code").text();
+
+            var recovery = guest.get("/recover").html();
+            assertThat(recovery.expectFirst("main h1").text()).isEqualTo("Recover access");
+            picker = recovery.expectFirst("form.language-picker");
+            language = guest.postForm(picker, Map.of("language", "en", "screen", picker.expectFirst("[name=screen]").val()));
+            assertThat(language.location()).isEqualTo("/recover");
+            var recoverForm = guest.get(language.location()).html().expectFirst("form[action=/recover]");
+            var invalid = guest.postForm(recoverForm, Map.of("code", "invalid", "password", password)).html();
+            assertThat(invalid.expectFirst("[role=alert]").text()).isEqualTo("The recovery code is invalid or has already been used.");
+            var changed = guest.postForm(invalid.expectFirst("form[action=/recover]"),
+                    Map.of("code", code, "password", "synthetic-replacement-password")).html();
+            assertThat(changed.expectFirst("[role=status]").text()).isEqualTo("Your password has been changed. Sign in again.");
+            assertThat(changed.expectFirst("#recovery-code").text()).isNotEqualTo(code);
+        }
+    }
+
+    @Test
+    void registeredOwnersKeepSeparateLanguagePreferencesAcrossBrowsers() throws Exception {
+        try (var app = startPilot("synthetic-pilot-password", "--budget.registration-enabled=true")) {
+            var accounts = app.getBean(RegisteredAccounts.class);
+            String password = "synthetic-registration-password";
+            accounts.register("owner-one", password).orElseThrow();
+            accounts.register("owner-two", password).orElseThrow();
+            var first = new Browser(app);
+            first.login("OWNER-ONE", password);
+            var picker = first.get("/recover").html().expectFirst("form.language-picker");
+            assertThat(first.postForm(picker, Map.of("language", "en", "screen", "/recover")).status()).isEqualTo(303);
+            String stableOwner = accounts.find("owner-one").orElseThrow().owner();
+            assertThat(stableOwner).isNotEqualTo("owner-one");
+            var jdbc = app.getBean(JdbcClient.class);
+            assertThat(jdbc.sql("SELECT owner FROM account_preferences WHERE language = 'en'").query(String.class).list())
+                    .containsExactly(stableOwner);
+
+            var returning = new Browser(app);
+            returning.login("owner-one", password);
+            assertThat(returning.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Recover access");
+            var other = new Browser(app);
+            other.login("owner-two", password);
+            assertThat(other.get("/recover").html().expectFirst("main h1").text()).isEqualTo("Восстановить доступ");
+        }
+    }
+
+    @Test
     void registrationCoexistsWithAnExistingPilotBudget() throws Exception {
         String pilotUsername = "synthetic-configured-pilot";
         String pilotPassword = "synthetic-pilot-password";
