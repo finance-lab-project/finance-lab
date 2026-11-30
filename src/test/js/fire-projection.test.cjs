@@ -22,6 +22,16 @@ test('an exact annual growth boundary reaches the goal in the twelfth month', ()
     });
 });
 
+test('distinguishes exact one-month growth from a return just below the threshold', () => {
+    const scenario = { ...input, start: '2027-03', target: '2027-04', goal: 150, contribution: 0 };
+    const exact = projectFire({ ...scenario, nominal: '12874.6337890625' });
+    assert.equal(exact.required, 0);
+    assert.equal(exact.reached, '2027-04');
+    const below = projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) });
+    assert.ok(below.required > 0 && below.required < 0.01);
+    assert.equal(below.reached, '2027-05');
+});
+
 test('end-of-month contributions reach an exact whole-year goal in the twelfth month', () => {
     const scenario = { ...input, capital: 0, goal: 527345, contribution: 2048, nominal: 12874.6337890625 };
     assert.deepEqual(projectFire(scenario), {
