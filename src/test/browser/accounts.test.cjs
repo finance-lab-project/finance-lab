@@ -368,4 +368,22 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('button[type=submit]').click();
     assert.equal(await reached.innerText(), '2028-03');
     await assertScenarioAmounts(150, 0);
+
+    await page.goto(investments);
+    const account = page.locator('.investment-account').filter({ hasText: 'Projection balance' });
+    await account.locator('[name="closingValue"]').fill('0');
+    await account.locator('button[type="submit"]').click();
+    await account.getByRole('status').waitFor();
+    await editFire(page, 220);
+    assert.equal(await amount(page.locator('#fire-capital')), 0);
+    await form.locator('[name=target]').fill('9999-12');
+    await form.locator('[name=contribution]').fill('0');
+    await form.locator('[name=nominal]').fill('10');
+    await form.locator('[name=inflation]').fill('0');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await form.locator('[data-results]').isVisible(), true);
+    assert.equal(await amount(form.locator('[data-projected]')), 0);
+    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
+            '<' + currency.format(0.01).replace(/\s/gu, ''));
+    assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
 });

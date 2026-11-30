@@ -37,3 +37,13 @@ test('missing inputs, already reached and unreachable goals', () => {
     assert.equal(projectFire({ ...input, contribution: 0 }).reached, null);
     assert.equal(projectFire({ ...input, inflation: 90, contribution: 1 }).reached, null);
 });
+
+test('a distant target with no starting capital or contributions remains unreachable', () => {
+    const { projected, required, reached, beyondCalendar } = projectFire({
+        ...input, start: '2027-03', target: '9999-12', capital: 0, contribution: 0, nominal: 10
+    });
+    assert.equal(projected, 0);
+    assert.ok(Number.isFinite(required) && required > 0);
+    assert.equal(reached, null);
+    assert.equal(beyondCalendar, false);
+});

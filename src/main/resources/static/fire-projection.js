@@ -3,6 +3,12 @@ function monthIndex(month) {
     return matched ? Number(matched[1]) * 12 + Number(matched[2]) - 1 : NaN;
 }
 
+function scaleByGrowth(amount, factor, logFactor) {
+    if (amount === 0) return 0;
+    if (Number.isFinite(factor)) return amount * factor;
+    return Math.sign(amount) * Math.exp(Math.log(Math.abs(amount)) + logFactor);
+}
+
 function projectFire({ capital, goal, start, target, contribution, nominal, inflation }) {
     const first = monthIndex(start);
     const months = monthIndex(target) - first;
@@ -13,10 +19,17 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
     const logRate = (annualRate >= -0.5 && Number.isFinite(annualRate) ? Math.log1p(annualRate)
             : Math.log(100 + nominal) - Math.log(100 + inflation)) / 12;
     const rate = Math.expm1(logRate);
-    const growth = Math.exp(months * logRate);
-    const annuity = rate === 0 ? months : Math.expm1(months * logRate) / rate;
-    const projected = capital * growth + contribution * annuity;
-    const required = Math.max(0, (goal - capital * growth) / annuity);
+    const exponent = months * logRate;
+    const growth = Math.exp(exponent);
+    const annuity = rate === 0 ? months : Math.expm1(exponent) / rate;
+    const logAnnuity = Number.isFinite(annuity) ? Math.log(annuity)
+            : exponent + Math.log(-Math.expm1(-exponent)) - Math.log(rate);
+    const grownCapital = scaleByGrowth(capital, growth, exponent);
+    const projected = grownCapital + scaleByGrowth(contribution, annuity, logAnnuity);
+    const shortfall = goal - grownCapital;
+    // Preserve a positive flow when the exact result is below the floating-point range.
+    const required = shortfall <= 0 ? 0 : Math.max(Number.MIN_VALUE, Number.isFinite(annuity)
+            ? shortfall / annuity : Math.exp(Math.log(shortfall) - logAnnuity));
     if (![projected, required].every(Number.isFinite)) return null;
 
     let elapsed = null;
@@ -56,7 +69,8 @@ function bindProjection(form) {
         results.hidden = scenario === null;
         if (scenario === null) return;
         form.querySelector('[data-projected]').textContent = formatter.format(scenario.projected);
-        form.querySelector('[data-required]').textContent = formatter.format(scenario.required);
+        form.querySelector('[data-required]').textContent = scenario.required > 0 && scenario.required < 0.01
+                ? '< ' + formatter.format(0.01) : formatter.format(scenario.required);
         form.querySelector('[data-reached]').textContent = scenario.reached
                 ?? (scenario.beyondCalendar ? data.beyond : data.unreachable);
     });

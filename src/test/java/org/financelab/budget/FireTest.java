@@ -171,6 +171,10 @@ class FireTest {
             assertThat(progress.expectFirst("#capital-percentage").text()).isEqualTo("10%");
             assertThat(progress.expectFirst("#capital-remaining").text()).isEqualTo("27 000 000 ₽");
             assertThat(progress.select("input[name=accountIds][checked]").eachAttr("value")).containsExactly(first, second);
+            var scenario = progress.expectFirst("form[data-fire-scenario]");
+            assertThat(new java.math.BigDecimal(scenario.attr("data-capital"))).isEqualByComparingTo("3000000");
+            assertThat(scenario.attr("data-start")).isEqualTo("2027-03");
+            assertThat(scenario.attr("data-goal")).isEqualTo("30000000");
 
             for (String invalid : new String[]{"0", "-1", "1,50"}) {
                 mvc.perform(post("/fire/goals/capital").session(desktop).principal(() -> "owner-a")
