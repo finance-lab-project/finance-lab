@@ -19,9 +19,10 @@ const baseline = {
 };
 const minimumMedian = { ...baseline.median, performance: 0.95 };
 const requiredPublic = ['/login', '/privacy'];
+const optionalPublic = ['/', '/demo'];
 const authenticatedRoutes = ['/months/2027-03', '/years/2027', '/investments/2027-03', '/fire'];
 
-function assertPublicCrawlAllowed(policy) {
+function assertPublicCrawlAllowed(policy, routes) {
     const groups = [];
     let group;
     for (const line of policy.split(/\r?\n/)) {
@@ -44,7 +45,7 @@ function assertPublicCrawlAllowed(policy) {
     for (const crawler of ['*', 'googlebot']) {
         const specific = groups.filter(({ agents }) => agents.includes(crawler));
         const applicable = specific.length ? specific : groups.filter(({ agents }) => agents.includes('*'));
-        for (const route of requiredPublic) {
+        for (const route of routes) {
             const matching = applicable.flatMap(({ rules }) => rules).filter(({ value }) => {
                 const pattern = value.replace(/\$$/, '').split('*')
                     .map(part => part.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')).join('.*');
@@ -58,13 +59,15 @@ function assertPublicCrawlAllowed(policy) {
 
 test('public crawl check rejects a valid policy that blocks either required route', () => {
     const allow = requiredPublic.map(route => 'Allow: ' + route + '$');
-    assert.doesNotThrow(() => assertPublicCrawlAllowed(['User-agent: *', ...allow, 'Disallow: /'].join('\n')));
+    assert.doesNotThrow(() => assertPublicCrawlAllowed(
+        ['User-agent: *', ...allow, 'Disallow: /'].join('\n'), requiredPublic));
     for (const [index, route] of requiredPublic.entries()) {
         const policy = ['User-agent: *', allow[1 - index], 'Disallow: /'].join('\n');
-        assert.throws(() => assertPublicCrawlAllowed(policy), new RegExp('blocks crawling ' + route));
+        assert.throws(() => assertPublicCrawlAllowed(policy, requiredPublic), new RegExp('blocks crawling ' + route));
     }
-    assert.throws(() => assertPublicCrawlAllowed('User-agent: *\nDisallow: /'), /blocks crawling/);
-    assert.throws(() => assertPublicCrawlAllowed('User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /priv*'),
+    assert.throws(() => assertPublicCrawlAllowed('User-agent: *\nDisallow: /', requiredPublic), /blocks crawling/);
+    assert.throws(() => assertPublicCrawlAllowed(
+        'User-agent: *\nAllow: /\nUser-agent: Googlebot\nDisallow: /priv*', requiredPublic),
         /blocks crawling \/privacy for googlebot/);
 });
 
@@ -89,18 +92,28 @@ test('Lighthouse comparison rejects incompatible audit conditions', () => {
         /Incompatible runner/);
 });
 
+test('public crawl check rejects a valid policy that blocks an optional guest page', () => {
+    for (const route of optionalPublic) {
+        const routes = [...requiredPublic, route];
+        const policy = ['User-agent: *', ...requiredPublic.map(page => 'Allow: ' + page + '$'),
+            'Disallow: /'].join('\n');
+        assert.throws(() => assertPublicCrawlAllowed(policy, routes),
+            { message: 'robots.txt blocks crawling ' + route + ' for *' });
+        assert.doesNotThrow(() => assertPublicCrawlAllowed(policy + '\nAllow: ' + route + '$', routes));
+    }
+});
+
 test('three Lighthouse passes per route and profile on the synthetic fixture', { skip: !requested }, async t => {
     const { baseURL, demoPage, signIn } = require('../browser/fixture.cjs');
     const guest = await demoPage(t);
     const robots = await guest.request.get('/robots.txt', { maxRedirects: 0 });
     assert.equal(robots.status(), 200);
     assert.match(robots.headers()['content-type'], /^text\/plain\b/);
-    assertPublicCrawlAllowed(await robots.text());
     const icon = await guest.request.get('/favicon.svg', { maxRedirects: 0 });
     assert.equal(icon.status(), 200);
     assert.match(icon.headers()['content-type'], /^image\/svg\+xml\b/);
     const publicRoutes = [];
-    for (const route of [...requiredPublic, '/', '/demo']) {
+    for (const route of [...requiredPublic, ...optionalPublic]) {
         const expectedUrl = new URL(route, baseURL).href;
         const response = await guest.goto(expectedUrl);
         assert.ok(response && response.status() < 500, 'Guest request failed for ' + route);
@@ -108,6 +121,7 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
         if (requiredPublic.includes(route)) assert.ok(available, 'Expected public page at ' + route);
         if (available) publicRoutes.push(route);
     }
+    assertPublicCrawlAllowed(await robots.text(), publicRoutes);
 
     const page = await demoPage(t);
     await signIn(page);
@@ -128,7 +142,7 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
         chrome: execFileSync(process.env.CHROME_BIN, ['--version'], {encoding: 'utf8'}).trim(),
         lighthouse: execFileSync('lighthouse', ['--version'], { encoding: 'utf8' }).trim(),
         runner: runnerEnvironment(), runnerImageVersion: process.env.ImageVersion, kernel: os.release(),
-        baseline, minimumMedian, unavailablePublicRoutes: ['/', '/demo'].filter(route => !publicRoutes.includes(route)),
+        baseline, minimumMedian, unavailablePublicRoutes: optionalPublic.filter(route => !publicRoutes.includes(route)),
         pages: [] };
     fs.writeFileSync(artifact, JSON.stringify(results, null, 2));
     assertComparable(results);
