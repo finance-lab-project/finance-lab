@@ -34,6 +34,33 @@ class CurrencyReportingTest {
     @TempDir Path directory;
 
     @Test
+    void ledgerShowsOriginalForeignSnapshotAndWithholdsAnIncompleteRubleTotal() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            var month = YearMonth.of(2026, 11);
+            store.addAccount("owner-a", "Ledger snapshot FX");
+            long account = store.read("owner-a", month).getLast().id();
+            var date = month.atEndOfMonth();
+            var amount = new BigDecimal("100");
+            var figures = new InvestmentStore.Figures(0, 0);
+            var path = "/investments/2026-12/accounts/" + account + "/ledger";
+            var savedRate = new ExchangeRates.Rate(new BigDecimal("90"), date, "Saved USD");
+            store.saveMonth("owner-a", account, month, figures, date,
+                    List.of(new ExchangeRates.Part("USD", amount, savedRate)));
+
+            var recorded = page(mvc, path);
+            assertThat(recorded.expectFirst("[data-snapshot-period]").text()).isEqualTo("2026-11");
+            assertThat(recorded.expectFirst("[data-snapshot-value]").text()).contains("9 000 ₽", "100 USD");
+
+            store.saveMonth("owner-a", account, month, figures, date,
+                    List.of(new ExchangeRates.Part("USD", amount, null)));
+            var incomplete = page(mvc, path).expectFirst("[data-snapshot-value]");
+            assertThat(incomplete.text()).contains("Неполный итог", "100 USD").doesNotContain("9 000 ₽");
+        }
+    }
+
+    @Test
     void savedClosingAndDatedLedgerValueAppearIndependentlyInInvestmentsAndFire() throws Exception {
         try (var app = start()) {
             var mvc = MockMvcBuilders.webAppContextSetup(app).build();
@@ -221,6 +248,13 @@ class CurrencyReportingTest {
             mvc.perform(post(ledger).principal(() -> "owner-a").param("date", "2026-10-22")
                     .param("type", "DIVIDEND").param("amount", "2").param("currency", "EUR")).andExpect(status().isFound());
             assertPayoutReports(mvc, report, "Неполный итог в ₽ · нет сохранённого курса");
+            mvc.perform(post("/language").principal(() -> "owner-a").param("screen", report).param("language", "en"))
+                    .andExpect(status().isSeeOther());
+            assertPayoutReports(mvc, report, "Incomplete RUB total · missing stored exchange rate");
+            assertThat(page(mvc, report).expectFirst("#account-" + id + " [data-ledger-income]").text())
+                    .isEqualTo("Transaction income · missing stored exchange rate.");
+            mvc.perform(post("/language").principal(() -> "owner-a").param("screen", report).param("language", "ru"))
+                    .andExpect(status().isSeeOther());
             var euro = app.getBean(InvestmentLedger.class).read("owner-a", id).getFirst();
             mvc.perform(post(ledger + "/" + euro.id()).principal(() -> "owner-a").param("date", "2026-10-22")
                     .param("type", "DIVIDEND").param("amount", "2").param("currency", "EUR").param("exchangeRate", "100"))

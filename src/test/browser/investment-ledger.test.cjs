@@ -279,4 +279,15 @@ test('ledger movements remain separate from a future-only month-end snapshot', a
     assert.equal(await rub.locator('[data-net-transfers]').innerText(), '30');
     assert.equal(await movements.locator('dd').count(), 3);
     await movements.getByText('Для расчёта остатка денег нужен начальный остаток.', { exact: false }).waitFor();
+    const picker = page.locator('.language-picker');
+    await picker.locator('select').selectOption('en');
+    await Promise.all([page.waitForNavigation(), picker.locator('button').click()]);
+    try {
+        await page.getByText('No balance has been recorded by the selected month.', { exact: true }).waitFor();
+        assert.equal(await movements.getByText('Net cash movement', { exact: true }).count(), 1);
+        assert.equal(await rub.locator('[data-net-cash]').innerText(), '40');
+    } finally {
+        await picker.locator('select').selectOption('ru');
+        await Promise.all([page.waitForNavigation(), picker.locator('button').click()]);
+    }
 });
