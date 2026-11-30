@@ -67,7 +67,7 @@ class CurrencyBalances {
     List<ExchangeRates.Part> parse(Map<String, String> fields, String key, LocalDate date,
                                   List<ExchangeRates.Part> saved, Map<String, String> errors) {
         var parts = new ArrayList<ExchangeRates.Part>();
-        for (String currency : List.of("RUB", "USD", "EUR")) {
+        for (String currency : List.of("EUR", "RUB", "USD")) {
             String name = key + "-" + currency;
             if (!fields.containsKey(name)) {
                 saved.stream().filter(part -> part.currency().equals(currency)).forEach(parts::add);
@@ -152,6 +152,18 @@ class CurrencyBalances {
                 ? ExchangeRates.money(parts.stream().map(ExchangeRates.Part::rubles).reduce(BigDecimal.ZERO, BigDecimal::add))
                 : null;
         return new Valuation(date, parts, total, missing);
+    }
+
+    Map<String, BigDecimal> historyRates(YearMonth month, Map<String, List<ExchangeRates.Part>> fields) {
+        var result = new LinkedHashMap<String, BigDecimal>();
+        for (String currency : List.of("RUB", "USD", "EUR")) {
+            var rate = rates.applicable(currency, valuationDate(month));
+            if (rate != null) result.put(currency, rate.rublesPerUnit());
+        }
+        fields.forEach((key, parts) -> parts.forEach(part -> {
+            if (part.rate() != null) result.put(key + "-" + part.currency(), part.rate().rublesPerUnit());
+        }));
+        return result;
     }
 
     static Map<String, String> inputs(Map<String, List<ExchangeRates.Part>> fields) {

@@ -1,6 +1,7 @@
 package org.financelab.budget;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -25,25 +26,61 @@ class MonthStore {
     record HistoricalCategory(String code, String name, long plan, long actual, boolean recorded,
                               boolean explicitPlan, boolean actualRecorded, long effectivePlan) {}
     record HistoricalEdit(String code, long plan, long actual, boolean actualProvided, boolean planProvided) {}
-    record History(MonthBudget.Figures figures, long planRevision, List<HistoricalCategory> categories) {
-        public String percent(long amount) {
-            return figures.income() == 0 ? "—" : PlanCalculator.displayedPercent(amount, figures.income()) + " %";
+    record History(MonthBudget.Figures figures, long planRevision, List<HistoricalCategory> categories) {}
+
+    record Cash(LocalDate date, long cardBalance, BigDecimal opening, BigDecimal balance) {}
+    private record Reference(LocalDate date, long cardBalance, BigInteger legacyLaterMovement) {}
+
+    private record Unpriced(YearMonth month, String currency) {}
+
+    // Keep unresolved original amounts separate by valuation month and currency. Equal
+    // movements on opposite sides of a calculation cancel even before a rate is available.
+    private static class CashMovement {
+        BigDecimal rubles;
+        final Map<Unpriced, BigDecimal> unpriced = new HashMap<>();
+
+        CashMovement(Number rubles) {
+            this.rubles = new BigDecimal(rubles.toString());
+        }
+
+        void addOriginals(YearMonth month, Map<String, List<ExchangeRates.Part>> fields, boolean reverse) {
+            fields.forEach((field, parts) -> {
+                boolean inflow = field.equals("income") != reverse;
+                for (var part : parts) {
+                    BigDecimal converted = part.rubles();
+                    if (converted == null) {
+                        unpriced.merge(new Unpriced(month, part.currency()),
+                                inflow ? part.amount() : part.amount().negate(), BigDecimal::add);
+                    } else {
+                        rubles = rubles.add(inflow ? converted : converted.negate());
+                    }
+                }
+            });
+        }
+
+        void accumulate(CashMovement movement, boolean subtract) {
+            rubles = subtract ? rubles.subtract(movement.rubles) : rubles.add(movement.rubles);
+            movement.unpriced.forEach((key, amount) ->
+                    unpriced.merge(key, subtract ? amount.negate() : amount, BigDecimal::add));
+        }
+
+        BigDecimal total() {
+            return unpriced.values().stream().anyMatch(amount -> amount.signum() != 0)
+                    ? null : ExchangeRates.money(rubles);
         }
     }
-
-    record Cash(LocalDate date, long cardBalance, BigInteger opening, BigInteger balance) {}
-    private record Reference(LocalDate date, long cardBalance, BigInteger legacyLaterMovement) {}
 
     @Transactional
     public void reconcile(String owner, LocalDate date, long cardBalance) {
         // Before an owner's first snapshot, past-month entries belong to their budget month.
         // Keep the day for same-month entries and preserve new movements after the snapshot.
-        jdbc.sql("""
-                UPDATE cash_movement
-                   SET effective_date = date(period || '-01', '+1 month', '-1 day')
-                 WHERE owner = :owner AND substr(effective_date, 1, 7) > period
-                   AND NOT EXISTS (SELECT 1 FROM cash_reconciliation WHERE owner = :owner)
-                """).param("owner", owner).update();
+        for (String table : List.of("cash_movement", "cash_unpriced_movement")) {
+            jdbc.sql("UPDATE " + table + """
+                       SET effective_date = date(period || '-01', '+1 month', '-1 day')
+                     WHERE owner = :owner AND substr(effective_date, 1, 7) > period
+                       AND NOT EXISTS (SELECT 1 FROM cash_reconciliation WHERE owner = :owner)
+                    """).param("owner", owner).update();
+        }
         // Older databases have only an aggregate for edits after the original reference.
         jdbc.sql("""
                 INSERT INTO cash_movement (owner, period, effective_date, amount)
@@ -64,16 +101,25 @@ class MonthStore {
         if (reference == null) return null;
         YearMonth referenceMonth = YearMonth.from(reference.date());
         if (month.isBefore(referenceMonth)) return null;
-        BigInteger throughReferenceMonth = movement(owner, referenceMonth);
-        BigInteger laterMovement = jdbc.sql("""
+        var throughReference = movement(owner, referenceMonth);
+        var balance = new CashMovement(reference.cardBalance());
+        balance.rubles = balance.rubles.add(new BigDecimal(reference.legacyLaterMovement()));
+        jdbc.sql("""
                 SELECT amount FROM cash_movement WHERE owner = ? AND period <= ? AND effective_date > ?
-                """).params(owner, referenceMonth.toString(), reference.date().toString())
-                .query((rs, i) -> new BigInteger(rs.getString(1))).list().stream()
-                .reduce(BigInteger.ZERO, BigInteger::add);
-        BigInteger opening = BigInteger.valueOf(reference.cardBalance())
-                .subtract(throughReferenceMonth).add(laterMovement).add(reference.legacyLaterMovement());
-        BigInteger throughMonth = month.equals(referenceMonth) ? throughReferenceMonth : movement(owner, month);
-        return new Cash(reference.date(), reference.cardBalance(), opening, opening.add(throughMonth));
+                """).params(owner, referenceMonth.toString(), reference.date().toString()).query(rs -> {
+                    balance.rubles = balance.rubles.add(new BigDecimal(rs.getString("amount")));
+                });
+        jdbc.sql("""
+                SELECT period, currency, amount FROM cash_unpriced_movement
+                 WHERE owner = ? AND period <= ? AND effective_date > ?
+                """).params(owner, referenceMonth.toString(), reference.date().toString()).query(rs -> {
+                    var key = new Unpriced(YearMonth.parse(rs.getString("period")), rs.getString("currency"));
+                    balance.unpriced.merge(key, new BigDecimal(rs.getString("amount")), BigDecimal::add);
+                });
+        balance.accumulate(throughReference, true);
+        BigDecimal opening = balance.total();
+        balance.accumulate(month.equals(referenceMonth) ? throughReference : movement(owner, month), false);
+        return new Cash(reference.date(), reference.cardBalance(), opening, balance.total());
     }
 
     LocalDate reconciliationDate(String owner) {
@@ -86,26 +132,34 @@ class MonthStore {
                         new BigInteger(rs.getString(3)))).optional();
     }
 
-    private BigInteger movement(String owner, YearMonth through) {
-        return jdbc.sql("""
+    private CashMovement movement(String owner, YearMonth through) {
+        BigInteger base = jdbc.sql("""
                 SELECT income, contributions FROM month_actuals WHERE owner = :owner AND period <= :period
                 UNION ALL
                 SELECT 0, actual FROM category_month WHERE owner = :owner AND period <= :period
                 """).param("owner", owner).param("period", through.toString())
                 .query((rs, i) -> net(rs.getLong(1), rs.getLong(2))).list().stream()
                 .reduce(BigInteger.ZERO, BigInteger::add);
+        var result = new CashMovement(base);
+        currencies.budgetRange(owner, YearMonth.of(1, 1), through)
+                .forEach((month, fields) -> result.addOriginals(month, fields, false));
+        return result;
     }
 
     private static BigInteger net(long income, long outflow) {
         return BigInteger.valueOf(income).subtract(BigInteger.valueOf(outflow));
     }
 
-    private void trackMovement(String owner, YearMonth month, LocalDate correction, BigInteger change) {
+    private void trackMovement(String owner, YearMonth month, LocalDate correction, BigInteger baseChange,
+                               Map<String, List<ExchangeRates.Part>> previous,
+                               Map<String, List<ExchangeRates.Part>> submitted) {
         LocalDate referenceDate = reconciliationDate(owner);
         if (correction != null && (referenceDate == null || !correction.isBefore(referenceDate))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Дата сверки изменилась.");
         }
-        if (change.signum() == 0) return;
+        var change = new CashMovement(baseChange);
+        change.addOriginals(month, previous, true);
+        change.addOriginals(month, submitted, false);
 
         LocalDate effectiveDate = correction;
         if (effectiveDate == null) {
@@ -116,8 +170,17 @@ class MonthStore {
                 effectiveDate = effectiveDate.plusDays(1);
             }
         }
-        jdbc.sql("INSERT INTO cash_movement (owner, period, effective_date, amount) VALUES (?, ?, ?, ?)")
-                .params(owner, month.toString(), effectiveDate.toString(), change.toString()).update();
+        if (change.rubles.signum() != 0) {
+            jdbc.sql("INSERT INTO cash_movement (owner, period, effective_date, amount) VALUES (?, ?, ?, ?)")
+                    .params(owner, month.toString(), effectiveDate.toString(),
+                            change.rubles.stripTrailingZeros().toPlainString()).update();
+        }
+        for (var entry : change.unpriced.entrySet()) {
+            if (entry.getValue().signum() == 0) continue;
+            jdbc.sql("INSERT INTO cash_unpriced_movement (owner, period, effective_date, currency, amount) VALUES (?, ?, ?, ?, ?)")
+                    .params(owner, month.toString(), effectiveDate.toString(), entry.getKey().currency(),
+                            entry.getValue().toPlainString()).update();
+        }
     }
 
     private final PlanStore plans;
@@ -311,7 +374,8 @@ class MonthStore {
     @Transactional
     public boolean replace(String owner, YearMonth month, MonthBudget saved, long revision, MonthActuals actuals,
                            LocalDate correction, Map<String, List<ExchangeRates.Part>> foreign) {
-        boolean currencyChanged = !foreign.equals(currencies.budget(owner, month));
+        var previous = currencies.budget(owner, month);
+        boolean currencyChanged = !foreign.equals(previous);
         var figures = submittedFigures(recordedBase(actuals.income(), foreign, "income"),
                 recordedBase(actuals.contributions(), foreign, "contributions"), revision);
         boolean changed = currencyChanged || !figures.equals(saved.figures())
@@ -333,7 +397,7 @@ class MonthStore {
                     actual == null ? 0 : 1);
         }
         if (currencyChanged) currencies.saveBudget(owner, month, foreign);
-        trackMovement(owner, month, correction, change);
+        trackMovement(owner, month, correction, change, previous, foreign);
         if (changed) refreshPlan(owner, month, period.current());
         return true;
     }
@@ -365,8 +429,9 @@ class MonthStore {
                 .reduce(BigInteger.ZERO, BigInteger::add));
         change = change.subtract(categories.stream().map(row -> BigInteger.valueOf(row.actual()))
                 .reduce(BigInteger.ZERO, BigInteger::add));
+        var previous = currencies.budget(owner, month);
         currencies.saveBudget(owner, month, foreign);
-        trackMovement(owner, month, correction, change);
+        trackMovement(owner, month, correction, change, previous, foreign);
         refreshPlan(owner, month, current);
         return true;
     }
