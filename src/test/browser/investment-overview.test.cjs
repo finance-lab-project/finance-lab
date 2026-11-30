@@ -80,6 +80,7 @@ test('ledger portfolio shows dated value, cash, flows, payouts and account drill
     })) {
         assert.equal(await rub.locator('[data-' + metric + ']').innerText(), expected, metric);
     }
+    assert.equal(await rub.locator('[data-investment-result]').innerText(), '+80 RUB');
     assert.match(await page.locator('#portfolio-valuation-date').innerText(), /^2026-11-(2[7-9]|30)$/);
     await page.getByRole('link', { name: 'Позиции за выбранный месяц', exact: true }).tap();
     assert.equal(new URL(page.url()).hash, '#portfolio-holdings');
@@ -189,4 +190,54 @@ test('portfolio combines two accounts and drill-down scopes totals and transacti
         ['-1000 RUB', '100 RUB', '10000 RUB']);
     const withdrawal = transactions.filter({ hasText: 'Вывод' });
     assert.equal(await withdrawal.locator('[data-cash-change]').innerText(), '-1000 RUB');
+});
+
+test('current drawdown and lifetime profit distinguish market loss from external flows', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+    const rub = page.locator('#ledger-overview [data-currency="RUB"]');
+    const add = (type, fields) => addTransaction(page, type, fields);
+
+    async function assertPerformance(invested, profit, drawdown) {
+        await page.goto(ledgerUrl);
+        await rub.waitFor();
+        assert.equal(await rub.locator('[data-net-invested]').innerText(), invested);
+        assert.equal(await rub.locator('[data-investment-result]').innerText(), profit);
+        assert.equal(await rub.locator('[data-drawdown]').innerText(), drawdown);
+    }
+
+    await add('TRANSFER_IN', { date: '2026-11-24', amount: '110000' });
+    await add('TRANSFER_OUT', { date: '2026-11-25', amount: '10000' });
+    await assertPerformance('100000', '0 RUB', '0%');
+
+    await add('BUY', {
+        date: '2026-11-26', instrument: 'DRAWDEMO', units: '1000', unitPrice: '100',
+    });
+    await assertPerformance('100000', '+8000 RUB', '−10%');
+    assert.equal(await rub.locator('[data-first-observation]').getAttribute('datetime'), '2026-11-24');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
+    assert.equal(await rub.locator('[data-performance-incomplete]').count(), 0);
+
+    // Free up cash at the closing quote before withdrawing it.
+    await add('SELL', { date: '2026-11-28', instrument: 'DRAWDEMO', units: '100', unitPrice: '108' });
+    await add('TRANSFER_OUT', { date: '2026-11-28', amount: '8000' });
+    await assertPerformance('92000', '+8000 RUB', '−10%');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
+
+    await add('BUY', { date: '2026-11-29', instrument: 'UNQUOTED', units: '1', unitPrice: '25' });
+    await assertPerformance('92000', 'Incomplete valuation', 'No reliable peak');
+    await rub.locator('[data-performance-incomplete]').waitFor();
+    assert.equal(await rub.locator('[data-peak-date]').count(), 0);
+
+    await add('SELL', { date: '2026-11-30', instrument: 'UNQUOTED', units: '1', unitPrice: '25' });
+    await assertPerformance('92000', '+8000 RUB', '0%');
+    await rub.locator('[data-performance-incomplete]').waitFor();
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-30');
+
+    await page.goto('/investments/2026-11');
+    assert.equal(await rub.locator('[data-investment-result]').innerText(), '+8000 RUB');
 });

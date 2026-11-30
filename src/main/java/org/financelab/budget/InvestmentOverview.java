@@ -1,10 +1,13 @@
 package org.financelab.budget;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -24,7 +27,7 @@ class InvestmentOverview {
     }
 
     record Snapshot(LocalDate date, boolean hasEntries, boolean unknownOpeningComposition, List<CurrencySummary> totals,
-                    List<MarketValuations.Position> holdings) {}
+                    List<MarketValuations.Position> holdings, Map<String, Performance> performance) {}
 
     record CurrencySummary(String currency, String value, String cash, String inflows, String outflows,
                            String netTransfers, String payouts, String change, String profit) {}
@@ -33,7 +36,7 @@ class InvestmentOverview {
         LocalDate today = period.todayInMoscow();
         LocalDate start = month.atDay(1);
         LocalDate date = month.atEndOfMonth().isBefore(today) ? month.atEndOfMonth() : today;
-        if (date.isBefore(start)) return new Snapshot(date, false, false, List.of(), List.of());
+        if (date.isBefore(start)) return new Snapshot(date, false, false, List.of(), List.of(), Map.of());
 
         var history = ledger.overviewHistory(owner, accountId, date);
         var entries = history.entries();
@@ -71,13 +74,130 @@ class InvestmentOverview {
                     display(in), display(out), display(netTransfers), display(payouts.getOrDefault(currency, ZERO)),
                     display(change), display(profit));
         }).toList();
-        return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings);
+        return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings,
+                performance(entries, currencies, history.latestOpening(), unknownOpening, date));
+    }
+
+    record Performance(String netInvested, String profit, String drawdown, LocalDate firstObservation, LocalDate peakDate,
+                       boolean incomplete) {}
+
+    private Map<String, Performance> performance(List<InvestmentLedger.Entry> entries, Set<String> currencies,
+                                                  LocalDate opening, boolean unknownOpening, LocalDate date) {
+        var tracks = new TreeMap<String, PerformanceTrack>();
+        currencies.forEach(currency -> tracks.put(currency, new PerformanceTrack(opening != null || unknownOpening)));
+        if (!unknownOpening && !entries.isEmpty()) {
+            var days = new TreeSet<LocalDate>();
+            var flows = new TreeMap<LocalDate, Map<String, BigDecimal>>();
+            var quotes = new TreeMap<String, NavigableMap<LocalDate, MarketValuations.Quote>>();
+            for (var entry : entries) {
+                LocalDate day = LocalDate.parse(entry.date());
+                days.add(day);
+                if (entry.type() == InvestmentLedger.Type.TRANSFER_IN
+                        || entry.type() == InvestmentLedger.Type.TRANSFER_OUT) {
+                    var flow = entry.type() == InvestmentLedger.Type.TRANSFER_IN ? entry.gross() : entry.gross().negate();
+                    flows.computeIfAbsent(day, ignored -> new TreeMap<>()).merge(entry.currency(), flow, BigDecimal::add);
+                }
+                if (entry.type().trade()) quotes.putIfAbsent(MoexQuotes.holdingKey(entry.instrument()), null);
+            }
+            LocalDate firstDay = days.first();
+            quotes.replaceAll((instrument, ignored) -> valuations.history(instrument, firstDay, date));
+            for (var series : quotes.values()) {
+                for (LocalDate quoteDate : series.keySet()) {
+                    addObservation(days, quoteDate, firstDay, date);
+                    addObservation(days, MarketValuations.firstStaleDate(quoteDate), firstDay, date);
+                }
+            }
+            days.add(date);
+            for (LocalDate day : days) {
+                var holdings = valuations.positions(entries, day, instrument -> {
+                    var quote = quotes.get(instrument).floorEntry(day);
+                    return quote == null ? null : quote.getValue();
+                });
+                var valuation = snapshot(entries, day, holdings, true);
+                var dayFlows = flows.getOrDefault(day, Map.of());
+                tracks.forEach((currency, track) -> track.observe(day,
+                        valuation.incompleteCurrencies.contains(currency) ? null : valuation.value.getOrDefault(currency, ZERO),
+                        dayFlows.getOrDefault(currency, ZERO)));
+            }
+        }
+        var result = new TreeMap<String, Performance>();
+        tracks.forEach((currency, track) -> result.put(currency, track.result(opening == null && !unknownOpening)));
+        return result;
+    }
+
+    private static void addObservation(Set<LocalDate> days, LocalDate day, LocalDate first, LocalDate last) {
+        if (!day.isBefore(first) && !day.isAfter(last)) days.add(day);
+    }
+
+    private static class PerformanceTrack {
+        private static final MathContext PRECISION = MathContext.DECIMAL128;
+        private BigDecimal invested = ZERO;
+        private BigDecimal previous = ZERO;
+        private BigDecimal index = BigDecimal.ONE;
+        private BigDecimal peak = BigDecimal.ONE;
+        private LocalDate firstObservation;
+        private LocalDate peakDate;
+        private boolean incomplete;
+        private boolean gap;
+
+        PerformanceTrack(boolean incomplete) {
+            this.incomplete = incomplete;
+        }
+
+        void observe(LocalDate day, BigDecimal value, BigDecimal flow) {
+            invested = invested.add(flow);
+            if (value == null || value.signum() < 0) {
+                incomplete = true;
+                gap = true;
+                previous = value;
+                firstObservation = peakDate = null;
+                return;
+            }
+
+            if (gap || (previous.signum() == 0 && flow.signum() <= 0 && value.signum() > 0)) {
+                if (value.signum() > 0) {
+                    firstObservation = peakDate = day;
+                    index = peak = BigDecimal.ONE;
+                    gap = false;
+                }
+            } else if (previous.signum() > 0 || flow.signum() > 0) {
+                // Same-day external flows are applied at the close, except when funding an empty portfolio.
+                var base = previous.signum() > 0 ? previous : flow;
+                var beforeFlow = previous.signum() > 0 ? value.subtract(flow) : value;
+                if (beforeFlow.signum() < 0 || (index.signum() == 0 && value.signum() > 0)) {
+                    incomplete = true;
+                    firstObservation = peakDate = value.signum() > 0 ? day : null;
+                    index = peak = BigDecimal.ONE;
+                } else {
+                    if (firstObservation == null) firstObservation = peakDate = day;
+                    index = index.multiply(beforeFlow.divide(base, PRECISION), PRECISION);
+                    if (index.compareTo(peak) > 0) {
+                        peak = index;
+                        peakDate = day;
+                    }
+                }
+            }
+            previous = value;
+        }
+
+        Performance result(boolean knownCapital) {
+            var drawdown = firstObservation == null ? null : index.divide(peak, PRECISION).subtract(BigDecimal.ONE)
+                    .movePointRight(2).setScale(2, RoundingMode.HALF_UP);
+            var profit = knownCapital && previous != null ? previous.subtract(invested) : null;
+            return new Performance(knownCapital ? display(invested) : null, signed(profit), signed(drawdown),
+                    firstObservation, peakDate, incomplete);
+        }
     }
 
     private record Valuation(Map<String, BigDecimal> cash, Map<String, BigDecimal> value,
                              Set<String> incompleteCurrencies, List<MarketValuations.Position> holdings) {}
 
     private Valuation snapshot(List<InvestmentLedger.Entry> entries, LocalDate date) {
+        return snapshot(entries, date, valuations.asOf(entries, date, true), false);
+    }
+
+    private Valuation snapshot(List<InvestmentLedger.Entry> entries, LocalDate date,
+                               List<MarketValuations.Position> holdings, boolean requireFreshPrices) {
         var cash = new TreeMap<String, BigDecimal>();
         for (var entry : entries) {
             if (!LocalDate.parse(entry.date()).isAfter(date)) {
@@ -85,10 +205,9 @@ class InvestmentOverview {
             }
         }
         var value = new TreeMap<>(cash);
-        var holdings = valuations.asOf(entries, date, true);
         var incompleteCurrencies = new TreeSet<String>();
         for (var holding : holdings) {
-            if (holding.value() == null) {
+            if (holding.value() == null || (requireFreshPrices && holding.stale())) {
                 if (holding.currency() != null) {
                     incompleteCurrencies.add(holding.currency());
                     value.putIfAbsent(holding.currency(), ZERO);
@@ -115,6 +234,12 @@ class InvestmentOverview {
         }
         return unitsByCurrency.entrySet().stream().filter(entry -> entry.getValue().signum() != 0)
                 .map(Map.Entry::getKey).toList();
+    }
+
+    private static String signed(BigDecimal value) {
+        if (value == null) return null;
+        if (value.signum() == 0) return "0";
+        return (value.signum() < 0 ? "−" : "+") + display(value.abs());
     }
 
     private static String display(BigDecimal value) {
