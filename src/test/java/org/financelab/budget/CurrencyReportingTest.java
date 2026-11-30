@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.mock.web.MockServletContext;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 
@@ -326,6 +327,71 @@ class CurrencyReportingTest {
             assertCash(mvc, march, missing, missing);
             submit(mvc, page(mvc, october).expectFirst("#month-form"), Map.of("income-USD", "100"));
             assertCash(mvc, march, missing, "20 000 ₽");
+        }
+    }
+
+    @Test
+    void lateOctoberRateDoesNotRepriceAnUnchangedOriginalOrMoveReconciledCash() throws Exception {
+        try (var app = new SpringApplicationBuilder(FinanceLabApplication.class)
+                .contextFactory(type -> new GenericWebApplicationContext(new MockServletContext()))
+                .run("--spring.datasource.url=jdbc:sqlite:" + directory.resolve("pilot.sqlite"),
+                        "--budget.pilot-password-hash=" + new BCryptPasswordEncoder().encode("test-pilot-password"),
+                        "--budget.current-month=2027-03", "--budget.instrument-catalogue.synthetic=true",
+                        "--spring.main.banner-mode=off", "--logging.level.root=WARN")) {
+            var jdbc = app.getBean(JdbcClient.class);
+            var mvc = MockMvcBuilders.webAppContextSetup((GenericWebApplicationContext) app).build();
+            String october = "/months/2026-10?edit=true";
+            String march = "/months/2027-03";
+            submit(mvc, page(mvc, october).expectFirst("#month-form"), Map.of("income-USD", "100"));
+            submit(mvc, page(mvc, march).expectFirst("#cash-reconciliation-form"),
+                    Map.of("referenceDate", "2027-03-15", "cardBalance", "20000"));
+            String missing = "Неполный итог в ₽ · нет курса";
+            assertCash(mvc, march, missing, "20 000 ₽");
+
+            jdbc.sql("INSERT INTO fx_publication VALUES ('2026-10-30','90','100')").update();
+            var form = page(mvc, october).expectFirst("#month-form");
+            String revision = form.expectFirst("[name=revision]").val();
+            submit(mvc, form, Map.of("income-USD", "100.00"));
+            assertThat(page(mvc, october).expectFirst("[name=revision]").val()).isEqualTo(revision);
+            var history = page(mvc, "/history/2026-10").expectFirst("#history-form");
+            var usd = history.expectFirst("[name=income-USD]");
+            assertThat(usd.attr("data-rate")).isEqualTo("90");
+            assertThat(usd.hasAttr("data-saved-rate")).isFalse();
+            submit(mvc, history, Map.of());
+            assertThat(page(mvc, october).expectFirst("#actual-income").text()).contains(missing, "100 USD");
+            assertCash(mvc, march, missing, "20 000 ₽");
+            assertThat(jdbc.sql("SELECT count(*) FROM cash_movement").query(Integer.class).single()).isZero();
+            assertThat(jdbc.sql("SELECT count(*) FROM cash_unpriced_movement").query(Integer.class).single()).isOne();
+        }
+    }
+
+    @Test
+    void automaticEssentialPlanUsesCompleteOriginalsAndCountsLegacyRublesOnce() throws Exception {
+        try (var app = start()) {
+            var jdbc = app.getBean(JdbcClient.class);
+            jdbc.sql("INSERT INTO planning_settings VALUES ('owner-a','2026-01',30000,'1/1',1)").update();
+            jdbc.sql("""
+                    INSERT INTO planning_category VALUES
+                    ('owner-a','2026-01','food','Food','essential',1,'amount','500',500)
+                    """).update();
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var plans = app.getBean(PlanStore.class);
+            YearMonth march = YearMonth.of(2027, 3);
+            String november = "/history/2026-11";
+            submit(mvc, page(mvc, november).expectFirst("#history-form"), Map.of("amount-food-EUR", "120"));
+            assertThat(plans.read("owner-a", march).draft().rows().getFirst().value()).isEqualTo("1000");
+
+            submit(mvc, page(mvc, november).expectFirst("#history-form"),
+                    Map.of("amount-food", "1200", "amount-food-USD", "40"));
+            assertThat(plans.read("owner-a", march).draft().rows().getFirst().value()).isEqualTo("1400");
+
+            // An incomplete October total must keep the last plan, even with known RUB spending.
+            String october = "/history/2026-10";
+            submit(mvc, page(mvc, october).expectFirst("#history-form"),
+                    Map.of("amount-food", "1200", "amount-food-USD", "1"));
+            assertThat(plans.read("owner-a", march).draft().rows().getFirst().value()).isEqualTo("1400");
+            submit(mvc, page(mvc, october).expectFirst("#history-form"), Map.of("amount-food-USD", "0"));
+            assertThat(plans.read("owner-a", march).draft().rows().getFirst().value()).isEqualTo("1500");
         }
     }
 

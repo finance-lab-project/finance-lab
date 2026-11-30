@@ -111,7 +111,7 @@ class CurrencyBalances {
             try {
                 BigDecimal amount = ExchangeRates.amount(input);
                 var previous = saved.stream().filter(part -> part.currency().equals(currency)
-                        && part.amount().compareTo(amount) == 0 && part.rate() != null).findFirst();
+                        && part.amount().compareTo(amount) == 0).findFirst();
                 parts.add(previous.orElseGet(() -> new ExchangeRates.Part(currency, amount, rates.applicable(currency, date))));
             } catch (IllegalArgumentException invalid) {
                 errors.put(name, invalid.getMessage());
