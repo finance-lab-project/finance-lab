@@ -30,16 +30,20 @@ class CapitalAllocationController {
 
     @GetMapping
     String show(Principal principal, @RequestParam(required = false) LocalDate date, Model model) {
-        if (date == null) date = period.todayInMoscow();
+        report(PilotIdentity.ownerId(principal), date == null ? period.todayInMoscow() : date, model);
+        return "fire-allocation";
+    }
+
+    private CapitalAllocation.Report report(String owner, LocalDate date, Model model) {
         if (date.isAfter(period.todayInMoscow()) || date.getYear() < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        var owner = PilotIdentity.ownerId(principal);
         var selected = store.accounts(owner).stream().filter(FireStore.Account::selected).toList();
         model.addAttribute("selected", selected);
         model.addAttribute("date", date);
         model.addAttribute("today", period.todayInMoscow());
-        model.addAttribute("report", allocation.at(owner, selected, date));
+        var report = allocation.at(owner, selected, date);
+        model.addAttribute("report", report);
         model.addAttribute("types", List.of("unknown", "equity", "bond", "fund", "cash", "other"));
-        return "fire-allocation";
+        return report;
     }
 
     @PostMapping
@@ -47,17 +51,21 @@ class CapitalAllocationController {
                 @RequestParam String instrument, @RequestParam String direct, @RequestParam String source,
                 @RequestParam String classes, @RequestParam String factors, Model model, HttpServletResponse response) {
         String key = MoexQuotes.holdingKey(instrument.strip());
+        String owner = PilotIdentity.ownerId(principal);
+        var report = report(owner, date, model);
+        var holding = report.holdings().stream().filter(h -> !h.cash() && h.identifier().equals(key))
+                .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         try {
-            if (effective.isAfter(date) || effective.getYear() < 1 || date.isAfter(period.todayInMoscow())) {
+            if (effective.isAfter(date) || effective.getYear() < 1 || (holding.fixedClass() && !holding.direct().equals(direct))) {
                 throw new IllegalArgumentException();
             }
-            mappings.save(PilotIdentity.ownerId(principal), new ExposureMappings.Mapping(key, effective, source,
+            mappings.save(owner, new ExposureMappings.Mapping(key, effective, source,
                     direct, ExposureMappings.weights(classes, true), ExposureMappings.weights(factors, false)));
         } catch (IllegalArgumentException invalid) {
             response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
             model.addAttribute("invalid", key);
             model.addAttribute("draft", new Draft(effective, direct, source, classes, factors));
-            return show(principal, date, model);
+            return "fire-allocation";
         }
         return "redirect:/fire/allocation?date=" + date;
     }

@@ -58,7 +58,8 @@
                     <p th:if="${failed}" class="error" role="alert" th:text="#{allocation.invalid}"></p>
                     <label class="setting-field"><span th:text="#{allocation.effective}"></span><input type="date" name="effective" th:value="${failed ? draft.effective() : date}" th:max="${date}" required></label>
                     <label class="setting-field"><span th:text="#{allocation.source}"></span><input type="text" name="source" maxlength="300" th:value="${failed ? draft.source() : mapping?.source()}" required></label>
-                    <label class="setting-field"><span th:text="#{allocation.direct}"></span><select name="direct">
+                    <input th:if="${holding.fixedClass()}" type="hidden" name="direct" th:value="${holding.direct()}">
+                    <label class="setting-field"><span th:text="#{allocation.direct}"></span><select name="direct" th:disabled="${holding.fixedClass()}">
                         <option th:each="type : ${types}" th:value="${type}" th:selected="${type == (failed ? draft.direct() : holding.direct())}" th:text="${#messages.msg('allocation.class.' + type)}"></option>
                     </select></label>
                     <label class="setting-field"><span th:text="#{allocation.class-input}"></span><textarea name="classes" rows="3" maxlength="8000" th:text="${failed ? draft.classes() : mapping?.classText()}"></textarea></label>

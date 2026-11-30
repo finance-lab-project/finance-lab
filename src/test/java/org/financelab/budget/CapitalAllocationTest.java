@@ -73,6 +73,12 @@ class CapitalAllocationTest {
                     .param("effective", "2026-12-01").param("direct", "fund").param("source", "Invalid")
                     .param("classes", "equity=75\nbond=26").param("factors", "")).andExpect(status().is(422));
             assertThat(allocation.at(owner, accounts, seven).lookThrough().get("equity")).isEqualByComparingTo("30");
+            mvc.perform(post(route).principal(() -> "owner-b").param("instrument", isin).param("date", seven.toString())
+                    .param("effective", "2026-12-01").param("direct", "fund").param("source", "Other owner")
+                    .param("classes", "").param("factors", "")).andExpect(status().isNotFound());
+            mvc.perform(post(route).principal(() -> owner).param("instrument", isin).param("date", seven.toString())
+                    .param("effective", "2026-12-01").param("direct", "bond").param("source", "Wrong class")
+                    .param("classes", "").param("factors", "")).andExpect(status().is(422));
             var eight = allocation.at(owner, accounts, seven.plusDays(1));
             assertThat(eight.valued()).isEqualByComparingTo("100");
             assertThat(eight.covered()).isEqualByComparingTo("60");

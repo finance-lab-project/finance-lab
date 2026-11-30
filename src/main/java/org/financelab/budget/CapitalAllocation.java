@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 class CapitalAllocation {
     record Holding(String identifier, String currency, BigDecimal value, BigDecimal rubles, String tradeDate,
-                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash) {}
+                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash, boolean fixedClass) {}
 
     record Report(List<Holding> holdings, List<String> incompleteAccounts, BigDecimal valued, BigDecimal covered,
                   int unpriced, int excluded, Map<String, BigDecimal> ownership, Map<String, BigDecimal> currencies,
@@ -54,17 +54,18 @@ class CapitalAllocation {
         var holdings = new ArrayList<Holding>();
         cash.forEach((currency, amount) -> {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
-                    null, "cash", true, null, true));
+                    null, "cash", true, null, true, true));
         });
         var metadata = mappings.at(owner, date);
         for (var position : markets.asOf(entries, date, true)) {
             var mapping = metadata.get(position.instrument());
             String direct = position.nominal() != null ? "bond" : catalogue.assetClass(position.instrument());
-            if (direct.equals("unknown") && mapping != null) direct = mapping.direct();
+            boolean fixedClass = !direct.equals("unknown");
+            if (!fixedClass && mapping != null) direct = mapping.direct();
             var value = position.value() == null ? null : new BigDecimal(position.value());
             holdings.add(new Holding(position.instrument(), position.currency(), value,
                     convert(position.currency(), value, date), position.tradeDate(), direct,
-                    !position.stale(), mapping, false));
+                    !position.stale(), mapping, false, fixedClass));
         }
         return summarize(holdings, incomplete);
     }
