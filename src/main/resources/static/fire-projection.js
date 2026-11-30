@@ -80,8 +80,9 @@ function projectFire({ capital, goal, start, target, contribution, nominal, infl
         const last = monthIndex('9999-12') - first;
         const meetsGoal = n => {
             const t = terms(n);
+            // Compare payments with the shortfall so rounding tolerance scales with the flow.
             return n % 12 !== 0 || principal.isNegative() ? gap(balance(t), targetCapital).gte(0)
-                    : flow.times(t.payments).gte(growthShortfall(n, t.growth));
+                    : gap(flow.times(t.payments), growthShortfall(n, t.growth)).gte(0);
         };
         let low = 0;
         let high = Math.min(1, last);

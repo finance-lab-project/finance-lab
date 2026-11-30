@@ -22,6 +22,14 @@ test('an exact annual growth boundary reaches the goal in the twelfth month', ()
     });
 });
 
+test('end-of-month contributions reach an exact whole-year goal in the twelfth month', () => {
+    const scenario = { ...input, capital: 0, goal: 527345, contribution: 2048, nominal: 12874.6337890625 };
+    assert.deepEqual(projectFire(scenario), {
+        projected: 527345, required: 2048, reached: '2027-11', beyondCalendar: false
+    });
+    assert.equal(projectFire({ ...scenario, goal: 527345.01 }).reached, '2027-12');
+});
+
 test('distinguishes an exact growth-only target from a genuine sub-kopeck monthly contribution', () => {
     const scenario = { ...input, goal: 113, nominal: 13, contribution: 0 };
     const exact = projectFire(scenario);
