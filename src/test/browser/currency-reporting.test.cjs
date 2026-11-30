@@ -84,9 +84,25 @@ test('historical ledger conversion stays fixed and the two account valuations st
     const checkbox = selection.getByLabel(accountName, { exact: true });
     await checkbox.check();
     await selection.getByRole('button', { name: 'Сохранить выбор счетов' }).click();
-    const values = selection.locator(':scope > div').filter({ has: checkbox });
+    const values = selection.locator(':scope > div').filter({
+        has: page.getByRole('checkbox', { name: accountName, exact: true }),
+    });
     assert.equal(compact(await values.locator('[data-closing-rub]').innerText()), '9000₽');
     assert.equal(compact(await values.locator('[data-market-rub]').innerText()), '10800₽');
+    assert.deepEqual(await values.locator('.account-valuations dt').allTextContents(), [
+        'Остаток на конец месяца · 2026-11-30',
+        'Рыночная стоимость по операциям · 2026-11-30',
+    ]);
+
+    await page.goto('/investments/2026-11');
+    await account.locator('[data-investment-ledger]').click();
+    await addEntry(page, { date: '2026-11-27', type: 'BUY', currency: 'USD', instrument: 'NOQUOTE',
+        units: '1', unitPrice: '1' });
+    for (const [path, row] of [['/investments/2026-11', account], ['/fire', values]]) {
+        await page.goto(path);
+        assert.equal(compact(await row.locator('[data-closing-rub]').innerText()), '9000₽');
+        assert.match(await row.locator('[data-market-rub]').innerText(), /Нет полной оценки.*NOQUOTE/);
+    }
 });
 
 test('monthly budget displays original subtotals with a dated conversion or an incomplete total', async t => {
