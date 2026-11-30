@@ -7,9 +7,13 @@ test('real end-month flows and a calendar goal date', () => {
     const expected = { projected: 220, required: 10, reached: '2027-11', beyondCalendar: false };
     assert.deepEqual(projectFire(input), expected);
     assert.deepEqual(projectFire({ ...input, nominal: 8, inflation: 8 }), expected);
-    const growing = projectFire({ ...input, nominal: 21, inflation: 10, goal: 110, contribution: 0 });
-    assert.ok(Math.abs(growing.projected - 110) < 1e-9);
-    assert.equal(growing.reached, '2027-11');
+});
+
+test('positive real growth compounds end-of-month contributions', () => {
+    const { projected, required, reached } = projectFire({ ...input, nominal: 21, inflation: 10 });
+    assert.ok(Math.abs(projected - 235.405366) < 1e-6, `Projected capital: ${projected}`);
+    assert.ok(Math.abs(required - 8.771554) < 1e-6, `Required monthly contribution: ${required}`);
+    assert.equal(reached, '2027-10');
 });
 test('missing inputs, already reached and unreachable goals', () => {
     assert.equal(projectFire({ ...input, nominal: NaN }), null);

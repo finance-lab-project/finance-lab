@@ -331,5 +331,14 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
             currency.format(220).replace(/\s/gu, ''));
     assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
             currency.format(10).replace(/\s/gu, ''));
+
+    await form.locator('[name=nominal]').fill('10');
+    await form.locator('button[type=submit]').click();
+    assert.equal(await form.locator('[data-results]').isVisible(), true);
+    assert.equal(await form.locator('[data-reached]').innerText(), '2028-02');
+    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''),
+            currency.format(235.41).replace(/\s/gu, ''));
+    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
+            currency.format(8.77).replace(/\s/gu, ''));
     assert.equal(new URL(page.url()).search, '');
 });
