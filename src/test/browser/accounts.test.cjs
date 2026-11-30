@@ -231,3 +231,67 @@ test('concurrent recovery accepts one password and issues a single-use replaceme
     assert.match(await second.locator('main [role="alert"]').innerText(), /уже использован/u);
     await login(first, username, newPassword);
 });
+
+test('profile language follows each owner across fresh browser sessions', async t => {
+    const first = await demoPage(t);
+    const second = await demoPage(t, true);
+    const firstAgain = await demoPage(t);
+    const secondAgain = await demoPage(t);
+    const usernameA = 'profile-a-' + randomUUID();
+    const usernameB = 'profile-b-' + randomUUID();
+
+    await first.goto('/profile');
+    assert.equal(new URL(first.url()).pathname, '/login');
+    assert.equal(await first.locator('a[href="/profile"]').count(), 0);
+    await register(first, usernameA);
+    await register(second, usernameB);
+    await login(first, usernameA, initialPassword);
+    await login(second, usernameB, initialPassword);
+
+    async function assertProfile(page, username, language) {
+        assert.equal(new URL(page.url()).pathname, '/profile');
+        assert.equal(await page.locator('html').getAttribute('lang'), language);
+        assert.equal(await page.locator('h1').innerText(), language === 'en' ? 'Profile' : 'Профиль');
+        assert.equal(await page.locator('#profile-username').innerText(), username);
+        assert.equal(await page.locator('#interface-language').inputValue(), language);
+        assert.equal(await page.locator('main form').count(), 1);
+        assert.equal(await page.locator('main form').getAttribute('action'), '/language');
+    }
+
+    async function applyLanguage(page, language) {
+        await page.locator('#interface-language').selectOption(language);
+        await Promise.all([
+            page.waitForNavigation(),
+            page.locator('main form button').click(),
+        ]);
+    }
+
+    await first.getByRole('link', { name: 'Профиль', exact: true }).click();
+    await assertProfile(first, usernameA, 'ru');
+    await second.getByRole('link', { name: 'Профиль', exact: true }).click();
+    await assertProfile(second, usernameB, 'ru');
+
+    // Give both accounts an explicit preference and change A after B has saved.
+    await applyLanguage(second, 'en');
+    await assertProfile(second, usernameB, 'en');
+    await applyLanguage(first, 'en');
+    await assertProfile(first, usernameA, 'en');
+    await applyLanguage(first, 'ru');
+    await assertProfile(first, usernameA, 'ru');
+
+    await login(firstAgain, usernameA, initialPassword);
+    await login(secondAgain, usernameB, initialPassword);
+    for (const [page, username, language, label] of [
+        [firstAgain, usernameA, 'ru', 'Профиль'],
+        [secondAgain, usernameB, 'en', 'Profile'],
+    ]) {
+        assert.equal(await page.locator('html').getAttribute('lang'), language);
+        await page.getByRole('link', { name: label, exact: true }).click();
+        await assertProfile(page, username, language);
+    }
+
+    await secondAgain.goto(month);
+    await secondAgain.locator('.budget-nav a[href="/settings"]').click();
+    assert.equal(new URL(secondAgain.url()).pathname, '/settings');
+    assert.equal(await secondAgain.locator('#plan-form h1').innerText(), 'Plan settings');
+});
