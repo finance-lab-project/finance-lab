@@ -30,8 +30,8 @@ class MonthController {
     }
 
     @GetMapping("/")
-    String home() {
-        return "redirect:/months/" + period.current();
+    String home(Principal owner) {
+        return owner == null ? "landing" : "redirect:/months/" + period.current();
     }
 
     @GetMapping("/login")
@@ -91,7 +91,7 @@ class MonthController {
         try {
             income = Long.parseLong(planningIncome);
         } catch (NumberFormatException invalid) {
-            return ResponseEntity.badRequest().body("Укажите корректный плановый доход.");
+            return ResponseEntity.badRequest().body(InterfaceLanguage.text("validation.planning-income"));
         }
         try {
             String linked = switch (unit) {

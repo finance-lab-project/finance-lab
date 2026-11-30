@@ -17,7 +17,6 @@ import org.springframework.stereotype.Component;
 class MarketValuations {
     private static final ZoneId MOSCOW = ZoneId.of("Europe/Moscow");
     private static final int STALE_AFTER_DAYS = 7;
-    private static final String SYNTHETIC_SOURCE = "Синтетические данные (формат MOEX)";
     private static final List<Quote> DEMO_QUOTES = List.of(
             new Quote("XX0000000017", LocalDate.of(2026, 11, 26), "DEMO-S", "RUB",
                     new BigDecimal("115"), null, null),
@@ -79,8 +78,10 @@ class MarketValuations {
         BigDecimal value = quote.bond()
                 ? quote.accrued() == null ? null : clean.add(quote.accrued().multiply(units))
                 : clean;
-        return new Position(instrument, display(units), synthetic ? SYNTHETIC_SOURCE : "MOEX ISS", quote.board(), quote.currency(),
-                quote.bond() ? "% от номинала" : "за единицу", display(quote.price()), quote.tradeDate().toString(),
+        return new Position(instrument, display(units),
+                synthetic ? InterfaceLanguage.text("ledger.synthetic-source") : "MOEX ISS", quote.board(), quote.currency(),
+                InterfaceLanguage.text(quote.bond() ? "ledger.percent-of-face" : "ledger.per-unit"),
+                display(quote.price()), quote.tradeDate().toString(),
                 age, age > STALE_AFTER_DAYS, display(quote.nominal()), display(quote.accrued()),
                 quote.bond() ? display(clean) : null, display(value));
     }

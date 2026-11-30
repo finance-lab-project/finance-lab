@@ -1,4 +1,5 @@
 (() => {
+    const messages = document.currentScript.dataset;
     const panel = document.querySelector('#market-valuations');
     const button = panel.querySelector('[data-refresh]');
     const interval = panel.querySelector('[data-interval]');
@@ -7,10 +8,12 @@
     const manualRefresh = panel.querySelector('[data-manual-refresh]');
     const lastRefresh = manualRefresh.querySelector('time');
     const preference = 'valuation-interval:' + panel.dataset.url;
-    const moscowClock = new Intl.DateTimeFormat('ru-RU', {
+    const moscowClock = new Intl.DateTimeFormat(document.documentElement.lang, {
         timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     });
+    const tradeDate = document.documentElement.lang === 'en'
+        ? new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' }) : null;
     const dayMs = 86400000;
     let timer;
     let midnightTimer;
@@ -19,28 +22,28 @@
 
     function render(position, today) {
         const item = document.createElement('li');
-        const holding = position.instrument + ' · Количество: ' + position.units;
+        const holding = position.instrument + ' · ' + messages.units + ': ' + position.units;
         if (!position.tradeDate) {
-            item.textContent = holding + ' · Нет котировки';
+            item.textContent = holding + ' · ' + messages.noQuote;
             return item;
         }
         const age = today === null ? position.ageDays : (today - Date.parse(position.tradeDate)) / dayMs;
         const details = [
             holding,
             position.source,
-            'Режим торгов: ' + position.board,
-            'Котировка: ' + position.price + ' ' + position.quoteUnit,
-            'Валюта: ' + position.currency,
-            'Дата торгов: ' + position.tradeDate,
-            'Возраст (дней): ' + age,
+            messages.board + ': ' + position.board,
+            messages.quote + ': ' + position.price + ' ' + position.quoteUnit,
+            messages.quoteCurrency + ': ' + position.currency,
+            messages.tradeDate + ': ' + (tradeDate ? tradeDate.format(new Date(position.tradeDate)) : position.tradeDate),
+            messages.ageDays + ': ' + age,
         ];
-        if (today !== null && age > 7) details.push('Котировка устарела');
+        if (today !== null && age > 7) details.push(messages.stale);
         if (position.nominal !== null) {
-            details.push('Номинал: ' + position.nominal + ' ' + position.currency,
-                'НКД за единицу: ' + (position.accrued === null ? 'нет данных' : position.accrued + ' ' + position.currency),
-                'Оценка без НКД: ' + position.cleanValue + ' ' + position.currency);
+            details.push(messages.nominal + ': ' + position.nominal + ' ' + position.currency,
+                messages.accrued + ': ' + (position.accrued === null ? messages.noData : position.accrued + ' ' + position.currency),
+                messages.cleanValue + ': ' + position.cleanValue + ' ' + position.currency);
         }
-        details.push('Оценка: ' + (position.value === null ? 'нет данных' : position.value + ' ' + position.currency));
+        details.push(messages.value + ': ' + (position.value === null ? messages.noData : position.value + ' ' + position.currency));
         item.textContent = details.join(' · ');
         return item;
     }
@@ -72,7 +75,7 @@
         clearTimeout(timer);
         refreshing = true;
         button.disabled = true;
-        status.textContent = 'Обновление котировок…';
+        status.textContent = messages.refreshing;
         try {
             const response = await fetch(panel.dataset.url, {
                 cache: 'no-store',
@@ -85,14 +88,14 @@
             if (byButton) {
                 const now = new Date();
                 lastRefresh.dateTime = now.toISOString();
-                lastRefresh.textContent = moscowClock.format(now) + ' (МСК)';
+                lastRefresh.textContent = moscowClock.format(now) + ' (' + messages.msk + ')';
             }
-            status.textContent = quotes.length ? 'Котировки проверены.' : 'Открытых позиций нет.';
+            status.textContent = quotes.length ? messages.checked : messages.noPositions;
         } catch {
             if (Number(interval.value) > 0) renderQuotes();
             status.textContent = positions.childElementCount
-                ? 'Не удалось обновить котировки. Показаны последние полученные данные.'
-                : 'Не удалось получить котировки. Повторите обновление.';
+                ? messages.refreshCached
+                : messages.refreshFailed;
         } finally {
             refreshing = false;
             button.disabled = false;

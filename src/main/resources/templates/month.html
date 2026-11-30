@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${title} · Finance Lab|">Месяц · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
-    <script defer th:src="@{/period-picker.js}"></script>
+    <script th:replace="~{period-picker :: script}"></script>
     <script defer th:src="@{/money.js}"></script>
     <script th:attr="data-save-unconfirmed=#{client.save-unconfirmed},
             data-month-session-ended=#{client.month-session-ended},
@@ -80,7 +80,7 @@
                     <div><dt th:text="#{ui.planned}">По плану</dt><dd id="plan-investments" th:text="${@rubles.display(allocation.investments())}"></dd></div>
                 </dl>
                 <p th:if="${allocation.target() > allocation.investments()}" class="notice" id="investment-shortfall"
-                   th:text="|После необходимых расходов до инвестиционной цели не хватает ${@rubles.display(allocation.target() - allocation.investments())}.|"></p>
+                   th:text="#{month.investment-shortfall(${@rubles.display(allocation.target() - allocation.investments())})}"></p>
                 <p th:if="${allocation.shortfall().signum() > 0}" class="notice error" id="plan-shortfall"
                    th:text="#{plan.shortfall(${@rubles.display(allocation.shortfall())})}"></p>
             </section>

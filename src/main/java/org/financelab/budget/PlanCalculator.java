@@ -45,7 +45,7 @@ final class PlanCalculator {
             if (!"essential".equals(row.group())) throw new IllegalArgumentException(InterfaceLanguage.text("ui.select-a-category-group"));
             boolean annual = "annual".equals(row.unit());
             BigInteger annualTotal = annual ? Rubles.parseWhole(row.value()) : BigInteger.ZERO;
-            if (annualTotal.signum() < 0) throw new IllegalArgumentException("Плановая сумма не может быть отрицательной.");
+            if (annualTotal.signum() < 0) throw new IllegalArgumentException(InterfaceLanguage.text("validation.negative-plan-amount"));
             long monthly = switch (row.unit()) {
                 case "amount" -> amount(row.value());
                 case "annual" -> asRubles(new Fraction(annualTotal, BigInteger.valueOf(12)));

@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="#{ui.enter-history-finance-lab}">Ввод истории · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
-    <script defer th:src="@{/period-picker.js}"></script>
+    <script th:replace="~{period-picker :: script}"></script>
     <script defer th:src="@{/money.js}"></script>
-    <script defer th:src="@{/month.js}"></script>
+    <script th:attr="data-save-unconfirmed=#{client.save-unconfirmed},
+            data-month-session-ended=#{client.month-session-ended},
+            data-month-save-failed=#{client.month-save-failed}" defer th:src="@{/month.js}"></script>
 </head>
 <body>
 <header class="app-bar">

@@ -83,6 +83,29 @@ class InvestmentLedgerController {
         return "redirect:" + path;
     }
 
+    @PostMapping("/opening")
+    String saveOpening(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+                       @PathVariable long accountId, @RequestParam Map<String, String> fields,
+                       Model model, HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        String path = path(month, accountId);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        InvestmentLedger.Opening opening;
+        try {
+            long value = Rubles.parse(fields.get("openingValue"));
+            if (value < 0) throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-opening-value"));
+            opening = new InvestmentLedger.Opening(parseDate(field(fields, "openingDate"),
+                    InterfaceLanguage.text("ledger.invalid-opening-date")), value);
+        } catch (IllegalArgumentException invalid) {
+            model.addAttribute("openingError", invalid.getMessage());
+            model.addAttribute("openingDraft", fields);
+            response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            return view(owner, month, accountId, model);
+        }
+        if (!ledger.saveOpening(owner, accountId, opening)) throw notFound();
+        return "redirect:" + path + "#opening-position";
+    }
+
     private String view(String owner, YearMonth month, long accountId, Model model) {
         String path = path(month, accountId);
         var name = ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
@@ -96,6 +119,7 @@ class InvestmentLedgerController {
         model.addAttribute("ledgerPath", path);
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
+        model.addAttribute("opening", ledger.opening(owner, accountId).orElse(null));
         model.addAttribute("newFields", draftId == null && model.containsAttribute("draft")
                 ? model.getAttribute("draft") : Map.of("currency", "RUB"));
         return "investment-ledger";
@@ -110,47 +134,55 @@ class InvestmentLedgerController {
 
     private static Entry parse(long id, Map<String, String> fields) {
         String date = field(fields, "date");
-        try {
-            if (!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || LocalDate.parse(date).getYear() < 1) {
-                throw new DateTimeParseException("", date, 0);
-            }
-        } catch (DateTimeParseException invalid) {
-            throw new IllegalArgumentException("Укажите дату операции.");
-        }
+        parseDate(date, InterfaceLanguage.text("ledger.invalid-date"));
         Type type;
         try {
             type = Type.valueOf(field(fields, "type"));
         } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException("Выберите тип операции.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-type"));
         }
         String currency = field(fields, "currency").toUpperCase(Locale.ROOT);
         if (!currency.matches("[A-Z]{3}")) {
-            throw new IllegalArgumentException("Укажите трёхбуквенный код валюты.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-currency"));
         }
         String instrument = field(fields, "instrument");
         if (instrument.length() > 120 || (type.trade() && instrument.isEmpty())
                 || (type.transfer() && !instrument.isEmpty())) {
-            throw new IllegalArgumentException("Для покупки и продажи укажите инструмент до 120 символов. Для перевода оставьте поле пустым.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-instrument"));
         }
         return new Entry(id, date, type, instrument,
-                decimal(fields, "units", "Количество", type.trade(), type.trade()),
-                decimal(fields, "unitPrice", "Цена за единицу", type.trade(), type.trade()),
-                decimal(fields, "amount", "Сумма", !type.trade(), !type.trade()), currency,
-                decimal(fields, "fee", "Комиссия", false, true));
+                decimal(fields, "units", "ledger.units", type.trade(), type.trade()),
+                decimal(fields, "unitPrice", "ledger.unit-price", type.trade(), type.trade()),
+                decimal(fields, "amount", "ledger.amount", !type.trade(), !type.trade()), currency,
+                decimal(fields, "fee", "ledger.fee-short", false, true));
+    }
+
+    private static LocalDate parseDate(String date, String error) {
+        if (date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+            try {
+                LocalDate parsed = LocalDate.parse(date);
+                if (parsed.getYear() > 0) return parsed;
+            } catch (DateTimeParseException invalid) {
+                throw new IllegalArgumentException(error);
+            }
+        }
+        throw new IllegalArgumentException(error);
     }
 
     private static String field(Map<String, String> fields, String key) {
         return fields.getOrDefault(key, "").strip();
     }
 
-    private static String decimal(Map<String, String> fields, String key, String label,
+    private static String decimal(Map<String, String> fields, String key, String labelKey,
                                   boolean required, boolean applicable) {
         String value = field(fields, key).replace(',', '.');
         if (!required && value.isEmpty()) return "";
-        if (!applicable) throw new IllegalArgumentException("Оставьте поле «" + label + "» пустым для этого типа операции.");
+        if (!applicable) {
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.inapplicable-field", InterfaceLanguage.text(labelKey)));
+        }
         if (!value.matches("[0-9]{1,18}(\\.[0-9]{1,12})?")
                 || (required && new BigDecimal(value).signum() == 0)) {
-            throw new IllegalArgumentException("Проверьте поле «" + label + "».");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-field", InterfaceLanguage.text(labelKey)));
         }
         return value;
     }
