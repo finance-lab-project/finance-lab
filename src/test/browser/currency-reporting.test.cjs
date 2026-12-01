@@ -27,6 +27,52 @@ async function addEntry(page, fields) {
     ]);
 }
 
+test('scheduled coupon survives a late purchase and stays separate from credited income', async t => {
+    const page = await demoPage(t);
+    await signIn(page);
+
+    const account = await addAccount(page, 'Scheduled coupon ' + randomUUID(), '2026-12');
+    await account.locator('[data-investment-ledger]').click();
+    const ledgerUrl = page.url();
+    const instrument = 'XX0000000025';
+    const buy = { type: 'BUY', currency: 'RUB', instrument, unitPrice: '1000' };
+    await addEntry(page, { ...buy, date: '2026-11-27', units: '2' });
+
+    const scheduleLink = page.getByRole('link', { name: 'Календарь купонов' });
+    await scheduleLink.click();
+    const scheduleUrl = page.url();
+    const schedule = page.locator('main form');
+    for (const [name, value] of Object.entries({
+        instrument, paymentDate: '2026-12-03', recordDate: '2026-11-30',
+        perUnit: '30', currency: 'RUB', dayCount: 'Actual/365 Fixed', settledUnits: '2',
+    })) {
+        await schedule.locator('[name="' + name + '"]').fill(value);
+    }
+    await Promise.all([
+        page.waitForNavigation(),
+        schedule.getByRole('button', { name: 'Сохранить график' }).click(),
+    ]);
+    const expected = page.locator('[data-expected]');
+    assert.deepEqual(await expected.allTextContents(), ['Ожидаемая выплата: 60 RUB']);
+
+    await page.goto(ledgerUrl);
+    await addEntry(page, { ...buy, date: '2026-12-01', units: '1' });
+    const valuations = await page.request.get(ledgerUrl + '/valuations');
+    assert.ok(valuations.ok());
+    assert.deepEqual((await valuations.json()).filter(position => position.instrument === instrument)
+        .map(position => position.units), ['3']);
+    const payouts = page.locator('[data-movement-currency="RUB"] [data-payouts]');
+    assert.equal(await payouts.innerText(), '0');
+    await page.goto(scheduleUrl);
+    assert.deepEqual(await expected.allTextContents(), ['Ожидаемая выплата: 60 RUB']);
+
+    await page.goto(ledgerUrl);
+    await addEntry(page, { type: 'COUPON', currency: 'RUB', instrument, date: '2026-12-03', amount: '57' });
+    assert.equal(await payouts.innerText(), '57');
+    await page.goto(scheduleUrl);
+    assert.deepEqual(await expected.allTextContents(), ['Ожидаемая выплата: 60 RUB']);
+});
+
 test('historical ledger conversion stays fixed and the two account valuations stay separate', async t => {
     const page = await demoPage(t);
     await signIn(page, 'owner-b');
