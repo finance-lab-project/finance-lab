@@ -1,8 +1,10 @@
 package org.financelab.budget;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,6 +30,22 @@ class StockRefreshes {
         return jdbc.sql("SELECT succeeded_at, positions, failed FROM investment_stock_refresh WHERE account_id = ?")
                 .param(account).query((rs, i) -> new Saved(rs.getString(1), rs.getString(2), rs.getBoolean(3)))
                 .optional().orElse(new Saved(null, "[]", false));
+    }
+
+    List<MarketValuations.Quote> retainedQuotes(long account, LocalDate date) {
+        var positions = json.readValue(saved(account).positions(), MarketValuations.Position[].class);
+        return Arrays.stream(positions)
+                // Legacy ticker snapshots carry the ledger label, not the identity of the quoted security.
+                .filter(position -> MoexQuotes.isIsin(position.instrument()) && position.tradeDate() != null)
+                .filter(position -> !LocalDate.parse(position.tradeDate()).isAfter(date))
+                .map(position -> new MarketValuations.Quote(position.instrument(), LocalDate.parse(position.tradeDate()),
+                        position.board(), position.currency(), new BigDecimal(position.price()),
+                        decimal(position.nominal()), decimal(position.accrued())))
+                .toList();
+    }
+
+    private static BigDecimal decimal(String value) {
+        return value == null ? null : new BigDecimal(value);
     }
 
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {

@@ -92,7 +92,8 @@ class MarketValuations {
 
     List<Position> identifiedPositions(List<InvestmentLedger.Entry> entries, LocalDate date,
                                        Function<InvestmentLedger.Entry, String> holdingId,
-                                       Function<ExposureMappings.DatedTicker, String> datedIdentity) {
+                                       Function<ExposureMappings.DatedTicker, String> datedIdentity,
+                                       Map<String, Quote> retained) {
         var resolved = new LinkedHashMap<String, BigDecimal>();
         var unpriced = new ArrayList<Position>();
         for (var entry : entries) {
@@ -107,11 +108,13 @@ class MarketValuations {
             }
         }
         var positions = new ArrayList<>(valueHoldings(resolved, date, id -> {
-            if (synthetic) return quoteAt(id, date, true);
+            var saved = retained.get(id);
             try {
-                return moex.latest(id, date, datedIdentity);
+                var live = synthetic ? quoteAt(id, date, true) : moex.latest(id, date, datedIdentity);
+                if (saved == null || (live != null && !live.tradeDate().isBefore(saved.tradeDate()))) return live;
+                return saved;
             } catch (ResponseStatusException unavailable) {
-                return null;
+                return saved;
             }
         }));
         positions.addAll(unpriced);

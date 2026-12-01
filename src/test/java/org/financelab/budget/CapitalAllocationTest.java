@@ -22,15 +22,20 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -68,7 +73,7 @@ class CapitalAllocationTest {
         exposures = app.getBean(ExposureMappings.class);
         rates = app.getBean(ExchangeRates.class);
         liveMarkets = new MarketValuations(false, new MockEnvironment(), moex);
-        live = new CapitalAllocation(ledger, liveMarkets, rates, exposures);
+        live = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
     }
 
     @AfterEach
@@ -117,7 +122,7 @@ class CapitalAllocationTest {
         });
         // A later report can still link the original trades and disclosure during an ISS outage.
         when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn(null);
-        var reopened = new CapitalAllocation(ledger, liveMarkets, rates, exposures);
+        var reopened = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
         var offline = reopened.at(owner, accounts, seven);
         assertThat(offline.holdings()).filteredOn(h -> !h.cash()).singleElement().satisfies(holding -> {
             assertThat(holding.identifier()).isEqualTo(isin);
@@ -231,6 +236,54 @@ class CapitalAllocationTest {
         assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
         assertThat(partial.holdings()).isEmpty();
 
+    }
+
+    @Test
+    void retainedManualCloseValuesCurrentUnitsDuringProviderOutage() {
+        var account = addAccount("Retained quote portfolio");
+        long id = account.id();
+        var accounts = List.of(account);
+        var tradeDate = LocalDate.parse("2026-11-25");
+        var closeDate = seven.minusDays(7);
+        var refreshTime = Instant.parse("2026-12-04T20:59:30Z");
+        var clock = Clock.fixed(refreshTime, ZoneOffset.UTC);
+        var refreshes = new StockRefreshes(app.getBean(JdbcClient.class), liveMarkets, app.getBean(JsonMapper.class));
+        ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.TRANSFER_IN, "", "", "", "140", "RUB", "0"), null);
+        ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.BUY, isin, "2", "40", "", "RUB", "0", "fund"), null);
+        when(moex.latest(isin, seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
+        var saved = refreshes.refresh(id, ledger.read(owner, id), clock);
+        assertThat(saved.succeededAt()).isEqualTo(refreshTime.toString());
+        assertThat(saved.positions()).contains("\"value\":\"80\"");
+
+        ledger.add(owner, id, new Entry(0, "2026-11-26", Type.SELL, isin, "1", "40", "", "RUB", "0", "fund"), null);
+        ledger.add(owner, id, new Entry(0, "2026-11-26", Type.TRANSFER_OUT, "", "", "", "40", "RUB", "0"), null);
+        when(moex.latest(isin, seven)).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+        when(moex.latest(eq(isin), any(LocalDate.class), any()))
+                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+        assertThatThrownBy(() -> refreshes.refresh(id, ledger.read(owner, id), clock))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(live.at(owner, accounts, closeDate.minusDays(1)).unpriced()).isOne();
+
+        var eligible = live.at(owner, accounts, seven);
+        assertThat(eligible.valued()).isEqualByComparingTo("100");
+        assertThat(eligible.covered()).isEqualByComparingTo("100");
+        assertThat(eligible.unpriced()).isZero();
+        assertBreakdown(eligible.ownership(), Map.of("cash", "60", "fund", "40"));
+
+        var stale = live.at(owner, accounts, seven.plusDays(1));
+        assertThat(stale.valued()).isEqualByComparingTo("100");
+        assertThat(stale.covered()).isEqualByComparingTo("60");
+        assertThat(stale.unpriced()).isZero();
+        assertThat(stale.excluded()).isOne();
+        assertThat(stale.ownership()).containsOnlyKeys("cash");
+        assertThat(holding(stale, isin).tradeDate()).isEqualTo(closeDate.toString());
+        assertThat(holding(stale, isin).rubles()).isEqualByComparingTo("40");
+        assertThat(refreshes.saved(id)).isEqualTo(new StockRefreshes.Saved(saved.succeededAt(), saved.positions(), true));
+
+        doReturn(quote(isin, closeDate.minusDays(1), "RUB", 1)).when(moex).latest(eq(isin), eq(seven), any());
+        assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
+        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, closeDate.plusDays(1), "RUB", 45));
+        assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("105");
     }
 
     @Test

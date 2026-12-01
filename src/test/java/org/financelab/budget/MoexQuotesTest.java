@@ -237,7 +237,7 @@ class MoexQuotesTest {
             var rates = mock(ExchangeRates.class);
             var mappings = mock(ExposureMappings.class);
             when(mappings.aliases("owner")).thenReturn(Map.of());
-            var allocation = new CapitalAllocation(ledger, valuations, rates, mappings);
+            var allocation = new CapitalAllocation(ledger, valuations, rates, mappings, mock(StockRefreshes.class));
             var accounts = List.of(new FireStore.Account(1L, "Test", true, null, null, null));
 
             for (int age : List.of(7, 8)) {
@@ -310,7 +310,8 @@ class MoexQuotesTest {
                     new InvestmentLedger.OverviewHistory(List.of(trade(isin)), null, false));
             var rates = mock(ExchangeRates.class);
             when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
-            var allocation = new CapitalAllocation(ledger, valuations, rates, mock(ExposureMappings.class));
+            var allocation = new CapitalAllocation(ledger, valuations, rates,
+                    mock(ExposureMappings.class), mock(StockRefreshes.class));
 
             var report = allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
             var position = report.holdings().getLast();

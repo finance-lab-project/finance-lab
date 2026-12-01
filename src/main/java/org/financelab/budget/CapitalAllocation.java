@@ -29,13 +29,15 @@ class CapitalAllocation {
     private final MarketValuations markets;
     private final ExchangeRates rates;
     private final ExposureMappings mappings;
+    private final StockRefreshes stockRefreshes;
 
     CapitalAllocation(InvestmentLedger ledger, MarketValuations markets, ExchangeRates rates,
-                      ExposureMappings mappings) {
+                      ExposureMappings mappings, StockRefreshes stockRefreshes) {
         this.ledger = ledger;
         this.markets = markets;
         this.rates = rates;
         this.mappings = mappings;
+        this.stockRefreshes = stockRefreshes;
     }
 
     private String resolveInstrument(String owner, ExposureMappings.DatedTicker ticker,
@@ -54,6 +56,7 @@ class CapitalAllocation {
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
         var entries = new ArrayList<InvestmentLedger.Entry>();
         var incomplete = new ArrayList<String>();
+        var retained = new LinkedHashMap<String, MarketValuations.Quote>();
         for (var account : selected) {
             var history = ledger.overviewHistory(owner, account.id(), date);
             if (history.latestOpening() != null && history.unknownOpeningComposition()) {
@@ -68,6 +71,10 @@ class CapitalAllocation {
                 }
             }
             entries.addAll(history.entries());
+            for (var quote : stockRefreshes.retainedQuotes(account.id(), date)) {
+                retained.merge(quote.instrument(), quote,
+                        (first, next) -> next.tradeDate().isAfter(first.tradeDate()) ? next : first);
+            }
         }
         var cash = new LinkedHashMap<String, BigDecimal>();
         for (var entry : entries) cash.merge(entry.currency(), entry.netCash(), BigDecimal::add);
@@ -102,7 +109,7 @@ class CapitalAllocation {
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }
-        for (var position : markets.identifiedPositions(entries, date, holdingId, identify)) {
+        for (var position : markets.identifiedPositions(entries, date, holdingId, identify, retained)) {
             var mapping = metadata.get(position.instrument());
             String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());

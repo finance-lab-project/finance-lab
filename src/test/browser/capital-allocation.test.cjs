@@ -134,12 +134,54 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     assert.match(await incomplete.innerText(), /Веса риска учитывают только капитал, который можно восстановить по журналу/);
     assert.match(await incomplete.innerText(), /Указанные остатки на конец месяца учитываются отдельно/);
 
-    await show('2026-12-05');
-    await totals(100, 60);
-    assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
-    assert.equal(await report.getByText('За пределами окна оценки риска: 1.', { exact: true }).count(), 1);
-    await breakdown('Чем я владею', { 'Деньги': ['60\u00a0₽', '100.00%'] });
-    await breakdown('Во что вложены деньги', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+    await page.clock.install({ time: new Date('2026-12-04T12:00:00Z') });
+    await page.goto(ledgerUrl);
+    const panel = page.locator('#market-valuations');
+    const interval = panel.locator('[data-interval]');
+    const lastRefresh = panel.locator('[data-manual-refresh] time');
+    const quoteRow = panel.locator('[data-positions] li').filter({ hasText: isin });
+    const quoteUrl = ledgerUrl + '/valuations';
+    await panel.getByRole('status').filter({ hasText: 'Котировки проверены' }).waitFor();
+    const [refresh] = await Promise.all([
+        page.waitForResponse(r => r.url() === quoteUrl && r.request().method() === 'POST'),
+        panel.locator('[data-refresh]').click(),
+    ]);
+    assert.equal(refresh.status(), 200);
+    const succeededAt = refresh.headers()['x-quote-refreshed-at'];
+    assert.ok(succeededAt);
+    await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
+    // Exercise the ledger's outage presentation. The Maven regression fails the server-side provider.
+    await page.route(quoteUrl, route => route.fulfill({ status: 503 }));
+
+    for (const mode of ['0', '1']) {
+        await page.goto(ledgerUrl);
+        await interval.selectOption(mode);
+        for (const [date, covered] of [['2026-12-04', 100], ['2026-12-05', 60]]) {
+            await page.clock.setSystemTime(new Date(date + 'T12:00:00Z'));
+            await show(date);
+            await totals(100, covered);
+            assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
+            assert.equal(await report.getByText('За пределами окна оценки риска: 1.', { exact: true }).count(),
+                covered === 60 ? 1 : 0);
+            if (covered === 60) {
+                await breakdown('Чем я владею', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+                await breakdown('Во что вложены деньги', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+            } else {
+                await breakdown('Чем я владею', {
+                    'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
+                });
+            }
+            await page.goto(ledgerUrl);
+            await panel.getByRole('status').filter({ hasText: 'Не удалось обновить котировки' }).waitFor();
+            assert.equal(await interval.inputValue(), mode);
+            assert.equal(await lastRefresh.getAttribute('datetime'), succeededAt);
+            assert.equal(await lastRefresh.isVisible(), mode === '0');
+            const quote = await quoteRow.innerText();
+            assert.match(quote, /Дата торгов: 2026-11-27.*Оценка: 40 RUB/);
+            assert.equal(quote.includes('Котировка устарела'), mode === '1' && covered === 60);
+        }
+        await page.clock.setSystemTime(new Date('2026-12-04T12:00:00Z'));
+    }
 
     await page.goto(ledgerUrl);
     await add('TRANSFER_OUT', { date: '2026-12-05', amount: '60' });
