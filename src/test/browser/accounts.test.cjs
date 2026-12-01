@@ -531,4 +531,23 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await form.locator('[name=inflation]').fill('500');
     await submitScenario.click();
     assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''), '0,51₽');
+
+    const goalForm = page.locator('#capital-goal-form');
+    await goalForm.locator('[name=amount]').fill('9007199254740993');
+    await Promise.all([page.waitForNavigation(), goalForm.locator('button[type=submit]').click()]);
+    assert.equal(await amount(page.locator('#fire-capital')), 0);
+    assert.equal(await form.getAttribute('data-goal'), '9007199254740993');
+    await form.locator('[name=target]').fill('2027-04');
+    await form.locator('[name=contribution]').fill('0');
+    await form.locator('[name=nominal]').fill('0');
+    await form.locator('[name=inflation]').fill('0');
+    await submitScenario.click();
+    await assertScenarioAmounts(0, 9007199254740993n);
+    assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
+
+    // Saved goals use whole rubles. Exercise a fractional goal in the calculation form.
+    await form.evaluate(element => { element.dataset.goal = '9007199254740993.01'; });
+    await submitScenario.click();
+    assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
+            '9007199254740993,01₽');
 });
