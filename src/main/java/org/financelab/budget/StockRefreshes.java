@@ -1,16 +1,17 @@
 package org.financelab.budget;
 
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 class StockRefreshes {
@@ -33,24 +34,38 @@ class StockRefreshes {
     }
 
     List<MarketValuations.Quote> retainedQuotes(long account, LocalDate date) {
-        var positions = json.readValue(saved(account).positions(), MarketValuations.Position[].class);
-        return Arrays.stream(positions)
-                // Legacy ticker snapshots carry the ledger label, not the identity of the quoted security.
-                .filter(position -> MoexQuotes.isIsin(position.instrument()) && position.tradeDate() != null)
-                .filter(position -> !LocalDate.parse(position.tradeDate()).isAfter(date))
-                .map(position -> new MarketValuations.Quote(position.instrument(), LocalDate.parse(position.tradeDate()),
-                        position.board(), position.currency(), new BigDecimal(position.price()),
-                        decimal(position.nominal()), decimal(position.accrued())))
-                .toList();
+        var quotes = new ArrayList<MarketValuations.Quote>();
+        for (var row : json.readTree(saved(account).positions())) {
+            var evidence = row.get("verifiedQuote");
+            if (evidence == null || !evidence.isObject()) continue;
+            var quote = json.treeToValue(evidence, MarketValuations.Quote.class);
+            if (MoexQuotes.isIsin(quote.instrument()) && !quote.tradeDate().isAfter(date)) quotes.add(quote);
+        }
+        return quotes;
     }
 
-    private static BigDecimal decimal(String value) {
-        return value == null ? null : new BigDecimal(value);
+    private String snapshot(long account, List<MarketValuations.Position> positions, LocalDate date) {
+        var previous = new HashMap<String, MarketValuations.Quote>();
+        retainedQuotes(account, date).forEach(quote -> previous.put(quote.instrument(), quote));
+        var rows = json.createArrayNode();
+        for (var position : positions) {
+            ObjectNode row = json.valueToTree(position);
+            rows.add(row);
+            if (position.tradeDate() == null) continue;
+            String id = markets.stableInstrumentId(position.instrument(), LocalDate.parse(position.tradeDate()));
+            if (!MoexQuotes.isIsin(id)) continue;
+            var verified = markets.verifiedQuote(id, date, key -> markets.stableInstrumentId(key.ticker(), key.date()));
+            var prior = previous.get(id);
+            if (prior != null && (verified == null || prior.tradeDate().isAfter(verified.tradeDate()))) verified = prior;
+            if (verified != null) row.set("verifiedQuote", json.valueToTree(verified));
+        }
+        return json.writeValueAsString(rows);
     }
 
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {
         try {
-            var positions = markets.asOf(entries, LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));
+            var date = LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow")));
+            var positions = markets.asOf(entries, date);
             if (positions.isEmpty()) {
                 jdbc.sql("UPDATE investment_stock_refresh SET failed = 0 WHERE account_id = ?").param(account).update();
                 return new Saved(null, "[]", false);
@@ -58,7 +73,7 @@ class StockRefreshes {
             if (positions.stream().noneMatch(position -> position.tradeDate() != null)) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
-            var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
+            var result = new Saved(clock.instant().toString(), snapshot(account, positions, date), false);
             // A never-quoted holding can coexist with dated quotes. Keep the whole last snapshot
             // if an open holding that previously had a dated quote no longer has one.
             int written = jdbc.sql("""

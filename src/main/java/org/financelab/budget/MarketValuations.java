@@ -87,6 +87,7 @@ class MarketValuations {
 
     @Nullable String stableInstrumentId(String instrument, LocalDate tradeDate) {
         String key = MoexQuotes.holdingKey(instrument);
+        if (MoexQuotes.isIsin(key)) return key;
         return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key, tradeDate);
     }
 
@@ -109,16 +110,20 @@ class MarketValuations {
         }
         var positions = new ArrayList<>(valueHoldings(resolved, date, id -> {
             var saved = retained.get(id);
-            try {
-                var live = synthetic ? quoteAt(id, date, true) : moex.latest(id, date, datedIdentity);
-                if (saved == null || (live != null && !live.tradeDate().isBefore(saved.tradeDate()))) return live;
-                return saved;
-            } catch (ResponseStatusException unavailable) {
-                return saved;
-            }
+            var live = verifiedQuote(id, date, datedIdentity);
+            if (saved == null || (live != null && !live.tradeDate().isBefore(saved.tradeDate()))) return live;
+            return saved;
         }));
         positions.addAll(unpriced);
         return positions;
+    }
+
+    @Nullable Quote verifiedQuote(String id, LocalDate date, Function<ExposureMappings.DatedTicker, String> datedIdentity) {
+        try {
+            return synthetic ? quoteAt(id, date, true) : moex.latest(id, date, datedIdentity);
+        } catch (ResponseStatusException unavailable) {
+            return null;
+        }
     }
 
     private Quote quoteAt(String instrument, LocalDate date, boolean allowUnavailableQuotes) {

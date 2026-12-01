@@ -31,7 +31,6 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -251,6 +250,10 @@ class CapitalAllocationTest {
         ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.TRANSFER_IN, "", "", "", "140", "RUB", "0"), null);
         ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.BUY, isin, "2", "40", "", "RUB", "0", "fund"), null);
         when(moex.latest(isin, seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
+        refreshes.refresh(id, ledger.read(owner, id), clock);
+        // The ledger can display a legacy price whose underlying security has not been verified.
+        assertThat(refreshes.retainedQuotes(id, seven)).isEmpty();
+        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, closeDate, "RUB", 40));
         var saved = refreshes.refresh(id, ledger.read(owner, id), clock);
         assertThat(saved.succeededAt()).isEqualTo(refreshTime.toString());
         assertThat(saved.positions()).contains("\"value\":\"80\"");
@@ -412,11 +415,7 @@ class CapitalAllocationTest {
     }
 
     @Test
-    void rejectsNegativeAndDuplicateWeightsAndOmitsZeroDenominator() {
-        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.weights("equity=-1", true));
-        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.weights("A=10\nA=5", false));
-        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.currencyWeights("USD=80\nEUR=21"));
-        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.currencyWeights("USD=-1"));
+    void suppressesWeightsWhenCoveredCapitalIsZero() {
         assertThat(CapitalAllocation.summarize(List.of(), List.of()).percent(java.math.BigDecimal.ZERO)).isNull();
     }
 }

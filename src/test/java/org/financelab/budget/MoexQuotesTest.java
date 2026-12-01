@@ -175,12 +175,12 @@ class MoexQuotesTest {
 
             var directoryDate = LocalDate.now(java.time.ZoneId.of("Europe/Moscow"));
             int requestsBefore = calls.get();
-            assertNull(valuations.stableInstrumentId("testb", directoryDate.minusDays(1)));
+            assertNull(provider.stableInstrumentId(MoexQuotes.holdingKey("testb"), directoryDate.minusDays(1)));
             assertEquals(requestsBefore, calls.get());
-            assertEquals("XX0000000025", valuations.stableInstrumentId("testb", directoryDate));
-            assertEquals("XX0000000025", valuations.stableInstrumentId("xx0000000025", directoryDate));
-            assertNull(valuations.stableInstrumentId("test", directoryDate));
-            assertEquals("SHARED", valuations.stableInstrumentId("shared", directoryDate));
+            assertEquals("XX0000000025", provider.stableInstrumentId(MoexQuotes.holdingKey("testb"), directoryDate));
+            assertEquals("XX0000000025", provider.stableInstrumentId(MoexQuotes.holdingKey("xx0000000025"), directoryDate));
+            assertNull(provider.stableInstrumentId(MoexQuotes.holdingKey("test"), directoryDate));
+            assertEquals("SHARED", provider.stableInstrumentId(MoexQuotes.holdingKey("shared"), directoryDate));
 
             environment.setActiveProfiles("demo");
             int callsBeforeDemo = calls.get();
@@ -271,7 +271,7 @@ class MoexQuotesTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void allocationUsesNewestEligibleCloseAcrossPrimaryBoards(boolean firstBoardHasClose) throws IOException {
+    void selectsNewestEligibleCloseAcrossPrimaryBoards(boolean firstBoardHasClose) throws IOException {
         String isin = "XX0000000017";
         var date = LocalDate.parse("2026-11-06");
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
