@@ -96,7 +96,7 @@ class MarketValuations {
             if (!MoexQuotes.isIsin(id)) return null;
             if (synthetic) return quoteAt(id, date, true);
             try {
-                return moex.latest(id, date, ticker -> id.equals(datedIdentity.apply(ticker)));
+                return moex.latest(id, date, datedIdentity);
             } catch (ResponseStatusException unavailable) {
                 return null;
             }

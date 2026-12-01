@@ -213,6 +213,30 @@ class CapitalAllocationTest {
     }
 
     @Test
+    void pricedLegacyHoldingWithoutInstrumentTypeRemainsCoveredAndUnclassified() {
+        var account = addAccount("Legacy portfolio");
+        ledger.add(owner, account.id(),
+                new Entry(0, "2026-11-25", Type.TRANSFER_IN, "", "", "", "100", "RUB", "0"), null);
+        ledger.add(owner, account.id(),
+                new Entry(0, "2026-11-25", Type.BUY, isin, "1", "100", "", "RUB", "0"), null);
+        int removed = app.getBean(JdbcClient.class).sql("""
+                DELETE FROM investment_transaction_instrument_type
+                WHERE transaction_id IN (
+                    SELECT id FROM investment_transaction WHERE account_id = ? AND type = 'BUY'
+                )
+                """).param(account.id()).update();
+        assertThat(removed).isOne();
+        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, seven, "RUB", 100));
+
+        var report = live.at(owner, List.of(account), seven);
+        assertThat(report.valued()).isEqualByComparingTo("100");
+        assertThat(report.covered()).isEqualByComparingTo("100");
+        assertThat(report.unpriced()).isZero();
+        assertBreakdown(report.ownership(), Map.of("unknown", "100"));
+        assertBreakdown(report.lookThrough(), Map.of("unknown", "100"));
+    }
+
+    @Test
     void historicalTickerAndFxNeedDatedEvidence() {
         var fxAccount = addAccount("FX portfolio");
         var fxAccounts = List.of(fxAccount);

@@ -2,7 +2,6 @@ package org.financelab.budget;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,9 +17,12 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -136,11 +138,11 @@ class MoexQuotesTest {
             var seen = new java.util.ArrayList<ExposureMappings.DatedTicker>();
             var confirmed = provider.latest("XX0000000025", quoteDate, key -> {
                 seen.add(key);
-                return key.equals(new ExposureMappings.DatedTicker("TESTB", quoteDate));
+                return "XX0000000025";
             });
             assertEquals(List.of(new ExposureMappings.DatedTicker("TESTB", quoteDate)), seen);
             assertEquals(new BigDecimal("95.125"), confirmed.price());
-            assertNull(provider.latest("XX0000000025", quoteDate, key -> false));
+            assertNull(provider.latest("XX0000000025", quoteDate, key -> "XX0000000017"));
 
             assertAll("valuation refresh regressions",
                     () -> {
@@ -193,49 +195,74 @@ class MoexQuotesTest {
         }
     }
 
-    @Test
-    void excludesReplacementSecurityCloseFromCapitalAndRisk() throws IOException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void valuesSecidOnlyCloseForAnUnambiguousListingAndRejectsReplacement(boolean reused) throws IOException {
         String requested = "XX0000000017";
+        var closeDate = LocalDate.parse("2026-11-05");
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/iss/securities.json", exchange -> reply(exchange, 200, """
-                {"securities":{"columns":["secid","isin"],"data":[["REUSED","XX0000000017"]]}}
-                """));
-        server.createContext("/iss/securities/REUSED.json", exchange -> reply(exchange, 200, """
+        server.createContext("/iss/securities.json", exchange -> {
+            boolean tickerSearch = exchange.getRequestURI().getQuery().contains("q=TESTF");
+            String replacement = reused && tickerSearch ? ",[\"TESTF\",\"XX0000000025\"]" : "";
+            reply(exchange, 200, """
+                    {"securities":{"columns":["secid","isin"],"data":[["TESTF","XX0000000017"]%s]}}
+                    """.formatted(replacement));
+        });
+        server.createContext("/iss/securities/TESTF.json", exchange -> reply(exchange, 200, """
                 {"boards":{"columns":["secid","boardid","market","engine","is_primary","history_from",
-                "history_till","currencyid"],"data":[["REUSED","TQBR","shares","stock",1,
+                "history_till","currencyid"],"data":[["TESTF","TQBR","shares","stock",1,
                 "2026-11-05","2026-11-06","SUR"]]}}
                 """));
-        var historyCalls = new AtomicInteger();
-        server.createContext("/iss/history/engines/stock/markets/shares/boards/TQBR/securities/REUSED.json",
-                exchange -> replyCounted(historyCalls, exchange, """
-                        {"history":{"columns":["TRADEDATE","CLOSE","SECID","ISIN"],
-                        "data":[["2026-11-06",4000,"REUSED","XX0000000025"],
-                                ["2026-11-05",3000,"REUSED",null]]},
-                        "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}
-                        """));
+        String history = reused ? """
+                {"history":{"columns":["TRADEDATE","CLOSE","SECID","ISIN"],
+                "data":[["2026-11-06",4000,"TESTF","XX0000000025"],
+                        ["2026-11-05",20,"TESTF",null]]},
+                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}
+                """ : """
+                {"history":{"columns":["TRADEDATE","CLOSE","SECID"],"data":[["2026-11-05",20,"TESTF"]]},
+                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
+                """;
+        server.createContext("/iss/history/engines/stock/markets/shares/boards/TQBR/securities/TESTF.json",
+                exchange -> reply(exchange, 200, history));
         server.start();
         try {
             var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
             var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
-            var date = LocalDate.parse("2026-11-06");
             var ledger = mock(InvestmentLedger.class);
             var deposit = new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.TRANSFER_IN,
                     "", "", "", "260", "RUB", "");
-            when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
-                    new InvestmentLedger.OverviewHistory(List.of(deposit, trade(requested)), null, false));
+            var fund = new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.BUY,
+                    requested, "2", "100", "", "RUB", "", "fund");
             var rates = mock(ExchangeRates.class);
-            when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
-            var allocation = new CapitalAllocation(ledger, valuations, rates, mock(ExposureMappings.class));
-            var report = allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
-            assertEquals(1, historyCalls.get());
-            assertEquals(1, report.unpriced());
-            assertEquals(0, report.valued().compareTo(new BigDecimal("60")));
-            assertEquals(0, report.covered().compareTo(new BigDecimal("60")));
-            assertEquals(Set.of("cash"), report.ownership().keySet());
-            var position = report.holdings().getLast();
-            assertEquals(requested, position.identifier());
-            assertNull(position.value());
-            assertFalse(position.eligible());
+            var mappings = mock(ExposureMappings.class);
+            when(mappings.aliases("owner")).thenReturn(Map.of());
+            var allocation = new CapitalAllocation(ledger, valuations, rates, mappings);
+            var accounts = List.of(new FireStore.Account(1L, "Test", true, null, null, null));
+
+            for (int age : List.of(7, 8)) {
+                var date = closeDate.plusDays(age);
+                when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
+                        new InvestmentLedger.OverviewHistory(List.of(deposit, fund), null, false));
+                when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
+
+                var report = allocation.at("owner", accounts, date);
+                var position = report.holdings().getLast();
+                assertEquals(requested, position.identifier());
+                assertEquals(reused ? 1 : 0, report.unpriced());
+                assertEquals(0, new BigDecimal(reused ? "60" : "100").compareTo(report.valued()));
+                boolean eligible = !reused && age == 7;
+                assertEquals(0, new BigDecimal(eligible ? "100" : "60").compareTo(report.covered()));
+                assertEquals(eligible ? Set.of("cash", "fund") : Set.of("cash"), report.ownership().keySet());
+                assertEquals(eligible ? Set.of("cash", "unknown") : Set.of("cash"), report.lookThrough().keySet());
+                assertEquals(eligible, position.eligible());
+                assertEquals(!reused && age == 8 ? 1 : 0, report.excluded());
+                if (reused) {
+                    assertNull(position.value());
+                } else {
+                    assertEquals(closeDate.toString(), position.tradeDate());
+                    assertEquals(0, new BigDecimal("40").compareTo(position.rubles()));
+                }
+            }
         } finally {
             server.stop(0);
         }
