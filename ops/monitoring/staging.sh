@@ -25,23 +25,21 @@ node_exporter=prometheus-node-exporter
     --collector.textfile.directory="$work/textfile" > node.log 2>&1 &
 node_pid=$!
 children+=("$node_pid")
-write_caddy() {
-    cat > Caddyfile <<EOF
+cat > Caddyfile <<EOF
 {
     admin 127.0.0.1:2019
     auto_https off
-    $1
 }
 http://127.0.0.1:18767 {
+    bind 127.0.0.1
     reverse_proxy /synthetic-error 127.0.0.1:18769
     reverse_proxy 127.0.0.1:18766
 }
 http://127.0.0.1:18769 {
+    bind 127.0.0.1
     respond 503
 }
 EOF
-}
-write_caddy ""
 caddy run --config Caddyfile --adapter caddyfile > caddy.log 2>&1 &
 children+=("$!")
 for _ in {1..30}; do curl -fsS http://127.0.0.1:18767/login -o /dev/null && break; sleep 1; done
@@ -60,8 +58,13 @@ print(f"{statistics.median(times):.3f}")
 PY
 }
 baseline=$(workload)
-write_caddy metrics
-caddy reload --config Caddyfile --adapter caddyfile
+caddy adapt --config Caddyfile --adapter caddyfile | python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+for server in config["apps"]["http"]["servers"].values():
+    server["metrics"] = {}
+json.dump(config, sys.stdout)' > monitored.json
+caddy reload --config monitored.json
 now=$(date +%s)
 old=$((now-12*86400))
 recent=$((now-86400))

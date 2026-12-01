@@ -10,7 +10,7 @@ currently needs raw requests or budgets, so this configuration collects metrics 
 
 ## Private sources and storage
 
-On a private staging host use Caddy's global `metrics` option and keep its admin
+On a private staging host enable Caddy HTTP server metrics (`apps.http.servers.<name>.metrics = {}` in its JSON configuration) and keep its admin
 listener at `127.0.0.1:2019`. Leave per-host labels off. Keep the admin API and
 all monitoring listeners outside the public reverse-proxy routes.
 
