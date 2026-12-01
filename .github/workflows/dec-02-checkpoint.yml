@@ -1,0 +1,93 @@
+name: December 2 release rehearsal
+on:
+  push:
+    branches: [rehearsal/dec-02-checkpoint]
+permissions:
+  contents: read
+jobs:
+  migrate-and-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOURCE_REVISION: cfa983d867e79722f28c59375eced68f36310d93
+      BASELINE_SHA: e2c81f8072512ba1bed99a90d8bc04499eec566f86017f26e28591a7cde2115d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build the checkpoint from its recorded source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          mvn --batch-mode --no-transfer-progress "-Dbudget.measurement.release=$SOURCE_REVISION" verify
+          mkdir -p "$RUNNER_TEMP/receipt"
+          jar="finance-lab-checkpoint-${SOURCE_REVISION:0:12}.jar"
+          cp target/finance-lab-0.1.0.jar "$RUNNER_TEMP/receipt/$jar"
+          cd "$RUNNER_TEMP/receipt"
+          printf '%s\n' "$SOURCE_REVISION" > SOURCE_REVISION
+          sha256sum "$jar" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Fetch and verify the shipped baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download v0.4.0 --repo finance-lab-project/finance-lab --pattern finance-lab-0.4.0.jar
+          printf '%s  finance-lab-0.4.0.jar\n' "$BASELINE_SHA" | sha256sum --check -
+          python3 -m venv rehearsal-env
+          rehearsal-env/bin/pip install requests beautifulsoup4
+      - name: Check the synthetic upgrade, restart and restore
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/rehearsal-env/bin/python" - <<'PY' | tee "$RUNNER_TEMP/receipt/rehearsal.log"
+          import importlib.util
+          import os
+          import time
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          spec = importlib.util.spec_from_file_location("harness", "ops/rehearse-upgrade.py")
+          harness = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(harness)
+          runner = Path(os.environ["RUNNER_TEMP"])
+          previous = runner / "finance-lab-0.4.0.jar"
+          candidate, = (runner / "receipt").glob("*.jar")
+          with TemporaryDirectory() as directory:
+              work = Path(directory)
+              source, backup, upgraded, restored = (work / name for name in
+                  ("seed.sqlite", "backup.sqlite", "upgraded.sqlite", "restored.sqlite"))
+              with harness.pilot(previous, "demo", source) as session:
+                  baseline = harness.budget(session)
+                  assert baseline["march_income"] == 50000 and baseline["march_contributions"] == 10000
+                  assert baseline["december_food_plan"] == 22000 and baseline["december_food_spending"] == 24000
+                  assert all(baseline[k] > 0 for k in ("annual_income", "annual_spending", "annual_contributions"))
+                  harness.check_upgrade(session, baseline)
+              harness.snapshot(source, backup)
+              original, backup_digest = harness.digest(source), harness.digest(backup)
+              harness.snapshot(backup, upgraded)
+              print("PASS released baseline and SQLite backup", flush=True)
+              print("Synthetic baseline:", baseline, flush=True)
+              for phase, binary, database in (("upgrade", candidate, upgraded), ("restart", candidate, upgraded),
+                      ("restore-baseline", previous, restored), ("recovery", candidate, restored)):
+                  started = time.monotonic()
+                  if phase == "restore-baseline":
+                      harness.snapshot(backup, restored)
+                  with harness.pilot(binary, "fixture", database) as session:
+                      harness.check_upgrade(session, baseline)
+                  print(f"PASS {phase} {time.monotonic() - started:.2f} seconds", flush=True)
+              assert harness.digest(source) == original and harness.digest(backup) == backup_digest
+              print("PASS source and backup checksums preserved", flush=True)
+          PY
+      - name: Preserve the tested checkpoint and receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-checkpoint-${{ env.SOURCE_REVISION }}
+          path: ${{ runner.temp }}/receipt/
+          if-no-files-found: error
+          retention-days: 7
