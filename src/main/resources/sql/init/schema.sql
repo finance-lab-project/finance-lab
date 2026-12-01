@@ -344,7 +344,7 @@ CREATE TABLE IF NOT EXISTS fire_exposure_currency (
 ) STRICT;
 
 -- Confirmed ticker aliases keep a saved disclosure attached when the directory is offline.
-CREATE TABLE IF NOT EXISTS fire_instrument_alias (
-    owner TEXT NOT NULL, ticker TEXT NOT NULL, instrument TEXT NOT NULL,
-    PRIMARY KEY (owner, ticker)
+CREATE TABLE IF NOT EXISTS fire_dated_alias (
+    owner TEXT NOT NULL, ticker TEXT NOT NULL, trade_date TEXT NOT NULL, instrument TEXT NOT NULL,
+    PRIMARY KEY (owner, ticker, trade_date)
 ) STRICT;

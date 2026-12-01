@@ -38,13 +38,16 @@ class CapitalAllocation {
         this.mappings = mappings;
     }
 
-    private String resolveInstrument(String owner, String key, Map<String, String> savedAliases) {
-        String saved = savedAliases.get(key);
+    private String resolveInstrument(String owner, ExposureMappings.DatedTicker ticker,
+                                     Map<ExposureMappings.DatedTicker, String> savedAliases) {
+        String key = ticker.ticker();
+        if (MoexQuotes.isIsin(key)) return key;
+        String saved = savedAliases.get(ticker);
         if (key.equals(saved)) return key;
-        String observed = markets.stableInstrumentId(key);
+        String observed = markets.stableInstrumentId(key, ticker.date());
         if (observed == null) return saved == null ? key : saved;
         if (observed.equals(saved) || (saved == null && observed.equals(key))) return observed;
-        return mappings.recordAlias(owner, key, observed);
+        return mappings.recordAlias(owner, ticker, observed);
     }
 
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
@@ -52,8 +55,7 @@ class CapitalAllocation {
         var incomplete = new ArrayList<String>();
         for (var account : selected) {
             var history = ledger.overviewHistory(owner, account.id(), date);
-            boolean unitemized = history.unknownOpeningComposition() && (history.latestOpening() != null
-                    || ledger.latestSnapshot(owner, account.id(), java.time.YearMonth.from(date)).isPresent());
+            boolean unitemized = history.latestOpening() != null && history.unknownOpeningComposition();
             if (unitemized || (history.entries().isEmpty() && history.latestOpening() == null)) {
                 incomplete.add(account.name());
                 // An unitemized opening cannot be safely reconstructed from later trades alone.
@@ -69,12 +71,14 @@ class CapitalAllocation {
                     null, "cash", true, null, true));
         });
         var savedAliases = mappings.aliases(owner);
-        var instrumentIds = new LinkedHashMap<String, String>();
-        Function<String, String> holdingId = instrument ->
-                instrumentIds.computeIfAbsent(MoexQuotes.holdingKey(instrument), key -> resolveInstrument(owner, key, savedAliases));
+        var instrumentIds = new LinkedHashMap<ExposureMappings.DatedTicker, String>();
+        Function<ExposureMappings.DatedTicker, String> identify = ticker -> instrumentIds.computeIfAbsent(ticker,
+                key -> resolveInstrument(owner, key, savedAliases));
+        Function<InvestmentLedger.Entry, String> holdingId = entry -> identify.apply(new ExposureMappings.DatedTicker(
+                MoexQuotes.holdingKey(entry.instrument()), LocalDate.parse(entry.date())));
         var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
         mappings.at(owner, date).forEach((instrument, mapping) -> {
-            String id = holdingId.apply(instrument);
+            String id = identify.apply(new ExposureMappings.DatedTicker(MoexQuotes.holdingKey(instrument), mapping.effective()));
             if (!MoexQuotes.isIsin(id)) return;
             metadata.merge(id, mapping, (first, next) ->
                     next.effective().isAfter(first.effective())
@@ -83,7 +87,7 @@ class CapitalAllocation {
         var savedTypes = new LinkedHashMap<String, String>();
         for (var entry : entries) {
             if (entry.type().trade() && !entry.instrumentType().equals("unknown")) {
-                savedTypes.merge(holdingId.apply(entry.instrument()), entry.instrumentType(),
+                savedTypes.merge(holdingId.apply(entry), entry.instrumentType(),
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }

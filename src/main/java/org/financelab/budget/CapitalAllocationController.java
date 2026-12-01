@@ -51,8 +51,8 @@ class CapitalAllocationController {
                 @RequestParam String factors, Model model, HttpServletResponse response) {
         String owner = PilotIdentity.ownerId(principal);
         var report = report(owner, date, model);
-        String submitted = MoexQuotes.holdingKey(instrument.strip());
-        String key = mappings.aliases(owner).getOrDefault(submitted, submitted);
+        // The rendered form submits the dated report's canonical identifier.
+        String key = MoexQuotes.holdingKey(instrument.strip());
         var holding = report.holdings().stream().filter(h -> !h.cash() && h.identifier().equals(key))
                 .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         try {

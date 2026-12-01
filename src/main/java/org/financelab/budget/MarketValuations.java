@@ -84,13 +84,13 @@ class MarketValuations {
         return positions(entries, date, instrument -> quoteAt(instrument, date, allowUnavailableQuotes));
     }
 
-    @Nullable String stableInstrumentId(String instrument) {
+    @Nullable String stableInstrumentId(String instrument, LocalDate tradeDate) {
         String key = MoexQuotes.holdingKey(instrument);
-        return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key);
+        return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key, tradeDate);
     }
 
     List<Position> identifiedPositions(List<InvestmentLedger.Entry> entries, LocalDate date,
-                                       Function<String, String> holdingId) {
+                                       Function<InvestmentLedger.Entry, String> holdingId) {
         return positions(entries, date, holdingId, id -> {
             if (!MoexQuotes.isIsin(id)) return null;
             var quote = quoteAt(id, date, true);
@@ -127,16 +127,16 @@ class MarketValuations {
     }
 
     List<Position> positions(List<InvestmentLedger.Entry> entries, LocalDate date, Function<String, Quote> quoteAtDate) {
-        return positions(entries, date, MoexQuotes::holdingKey, quoteAtDate);
+        return positions(entries, date, entry -> MoexQuotes.holdingKey(entry.instrument()), quoteAtDate);
     }
 
     private List<Position> positions(List<InvestmentLedger.Entry> entries, LocalDate date,
-                                     Function<String, String> holdingId, Function<String, Quote> quoteAtDate) {
+                                     Function<InvestmentLedger.Entry, String> holdingId, Function<String, Quote> quoteAtDate) {
         Map<String, BigDecimal> holdings = new LinkedHashMap<>();
         for (var entry : entries) {
             if (!entry.type().trade() || LocalDate.parse(entry.date()).isAfter(date)) continue;
             BigDecimal units = new BigDecimal(entry.units());
-            holdings.merge(holdingId.apply(entry.instrument()),
+            holdings.merge(holdingId.apply(entry),
                     entry.type() == InvestmentLedger.Type.SELL ? units.negate() : units,
                     BigDecimal::add);
         }

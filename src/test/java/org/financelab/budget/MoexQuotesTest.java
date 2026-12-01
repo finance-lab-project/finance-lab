@@ -156,10 +156,14 @@ class MoexQuotesTest {
             revision.set(3);
             assertTrue(valuations.history("TEST", from, till).isEmpty());
 
-            assertEquals("XX0000000025", valuations.stableInstrumentId("testb"));
-            assertEquals("XX0000000025", valuations.stableInstrumentId("xx0000000025"));
-            assertNull(valuations.stableInstrumentId("test"));
-            assertEquals("SHARED", valuations.stableInstrumentId("shared"));
+            var directoryDate = LocalDate.now(java.time.ZoneId.of("Europe/Moscow"));
+            int requestsBefore = calls.get();
+            assertNull(valuations.stableInstrumentId("testb", directoryDate.minusDays(1)));
+            assertEquals(requestsBefore, calls.get());
+            assertEquals("XX0000000025", valuations.stableInstrumentId("testb", directoryDate));
+            assertEquals("XX0000000025", valuations.stableInstrumentId("xx0000000025", directoryDate));
+            assertNull(valuations.stableInstrumentId("test", directoryDate));
+            assertEquals("SHARED", valuations.stableInstrumentId("shared", directoryDate));
 
             environment.setActiveProfiles("demo");
             int callsBeforeDemo = calls.get();

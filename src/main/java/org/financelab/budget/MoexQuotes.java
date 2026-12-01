@@ -77,10 +77,12 @@ class MoexQuotes {
     }
 
     // Null means the directory could not establish an identity. Multiple matches keep the raw ticker.
-    @Nullable String stableInstrumentId(String instrument) {
+    @Nullable String stableInstrumentId(String instrument, LocalDate tradeDate) {
         if (!IDENTIFIER.matcher(instrument).matches() || isIsin(instrument)) {
             return instrument;
         }
+        // This directory describes today's listings. It cannot identify a historical trade after ticker reuse.
+        if (!tradeDate.equals(LocalDate.now(java.time.ZoneId.of("Europe/Moscow")))) return null;
         try {
             var ids = rows("securities.json?iss.only=securities&q=" + instrument, "securities").stream()
                     .filter(match -> instrument.equals(field(match, "secid")))

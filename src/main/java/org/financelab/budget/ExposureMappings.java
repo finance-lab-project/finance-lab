@@ -24,22 +24,27 @@ class ExposureMappings {
         public String factorText() { return format(factors); }
     }
 
-    Map<String, String> aliases(String owner) {
-        var result = new LinkedHashMap<String, String>();
-        jdbc.sql("SELECT ticker, instrument FROM fire_instrument_alias WHERE owner = ?").param(owner)
-                .query(rs -> { result.put(rs.getString("ticker"), rs.getString("instrument")); });
+    record DatedTicker(String ticker, LocalDate date) {}
+
+    Map<DatedTicker, String> aliases(String owner) {
+        var result = new LinkedHashMap<DatedTicker, String>();
+        jdbc.sql("SELECT ticker, trade_date, instrument FROM fire_dated_alias WHERE owner = ?").param(owner)
+                .query(rs -> {
+                    var ticker = new DatedTicker(rs.getString("ticker"), LocalDate.parse(rs.getString("trade_date")));
+                    result.put(ticker, rs.getString("instrument"));
+                });
         return result;
     }
 
-    String recordAlias(String owner, String ticker, String instrument) {
+    String recordAlias(String owner, DatedTicker ticker, String instrument) {
         // Conflicting identities leave this ticker unclassified, including on subsequent offline reads.
         return jdbc.sql("""
-                INSERT INTO fire_instrument_alias (owner, ticker, instrument) VALUES (?, ?, ?)
-                ON CONFLICT(owner, ticker) DO UPDATE SET instrument =
-                    CASE WHEN fire_instrument_alias.instrument = excluded.instrument
+                INSERT INTO fire_dated_alias (owner, ticker, trade_date, instrument) VALUES (?, ?, ?, ?)
+                ON CONFLICT(owner, ticker, trade_date) DO UPDATE SET instrument =
+                    CASE WHEN fire_dated_alias.instrument = excluded.instrument
                          THEN excluded.instrument ELSE excluded.ticker END
                 RETURNING instrument
-                """).params(owner, ticker, instrument).query(String.class).single();
+                """).params(owner, ticker.ticker(), ticker.date().toString(), instrument).query(String.class).single();
     }
 
     Map<String, Mapping> at(String owner, LocalDate date) {
