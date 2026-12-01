@@ -8,7 +8,7 @@ const tool = {
     annotations: { readOnlyHint: true },
     inputSchema: {
         type: 'object',
-        properties: { scenario: { enum: ['complete', 'missing-observation'] } },
+        properties: { scenario: { type: 'string', enum: ['complete', 'missing-observation'] } },
         required: ['scenario'],
         additionalProperties: false
     }

@@ -38,3 +38,13 @@ This workspace did not expose a verified signed-in subscription runner. All four
 | Missing observation | MCP | Pending | Unmeasured | Unmeasured | Unmeasured | Unavailable |
 
 For a subscription-backed run, use separate conversations for each scenario and path. Give the direct conversation the `direct.figures` JSON printed by the comparison. For the MCP conversation, configure the subscription client to launch `mcp-server.cjs` over stdio and have it call `read_opening_balance` with the same scenario. Ask each conversation to explain the implied opening balance and the balance after the expense, cite the fixture and figures, and identify any missing input. Record the answers against the table above along with visible model calls, tool calls and usage. Record hidden metrics and per-call pricing as unavailable.
+
+### Run the live comparison
+
+On a Mac with the signed-in CLI and Node.js, run the following from the checkout for PR #152.
+
+```sh
+python3 prototypes/financial-explanation/verify-live.py
+```
+
+Each case checks the included subscription allowance before starting a separate temporary conversation. The direct prompt receives the fixture reader's figures. The MCP prompt receives the scenario name and obtains the figures through the local read-only tool. Each completed case prints one JSON record containing the answer, completed turns, tool calls and CLI-reported token usage. Compare the answers with the two expected outcomes above. The CLI does not expose a per-request price or an underlying model request count. To repeat just one case, pass, for example, `--scenario missing-observation --path mcp`.
