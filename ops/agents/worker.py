@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import owner_notifications
 from board_status import deliver, previous_blocker, transition
 from subscription import OwnerAction, Waiting, agent, authenticated_cli, preflight
 
@@ -205,6 +206,7 @@ def check_main(issue, state, persist, report, pr):
                            "For changes identify the smallest failing or missing test and the expected result; "
                            "use ci_required for missing runner capability, blocked for a product decision.\n"
                            + issue["title"] + "\n" + issue["body"], ["decision", "summary"], False,
+                           measurement=(ROOT / "runs.sqlite", number, "main-review", state.get("spec", "") + ":" + sha, False),
                            on_ready=lambda: report("review", f"Independently checking main at {sha}.",
                                                    "Check evidence for every acceptance example."))
         state["main_review"] = dict(review, sha=sha, ci=url)
@@ -253,6 +255,7 @@ def check_main(issue, state, persist, report, pr):
 
 
 def reconcile_completion(receipt):
+    """Return the issue number when its intake snapshot can no longer be used."""
     pending = json.loads(receipt.read_text())
     number = pending["number"]
     path = ROOT / f"{number}.json"
@@ -262,15 +265,25 @@ def reconcile_completion(receipt):
     if (digest != pending["spec"] or state.get("spec") != digest
             or live["state_reason"] == "not_planned"):
         receipt.unlink()
-        return
+        return number
     if live["state"] != "closed":
         return
+    if "pull" in pending:
+        pr = api(endpoint(f"pulls/{pending['pull']}"))
+        if (live["state_reason"] != "completed" or pr["head"]["sha"] != pending["sha"]
+                or pr["base"]["ref"] != BASE or pr["head"]["ref"] != f"sprint/issue-{number}"
+                or pr["state"] == "closed" and not pr["merged"]):
+            receipt.unlink()
+            return number
+        if not pr["merged"]:
+            return number
     def persist():
         save(path, state)
     transition(state, "done", pending["evidence"], "Completed on main.", persist, state.get("pr_url"), number)
     deliver(state, persist, gh, REPO, OWNER, number)
     if set(state["progress"]["delivered"]) == {"board", "comment"}:
         receipt.unlink()
+    return number
 
 
 def update_branch(pr):
@@ -352,6 +365,10 @@ def advance(issue, state, persist, report):
                 if pr.get("mergeable_state") == "behind":
                     update_branch(pr)
                     return
+                # The issue may disappear from intake before the merge call returns.
+                save(ROOT / f"completion-{number}.json",
+                     {"number": number, "spec": state["spec"], "pull": pr["number"], "sha": sha,
+                      "evidence": f"PR #{pr['number']} merged the independently reviewed revision {sha}."})
                 if not pr.get("auto_merge"):
                     gh("pr", "merge", str(pr["number"]), "-R", REPO, "--squash", "--auto", "--match-head-commit", sha)
                 return
@@ -377,7 +394,8 @@ def advance(issue, state, persist, report):
             open_pr(number, branch)
             return
         git(checkout, "checkout", "-q", "-B", branch, "origin/" + (branch if pr else BASE))
-        if sha and git(checkout, "rev-parse", "HEAD") != sha:
+        checkout_sha = git(checkout, "rev-parse", "HEAD")
+        if sha and checkout_sha != sha:
             return
         snapshot(checkout, work)
         spec = f"Issue #{number}: {issue['title']}\n{issue['body']}\n"
@@ -390,7 +408,9 @@ def advance(issue, state, persist, report):
                            "Use ci_required for a missing hosted check or runner capability. "
                            "If a runnable assertion is missing, request changes and specify the scenario. "
                            "Local network, socket or browser restrictions do not require owner action.\n" + verified + "\n" + spec + "\nDIFF\n" + changed,
-                           ["decision", "summary"], False, on_ready=lambda: report(
+                           ["decision", "summary"], False,
+                           measurement=(ROOT / "runs.sqlite", number, "pr-review", state.get("spec", "") + ":" + sha, False),
+                           on_ready=lambda: report(
                                "review", "CI passed; independent review is running.",
                                "The reviewer checks this revision.", pr["html_url"]))
             if review["decision"] == "ci_required":
@@ -417,7 +437,10 @@ def advance(issue, state, persist, report):
                        "src/test/browser/*.test.cjs and src/test/lighthouse/*.test.cjs with a synthetic demo. "
                        "Keep the configured versions. Return blocked for ambiguous requirements or changes "
                        "to the delivery system.\n" + spec + "\nFeedback:\n" + feedback,
-                       ["decision", "summary"], True, on_ready=lambda: report(
+                       ["decision", "summary"], True,
+                       measurement=(ROOT / "runs.sqlite", number, "implementation",
+                                    state.get("spec", "") + ":" + checkout_sha, bool(feedback or specialist)),
+                       on_ready=lambda: report(
                            "working", "The product worker is implementing the issue.",
                            "The worker implements and tests the acceptance examples."))
         if result["decision"] == "blocked":
@@ -529,8 +552,8 @@ def tick():
         return
     if api("user")["login"] != OWNER:
         raise OwnerAction("The Mac GitHub identity must be " + OWNER)
-    for receipt in receipts:
-        reconcile_completion(receipt)
+    reconciled = {reconcile_completion(receipt) for receipt in receipts}
+    items = [issue for issue in items if issue["number"] not in reconciled]
     active = ROOT / "active.json"
     current = json.loads(active.read_text()) if active.exists() else None
     items.sort(key=lambda i: i["number"] != current)
@@ -627,7 +650,11 @@ def main():
         except BlockingIOError:
             return
         save(ROOT / "heartbeat.json", {"at": dt.datetime.now(dt.timezone.utc).isoformat()})
-        tick()
+        try:
+            tick()
+        finally:
+            if sys.platform == "darwin":
+                owner_notifications.dispatch(ROOT, REPO, save)
 
 
 if __name__ == "__main__":
