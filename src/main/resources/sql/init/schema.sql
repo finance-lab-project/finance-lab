@@ -366,3 +366,15 @@ CREATE TABLE IF NOT EXISTS investment_verified_quote (
     instrument TEXT NOT NULL, trade_date TEXT NOT NULL, evidence TEXT NOT NULL,
     PRIMARY KEY (account_id, instrument, trade_date)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS bond_coupon_schedule (
+    account_id INTEGER NOT NULL REFERENCES investment_account(id) ON DELETE CASCADE,
+    instrument TEXT NOT NULL,
+    payment_date TEXT NOT NULL,
+    record_date TEXT NOT NULL,
+    coupon_per_unit TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    day_count TEXT NOT NULL,
+    settled_units TEXT,
+    PRIMARY KEY (account_id, instrument, payment_date)
+);
