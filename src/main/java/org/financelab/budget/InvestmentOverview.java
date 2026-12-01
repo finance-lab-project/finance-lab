@@ -129,16 +129,22 @@ class InvestmentOverview {
             days.add(date);
             Map<String, String> lastQuoteCurrencies = Map.of();
             for (LocalDate day : days) {
+                // Compare against holdings entering the day, including positions closed that day.
+                lastQuoteCurrencies.forEach((instrument, previous) -> {
+                    var quote = quotes.get(instrument).floorEntry(day);
+                    if (quote != null) {
+                        recordCurrencyMismatch(currencyMismatches, day, previous, quote.getValue().currency());
+                    }
+                });
                 var holdings = valuations.positions(entries, day, instrument -> {
                     var quote = quotes.get(instrument).floorEntry(day);
                     return quote == null ? null : quote.getValue();
                 });
                 var openCurrencies = new TreeMap<String, String>();
                 for (var position : holdings) {
-                    var previous = lastQuoteCurrencies.get(position.instrument());
                     var current = position.currency();
-                    recordCurrencyMismatch(currencyMismatches, day, previous, current);
-                    openCurrencies.put(position.instrument(), current == null ? previous : current);
+                    openCurrencies.put(position.instrument(),
+                            current == null ? lastQuoteCurrencies.get(position.instrument()) : current);
                 }
                 lastQuoteCurrencies = openCurrencies;
                 var valuation = snapshot(entries, day, holdings, true);

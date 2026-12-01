@@ -293,6 +293,33 @@ test('an unquoted position closed in another currency leaves both profits unavai
     }
 });
 
+test('closing a position on its quote currency switch makes both currencies unavailable', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-25', amount: '100', currency: 'RUB' });
+    await addTransaction(page, 'BUY', {
+        date: '2026-11-26', instrument: 'FXSWITCH', units: '1', unitPrice: '100', currency: 'RUB',
+    });
+    await addTransaction(page, 'SELL', {
+        date: '2026-11-27', instrument: 'FXSWITCH', units: '1', unitPrice: '1', currency: 'USD',
+    });
+
+    await page.goto(ledgerUrl);
+    const overview = page.locator('#ledger-overview');
+    await overview.getByText('No open positions.', { exact: true }).waitFor();
+    for (const [currency, value] of Object.entries({ RUB: '0', USD: '1' })) {
+        const row = overview.locator('[data-currency="' + currency + '"]');
+        assert.equal(await row.locator('[data-value]').innerText(), value);
+        assert.equal(await row.locator('[data-profit]').innerText(), 'Incomplete valuation');
+        assert.equal(await row.locator('[data-investment-result]').innerText(), 'Incomplete valuation');
+        assert.equal(await row.locator('[data-drawdown]').innerText(), 'No reliable peak');
+    }
+});
+
 test('loading the portfolio overview keeps the monthly figures and accounts in place', async t => {
     for (const mobile of [true, false]) {
         const page = await demoPage(t, mobile);
