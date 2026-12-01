@@ -481,4 +481,14 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''),
             '<' + currency.format(0.01).replace(/\s/gu, ''));
     assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
+
+    await form.evaluate(element => {
+        element.dataset.capital = '9007199254740993';
+        element.dataset.goal = '9007199254740994';
+    });
+    await form.locator('[name=target]').fill('2027-04');
+    await form.locator('[name=nominal]').fill('0');
+    await submitScenario.click();
+    await assertScenarioAmounts(9007199254740993n, 1);
+    assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
 });

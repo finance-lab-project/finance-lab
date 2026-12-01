@@ -114,10 +114,10 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     }
 
     const horizon = terms(months);
-    const projected = balance(horizon).toNumber();
+    const projected = balance(horizon).toString();
     const shortfall = growthShortfall(months, horizon.growth);
     const required = shortfall.isPositive() ? Math.max(Number.MIN_VALUE, shortfall.div(horizon.payments).toNumber()) : 0;
-    if (![projected, required].every(Number.isFinite)) return null;
+    if (!Number.isFinite(Number(projected)) || !Number.isFinite(required)) return null;
 
     let reached = null;
     let beyondCalendar = false;
@@ -179,6 +179,7 @@ function bindProjection(form) {
         error.hidden = scenario !== null;
         results.hidden = scenario === null;
         if (scenario === null) return;
+        // Intl formats the decimal string without narrowing it to a Number.
         form.querySelector('[data-projected]').textContent = formatter.format(scenario.projected);
         form.querySelector('[data-required]').textContent = scenario.required > 0 && scenario.required < 0.01
                 ? '< ' + formatter.format(0.01) : formatter.format(scenario.required);
