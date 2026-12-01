@@ -30,14 +30,23 @@ for (const mobile of [false, true]) {
         assert.ok(await page.locator('#budget h2').isVisible());
         await page.goBack();
 
-        for (const target of ['investments-demo', 'fire']) {
+        for (const [target, figures] of [
+            ['investments-demo', ['780 000 ₽', '420 000 ₽', '1 200 000 ₽', '6 500 ₽']],
+            ['fire', ['1 200 000 ₽', '6 000 000 ₽', '20%', '4 800 000 ₽']],
+        ]) {
             const destination = '/demo#' + target;
             await follow(page.locator(`a[href="${destination}"]`), destination);
-            assert.ok(await page.locator('#' + target + ' h2').isVisible());
+            const section = page.locator('#' + target);
+            assert.ok(await section.locator('h2').isVisible());
+            for (const figure of figures) {
+                await section.getByText(figure, { exact: true }).waitFor({ state: 'visible' });
+            }
             await page.goBack();
         }
 
         await follow(page.getByRole('link', { name: 'О проекте Finance Lab' }), '/project');
+        assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
+        await assertFitsViewport(page);
         await page.locator('#interface-language').selectOption('en');
         await Promise.all([
             page.waitForResponse(response => new URL(response.url()).pathname === '/project' && response.status() === 200),
@@ -50,14 +59,29 @@ for (const mobile of [false, true]) {
         assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).length > 30);
         const repo = 'https://github.com/finance-lab-project/finance-lab';
         for (const [label, href] of [
-            ['Read the architecture decision', repo + '/blob/main/docs/implementation-approach.md'],
-            ['Release history on GitHub', repo + '/releases'],
             ['Public status page', 'https://finance-lab-project.com/status/'],
             ['Build and test instructions in the repository', repo + '/blob/main/docs/budget-pilot-guide.md#run-the-local-fixture'],
         ]) {
             assert.equal(await page.getByRole('link', { name: label }).getAttribute('href'), href);
         }
         await assertFitsViewport(page);
+
+        for (const [label, url, title] of [
+            ['Read the architecture decision', repo + '/blob/main/docs/implementation-approach.md', /implementation-approach\.md.*GitHub/],
+            ['Release history on GitHub', repo + '/releases', /Releases.*finance-lab-project\/finance-lab.*GitHub/],
+        ]) {
+            const link = page.getByRole('link', { name: label });
+            assert.equal(await link.getAttribute('href'), url);
+            const [response] = await Promise.all([
+                page.waitForResponse(response => response.url() === url &&
+                    response.request().isNavigationRequest()),
+                mobile ? link.tap() : link.click(),
+            ]);
+            assert.ok(response.ok(), `${url} returned HTTP ${response.status()}`);
+            await page.waitForURL(url, { waitUntil: 'domcontentloaded' });
+            assert.match(await page.title(), title);
+            await page.goBack();
+        }
 
         await follow(page.getByRole('link', { name: 'How to use Finance Lab' }), '/guide');
         assert.equal(await page.title(), 'User guide · Finance Lab');

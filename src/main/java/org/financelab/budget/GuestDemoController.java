@@ -42,6 +42,7 @@ class GuestDemoController {
         model.addAttribute("investmentIncome", ACCOUNTS.stream().mapToLong(Account::income).sum());
         model.addAttribute("capitalGoal", CAPITAL_GOAL);
         model.addAttribute("progress", capital * 100 / CAPITAL_GOAL);
+        model.addAttribute("remaining", Math.max(0, CAPITAL_GOAL - capital));
         return "guest-demo";
     }
 }
