@@ -3,9 +3,11 @@ package org.financelab.budget;
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
 import java.security.Principal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -13,6 +15,7 @@ import org.financelab.budget.InvestmentLedger.Entry;
 import org.financelab.budget.InvestmentLedger.Type;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,10 +31,22 @@ import org.springframework.web.server.ResponseStatusException;
 class InvestmentLedgerController {
     private final InvestmentLedger ledger;
     private final InstrumentCatalogue catalogue;
+    private final MarketValuations valuations;
+    private final ExchangeRates rates;
+    private final CurrencyBalances currencies;
+    private final StockRefreshes stockRefreshes;
+    private final InvestmentOverview overview;
 
-    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue) {
+    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations,
+                               ExchangeRates rates, CurrencyBalances currencies, StockRefreshes stockRefreshes,
+                               InvestmentOverview overview) {
         this.ledger = ledger;
         this.catalogue = catalogue;
+        this.valuations = valuations;
+        this.rates = rates;
+        this.currencies = currencies;
+        this.stockRefreshes = stockRefreshes;
+        this.overview = overview;
     }
 
     @GetMapping("/instruments")
@@ -41,6 +56,38 @@ class InvestmentLedgerController {
         ledger.accountName(PilotIdentity.ownerId(principal), accountId)
                 .orElseThrow(InvestmentLedgerController::notFound);
         return catalogue.search(q);
+    }
+
+    @GetMapping("/valuations")
+    @ResponseBody
+    List<MarketValuations.Position> valuations(Principal principal, @PathVariable long accountId,
+                                              HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        response.setHeader("Cache-Control", "no-store");
+        return valuations.current(ledger.read(owner, accountId));
+    }
+
+    @PostMapping(value = "/valuations", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    String refreshQuotes(Principal principal, @PathVariable long accountId, HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        response.setHeader("Cache-Control", "no-store");
+        var saved = stockRefreshes.refresh(accountId, ledger.read(owner, accountId), Clock.systemUTC());
+        if (saved.succeededAt() != null) response.setHeader("X-Quote-Refreshed-At", saved.succeededAt());
+        return saved.positions();
+    }
+
+    @GetMapping("/overview")
+    String overview(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+                    @PathVariable long accountId, Model model, HttpServletResponse response) {
+        path(month, accountId);
+        String owner = PilotIdentity.ownerId(principal);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        response.setHeader("Cache-Control", "no-store");
+        model.addAttribute("snapshot", overview.forMonth(owner, accountId, month));
+        return "investment-overview :: content";
     }
 
     @GetMapping
@@ -57,8 +104,23 @@ class InvestmentLedgerController {
         String path = path(month, accountId);
         ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
         Entry entry;
+        ExchangeRates.Rate rate;
         try {
             entry = parse(entryId == null ? 0 : entryId, fields);
+            LocalDate date = LocalDate.parse(entry.date());
+            String manual = field(fields, "exchangeRate");
+            var previous = entryId == null ? null : ledger.read(owner, accountId).stream()
+                    .filter(item -> item.id() == entryId).findFirst()
+                    .orElseThrow(InvestmentLedgerController::notFound);
+            if (!manual.isEmpty() && !entry.currency().equals("RUB")) {
+                BigDecimal value = ExchangeRates.decimal(manual, 12);
+                if (value.signum() == 0) throw new IllegalArgumentException(InterfaceLanguage.text("fx.positive-rate"));
+                rate = new ExchangeRates.Rate(value, date, "Ручной курс");
+            } else {
+                rate = previous != null && previous.date().equals(entry.date()) && previous.currency().equals(entry.currency())
+                        ? ledger.savedRate(previous) : null;
+                if (rate == null) rate = rates.applicable(entry.currency(), date);
+            }
         } catch (IllegalArgumentException invalid) {
             model.addAttribute("error", invalid.getMessage());
             model.addAttribute("draft", fields);
@@ -66,9 +128,32 @@ class InvestmentLedgerController {
             response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
             return view(owner, month, accountId, model);
         }
-        boolean saved = entryId == null ? ledger.add(owner, accountId, entry) : ledger.update(owner, accountId, entry);
+        boolean saved = entryId == null ? ledger.add(owner, accountId, entry, rate) : ledger.update(owner, accountId, entry, rate);
         if (!saved) throw notFound();
         return "redirect:" + path;
+    }
+
+    @PostMapping("/opening")
+    String saveOpening(Principal principal, @PathVariable @DateTimeFormat(pattern = "uuuu-MM") YearMonth month,
+                       @PathVariable long accountId, @RequestParam Map<String, String> fields,
+                       Model model, HttpServletResponse response) {
+        String owner = PilotIdentity.ownerId(principal);
+        String path = path(month, accountId);
+        ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
+        InvestmentLedger.Opening opening;
+        try {
+            long value = Rubles.parse(fields.get("openingValue"));
+            if (value < 0) throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-opening-value"));
+            opening = new InvestmentLedger.Opening(parseDate(field(fields, "openingDate"),
+                    InterfaceLanguage.text("ledger.invalid-opening-date")), value);
+        } catch (IllegalArgumentException invalid) {
+            model.addAttribute("openingError", invalid.getMessage());
+            model.addAttribute("openingDraft", fields);
+            response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
+            return view(owner, month, accountId, model);
+        }
+        if (!ledger.saveOpening(owner, accountId, opening)) throw notFound();
+        return "redirect:" + path + "#opening-position";
     }
 
     private String view(String owner, YearMonth month, long accountId, Model model) {
@@ -81,9 +166,35 @@ class InvestmentLedgerController {
         }
         model.addAttribute("accountName", name);
         model.addAttribute("period", month);
+        model.addAttribute("periodTitle", BudgetPeriod.title(month));
+        model.addAttribute("valuationDate", currencies.valuationDate(month));
         model.addAttribute("ledgerPath", path);
+        model.addAttribute("stockRefresh", stockRefreshes.saved(accountId));
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
+        var historical = new LinkedHashMap<Long, InvestmentLedger.Historical>();
+        var totals = new LinkedHashMap<String, BigDecimal>();
+        BigDecimal total = BigDecimal.ZERO;
+        boolean complete = true;
+        for (var entry : entries) {
+            var rate = ledger.savedRate(entry);
+            BigDecimal converted = rate == null ? null : ExchangeRates.money(rate.convert(entry.gross()));
+            historical.put(entry.id(), new InvestmentLedger.Historical(rate, converted));
+            totals.merge(entry.currency(), entry.gross(), BigDecimal::add);
+            if (converted == null) complete = false;
+            else total = total.add(converted);
+        }
+        model.addAttribute("historical", historical);
+        model.addAttribute("historicalOriginal", totals);
+        if (complete) model.addAttribute("historicalTotal", total);
+        model.addAttribute("opening", ledger.opening(owner, accountId).orElse(null));
+        ledger.latestSnapshot(owner, accountId, month).ifPresent(snapshot -> {
+            var recordedMonth = YearMonth.parse(snapshot.period());
+            model.addAttribute("snapshot", snapshot);
+            model.addAttribute("snapshotValue", currencies.closingValue(recordedMonth, snapshot.closingValue(),
+                    currencies.closing(accountId, recordedMonth)));
+        });
+        model.addAttribute("movements", InvestmentLedger.movements(entries, month));
         model.addAttribute("newFields", draftId == null && model.containsAttribute("draft")
                 ? model.getAttribute("draft") : Map.of("currency", "RUB"));
         return "investment-ledger";
@@ -98,47 +209,65 @@ class InvestmentLedgerController {
 
     private static Entry parse(long id, Map<String, String> fields) {
         String date = field(fields, "date");
-        try {
-            if (!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || LocalDate.parse(date).getYear() < 1) {
-                throw new DateTimeParseException("", date, 0);
-            }
-        } catch (DateTimeParseException invalid) {
-            throw new IllegalArgumentException("Укажите дату операции.");
-        }
+        parseDate(date, InterfaceLanguage.text("ledger.invalid-date"));
         Type type;
         try {
             type = Type.valueOf(field(fields, "type"));
         } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException("Выберите тип операции.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-type"));
         }
         String currency = field(fields, "currency").toUpperCase(Locale.ROOT);
         if (!currency.matches("[A-Z]{3}")) {
-            throw new IllegalArgumentException("Укажите трёхбуквенный код валюты.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-currency"));
         }
         String instrument = field(fields, "instrument");
         if (instrument.length() > 120 || (type.trade() && instrument.isEmpty())
                 || (type.transfer() && !instrument.isEmpty())) {
-            throw new IllegalArgumentException("Для покупки и продажи укажите инструмент до 120 символов. Для перевода оставьте поле пустым.");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-instrument"));
         }
         return new Entry(id, date, type, instrument,
-                decimal(fields, "units", "Количество", type.trade(), type.trade()),
-                decimal(fields, "unitPrice", "Цена за единицу", type.trade(), type.trade()),
-                decimal(fields, "amount", "Сумма", !type.trade(), !type.trade()), currency,
-                decimal(fields, "fee", "Комиссия", false, true));
+                decimal(fields, "units", "ledger.units", type.trade(), type.trade()),
+                decimal(fields, "unitPrice", "ledger.unit-price", type.trade(), type.trade()),
+                monetary(fields, "amount", "ledger.amount", !type.trade(), !type.trade(), currency), currency,
+                monetary(fields, "fee", "ledger.fee-short", false, true, currency));
+    }
+
+    private static LocalDate parseDate(String date, String error) {
+        if (date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+            try {
+                LocalDate parsed = LocalDate.parse(date);
+                if (parsed.getYear() > 0) return parsed;
+            } catch (DateTimeParseException invalid) {
+                throw new IllegalArgumentException(error);
+            }
+        }
+        throw new IllegalArgumentException(error);
     }
 
     private static String field(Map<String, String> fields, String key) {
         return fields.getOrDefault(key, "").strip();
     }
 
-    private static String decimal(Map<String, String> fields, String key, String label,
+    private static String monetary(Map<String, String> fields, String key, String labelKey,
+                                   boolean required, boolean applicable, String currency) {
+        String value = decimal(fields, key, labelKey, required, applicable);
+        if (!value.isEmpty() && ("RUB".equals(currency) || ExchangeRates.FOREIGN.contains(currency))
+                && new BigDecimal(value).stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException(InterfaceLanguage.text("fx.field-scale", InterfaceLanguage.text(labelKey)));
+        }
+        return value;
+    }
+
+    private static String decimal(Map<String, String> fields, String key, String labelKey,
                                   boolean required, boolean applicable) {
         String value = field(fields, key).replace(',', '.');
         if (!required && value.isEmpty()) return "";
-        if (!applicable) throw new IllegalArgumentException("Оставьте поле «" + label + "» пустым для этого типа операции.");
+        if (!applicable) {
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.inapplicable-field", InterfaceLanguage.text(labelKey)));
+        }
         if (!value.matches("[0-9]{1,18}(\\.[0-9]{1,12})?")
                 || (required && new BigDecimal(value).signum() == 0)) {
-            throw new IllegalArgumentException("Проверьте поле «" + label + "».");
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-field", InterfaceLanguage.text(labelKey)));
         }
         return value;
     }
