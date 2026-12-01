@@ -300,3 +300,43 @@ test('ledger movements remain separate from a future-only month-end snapshot', a
         await Promise.all([page.waitForNavigation(), picker.locator('button').click()]);
     }
 });
+
+const missingRate = 'Неполный итог в ₽ · нет сохранённого курса';
+
+for (const [scenario, exchangeRate, netCash, payouts] of [
+    ['booked USD rate', '90', '930 ₽', '900 ₽'],
+    ['missing USD rate', '', missingRate, missingRate],
+]) {
+    test('monthly ledger renders RUB totals with a ' + scenario, async t => {
+        const page = await demoPage(t);
+        await signIn(page);
+        await page.goto('/investments/2026-11');
+
+        const accountName = 'Synthetic monthly FX ' + randomUUID();
+        const create = page.locator('#add-investment-account');
+        await create.locator('[name="name"]').fill(accountName);
+        await create.locator('button[type="submit"]').click();
+        await page.locator('.investment-account').filter({ hasText: accountName })
+            .locator('[data-investment-ledger]').click();
+
+        const form = page.locator('section[aria-labelledby="add-transaction"] form');
+        await addEntry(form, 'TRANSFER_IN', { date: '2026-11-10', amount: '30', currency: 'RUB' });
+        await page.locator('[data-cash-change]').filter({ hasText: /^30 RUB$/ }).waitFor();
+        // This date precedes the first synthetic FX publication.
+        await addEntry(form, 'INTEREST', { date: '2026-11-12', amount: '10', currency: 'USD', exchangeRate });
+        await page.locator('[data-cash-change]').filter({ hasText: /^10 USD$/ }).waitFor();
+
+        const usd = page.locator('[data-movement-currency="USD"]');
+        assert.equal(await usd.locator('[data-net-cash]').innerText(), '10');
+        assert.equal(await usd.locator('[data-payouts]').innerText(), '10');
+
+        const booked = page.locator('[data-booked-rub]');
+        for (const [selector, expected] of [
+            ['[data-net-cash]', netCash],
+            ['[data-payouts]', payouts],
+            ['[data-net-transfers]', '30 ₽'],
+        ]) {
+            assert.equal((await booked.locator(selector).innerText()).replace(/\s+/g, ' '), expected, selector);
+        }
+    });
+}
