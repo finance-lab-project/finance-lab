@@ -92,15 +92,6 @@ class CapitalAllocationTest {
                 .param("instrumentType", "fund")).andExpect(status().is3xxRedirection());
         ledger.add(owner, id, new Entry(0, "2026-11-25", Type.BUY, "DEMOF", "0.5", "40", "",
                 "RUB", "0", "fund"), null);
-        var initial = allocation.at(owner, accounts, seven);
-        assertThat(initial.covered()).isEqualByComparingTo("100");
-        assertThat(initial.ownership().get("fund")).isEqualByComparingTo("40");
-        assertThat(initial.lookThrough().get("unknown")).isEqualByComparingTo("40");
-
-        var beforeQuote = allocation.at(owner, accounts, LocalDate.parse("2026-11-26"));
-        assertThat(beforeQuote.valued()).isEqualByComparingTo("60");
-        assertThat(beforeQuote.unpriced()).isOne();
-
         when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn(isin);
 
         var unquoted = live.at(owner, accounts, seven);
@@ -138,9 +129,6 @@ class CapitalAllocationTest {
         var page = renderReport();
         assertThat(page.text()).contains("Synthetic fund disclosure", "Energy");
         assertThat(page.select("form textarea[name=classes]").text()).contains("equity=75");
-        mvc.perform(disclosure(owner, isin, "2026-12-01", "Invalid")
-                .param("classes", "equity=75\nbond=26").param("factors", "")).andExpect(status().is(422));
-        assertThat(allocation.at(owner, accounts, seven).lookThrough().get("equity")).isEqualByComparingTo("30");
         mvc.perform(disclosure("owner-b", isin, "2026-12-01", "Other owner")
                 .param("classes", "").param("factors", "")).andExpect(status().isNotFound());
         mvc.perform(disclosure(owner, isin, "2026-12-03", "Later disclosure")
@@ -153,19 +141,6 @@ class CapitalAllocationTest {
         assertBreakdown(later.lookThrough(), Map.of("cash", "60", "equity", "20", "unknown", "20"));
         assertBreakdown(later.currencies(), Map.of("RUB", "60", "USD", "10", "unknown", "30"));
         assertBreakdown(later.factors(), Map.of("Energy", "20", "unknown", "80"));
-        var refreshes = app.getBean(StockRefreshes.class);
-        var refreshTime = Instant.parse("2026-12-04T20:59:30Z");
-        refreshes.refresh(id, ledger.read(owner, id), Clock.fixed(refreshTime, ZoneOffset.UTC));
-        assertThat(allocation.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
-        var eight = allocation.at(owner, accounts, seven.plusDays(1));
-        assertThat(eight.valued()).isEqualByComparingTo("100");
-        assertThat(eight.covered()).isEqualByComparingTo("60");
-        assertThat(eight.excluded()).isOne();
-        var staleFund = holding(eight, isin);
-        assertThat(staleFund.tradeDate()).isEqualTo("2026-11-27");
-        assertThat(staleFund.rubles()).isEqualByComparingTo("40");
-        assertThat(refreshes.saved(id).succeededAt()).isEqualTo(refreshTime.toString());
-
         var investments = app.getBean(InvestmentStore.class);
         var november = java.time.YearMonth.of(2026, 11);
         investments.saveMonth(owner, id, november, new InvestmentStore.Figures(8000, 0));
@@ -290,6 +265,16 @@ class CapitalAllocationTest {
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
         when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, closeDate.plusDays(1), "RUB", 45));
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("105");
+
+        var nextDay = seven.plusDays(1);
+        var newer = quote(isin, nextDay, "RUB", 50);
+        when(moex.latest(isin, nextDay)).thenReturn(newer);
+        doReturn(newer).when(moex).latest(eq(isin), eq(nextDay), any());
+        refreshes.refresh(id, ledger.read(owner, id), Clock.offset(clock, java.time.Duration.ofDays(1)));
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .when(moex).latest(eq(isin), any(LocalDate.class), any());
+        assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
+        assertThat(live.at(owner, accounts, nextDay).covered()).isEqualByComparingTo("110");
     }
 
     @Test

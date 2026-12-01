@@ -4,14 +4,13 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class StockRefreshes {
@@ -34,34 +33,28 @@ class StockRefreshes {
     }
 
     List<MarketValuations.Quote> retainedQuotes(long account, LocalDate date) {
+        return jdbc.sql("""
+                SELECT evidence FROM investment_verified_quote q JOIN (
+                    SELECT instrument, max(trade_date) AS trade_date FROM investment_verified_quote
+                    WHERE account_id = :account AND trade_date <= :date GROUP BY instrument
+                ) latest USING (instrument, trade_date) WHERE q.account_id = :account
+                """).param("account", account).param("date", date.toString())
+                .query((rs, i) -> json.readValue(rs.getString(1), MarketValuations.Quote.class)).list();
+    }
+
+    private List<MarketValuations.Quote> verify(List<MarketValuations.Position> positions, LocalDate date) {
         var quotes = new ArrayList<MarketValuations.Quote>();
-        for (var row : json.readTree(saved(account).positions())) {
-            var evidence = row.get("verifiedQuote");
-            if (evidence == null || !evidence.isObject()) continue;
-            var quote = json.treeToValue(evidence, MarketValuations.Quote.class);
-            if (MoexQuotes.isIsin(quote.instrument()) && !quote.tradeDate().isAfter(date)) quotes.add(quote);
+        for (var position : positions) {
+            if (position.tradeDate() == null) continue;
+            String id = markets.stableInstrumentId(position.instrument(), LocalDate.parse(position.tradeDate()));
+            if (!MoexQuotes.isIsin(id)) continue;
+            var quote = markets.verifiedQuote(id, date, key -> markets.stableInstrumentId(key.ticker(), key.date()));
+            if (quote != null) quotes.add(quote);
         }
         return quotes;
     }
 
-    private String snapshot(long account, List<MarketValuations.Position> positions, LocalDate date) {
-        var previous = new HashMap<String, MarketValuations.Quote>();
-        retainedQuotes(account, date).forEach(quote -> previous.put(quote.instrument(), quote));
-        var rows = json.createArrayNode();
-        for (var position : positions) {
-            ObjectNode row = json.valueToTree(position);
-            rows.add(row);
-            if (position.tradeDate() == null) continue;
-            String id = markets.stableInstrumentId(position.instrument(), LocalDate.parse(position.tradeDate()));
-            if (!MoexQuotes.isIsin(id)) continue;
-            var verified = markets.verifiedQuote(id, date, key -> markets.stableInstrumentId(key.ticker(), key.date()));
-            var prior = previous.get(id);
-            if (prior != null && (verified == null || prior.tradeDate().isAfter(verified.tradeDate()))) verified = prior;
-            if (verified != null) row.set("verifiedQuote", json.valueToTree(verified));
-        }
-        return json.writeValueAsString(rows);
-    }
-
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {
         try {
             var date = LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow")));
@@ -73,7 +66,8 @@ class StockRefreshes {
             if (positions.stream().noneMatch(position -> position.tradeDate() != null)) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
-            var result = new Saved(clock.instant().toString(), snapshot(account, positions, date), false);
+            var quotes = verify(positions, date);
+            var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
             // A never-quoted holding can coexist with dated quotes. Keep the whole last snapshot
             // if an open holding that previously had a dated quote no longer has one.
             int written = jdbc.sql("""
@@ -88,6 +82,12 @@ class StockRefreshes {
                     )
                     """).params(account, result.succeededAt(), result.positions()).update();
             if (written == 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            for (var quote : quotes) {
+                jdbc.sql("""
+                        INSERT INTO investment_verified_quote(account_id, instrument, trade_date, evidence) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(account_id, instrument, trade_date) DO UPDATE SET evidence = excluded.evidence
+                        """).params(account, quote.instrument(), quote.tradeDate().toString(), json.writeValueAsString(quote)).update();
+            }
             return result;
         } catch (ResponseStatusException unavailable) {
             jdbc.sql("""
