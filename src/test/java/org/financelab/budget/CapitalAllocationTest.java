@@ -75,7 +75,7 @@ class CapitalAllocationTest {
             var live = new CapitalAllocation(ledger, new MarketValuations(false, new MockEnvironment(), moex),
                     app.getBean(ExchangeRates.class), app.getBean(ExposureMappings.class));
             var unquoted = live.at(owner, accounts, seven);
-            verify(moex).latest(isin, seven);
+            verify(moex).latest(eq(isin), eq(seven), any());
             assertThat(unquoted.holdings().stream().filter(h -> h.identifier().equals(isin)).findFirst().orElseThrow())
                     .satisfies(holding -> {
                         assertThat(holding.direct()).isEqualTo("fund");
@@ -176,9 +176,9 @@ class CapitalAllocationTest {
                     INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
                     VALUES (?, 'DEMOF', '2026-12-01', 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
                     """).param(owner).update();
-            when(moex.latest("DEMOF", seven)).thenReturn(new MarketValuations.Quote(
+            when(moex.latest(eq("DEMOF"), eq(seven), any())).thenReturn(new MarketValuations.Quote(
                     "XX0000000025", seven, "TEST", "RUB", new BigDecimal("4000"), null, null));
-            when(moex.latest(isin, seven)).thenReturn(new MarketValuations.Quote(
+            when(moex.latest(eq(isin), eq(seven), any())).thenReturn(new MarketValuations.Quote(
                     isin, seven, "TEST", "RUB", new BigDecimal("40"), null, null));
             var ambiguous = live.at(owner, accounts, seven);
             assertThat(ambiguous.valued()).isEqualByComparingTo("80");
@@ -188,7 +188,7 @@ class CapitalAllocationTest {
             assertThat(ambiguous.ownership().get("fund")).isEqualByComparingTo("20");
             assertThat(ambiguous.holdings()).filteredOn(h -> isin.equals(h.identifier()))
                     .singleElement().satisfies(holding -> assertThat(holding.rubles()).isEqualByComparingTo("20"));
-            verify(moex, never()).latest("DEMOF", seven);
+            verify(moex, never()).latest(eq("DEMOF"), eq(seven), any());
             assertThat(ambiguous.holdings()).filteredOn(h -> "DEMOF".equals(h.identifier()))
                     .singleElement().satisfies(holding -> {
                         assertThat(holding.value()).isNull();
@@ -217,7 +217,7 @@ class CapitalAllocationTest {
                     new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN, "", "", "", "1", "RUB", "0"), null);
             ledger.add(owner, fxAccount.id(),
                     new Entry(0, foreignTrade.toString(), Type.BUY, foreign, "1", "1", "", "RUB", "0", "equity"), null);
-            when(moex.latest(eq(foreign), any(LocalDate.class))).thenReturn(
+            when(moex.latest(eq(foreign), any(LocalDate.class), any())).thenReturn(
                     new MarketValuations.Quote(foreign, foreignTrade, "TEST", "USD", BigDecimal.ONE, null, null));
             var missingFx = live.at(owner, fxAccounts, LocalDate.parse("2026-11-26"));
             assertThat(missingFx.unpriced()).isOne();
@@ -231,13 +231,13 @@ class CapitalAllocationTest {
             // The first report for this ticker is opened after reassignment. Its new ISIN has a real price.
             String replacement = "XX0000000025";
             when(moex.stableInstrumentId("REUSED", seven)).thenReturn(replacement);
-            when(moex.latest(replacement, seven)).thenReturn(new MarketValuations.Quote(
+            when(moex.latest(eq(replacement), eq(seven), any())).thenReturn(new MarketValuations.Quote(
                     replacement, seven, "TEST", "RUB", new BigDecimal("4000"), null, null));
             ledger.add(owner, fxAccount.id(), new Entry(0, foreignTrade.toString(), Type.BUY,
                     "REUSED", "1", "1", "", "RUB", "0", "fund"), null);
             ledger.add(owner, fxAccount.id(), new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN,
                     "", "", "", "1", "RUB", "0"), null);
-            when(moex.latest(foreign, seven)).thenReturn(new MarketValuations.Quote(
+            when(moex.latest(eq(foreign), eq(seven), any())).thenReturn(new MarketValuations.Quote(
                     foreign, seven, "TEST", "USD", BigDecimal.ONE, null, null));
             var historical = live.at(owner, fxAccounts, seven);
             assertThat(historical.covered()).isEqualByComparingTo("95");
@@ -249,7 +249,7 @@ class CapitalAllocationTest {
                     });
             verify(moex).stableInstrumentId("REUSED", foreignTrade);
             verify(moex, never()).stableInstrumentId("REUSED", seven);
-            verify(moex, never()).latest(replacement, seven);
+            verify(moex, never()).latest(eq(replacement), eq(seven), any());
 
             // Resolve at save time. The first report runs with no ticker identity available from the provider.
             app.getBean(InvestmentStore.class).addAccount(owner, "Closed position");
@@ -263,7 +263,7 @@ class CapitalAllocationTest {
             var buyDate = LocalDate.parse("2026-11-26");
             var sellDate = buyDate.plusDays(1);
             when(moex.stableInstrumentId("CLOSED", buyDate)).thenReturn(isin);
-            when(moex.latest(isin, sellDate)).thenReturn(new MarketValuations.Quote(
+            when(moex.latest(eq(isin), eq(sellDate), any())).thenReturn(new MarketValuations.Quote(
                     isin, sellDate, "TEST", "RUB", new BigDecimal("40"), null, null));
             String ledgerRoute = "/investments/2026-11/accounts/" + closedAccount.id() + "/ledger";
             liveLedger.perform(post(ledgerRoute).principal(() -> owner)

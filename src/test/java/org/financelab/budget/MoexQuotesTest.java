@@ -93,8 +93,8 @@ class MoexQuotesTest {
                 """));
         server.createContext("/iss/history/engines/stock/markets/bonds/boards/TQOB/securities/TESTB.json",
                 exchange -> replyCounted(calls, exchange, """
-                        {"history":{"columns":["TRADEDATE","CLOSE","FACEVALUE","FACEUNIT","ACCRUEDINT","CURRENCYID","ISIN"],
-                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR","XX0000000025"]]},
+                        {"history":{"columns":["TRADEDATE","CLOSE","FACEVALUE","FACEUNIT","ACCRUEDINT","CURRENCYID","SECID"],
+                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR","TESTB"]]},
                         "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
                         """));
         server.start();
@@ -132,6 +132,15 @@ class MoexQuotesTest {
             assertEquals("1902.5", bond.cleanValue());
             assertEquals("1923.5", bond.value());
             assertEquals(19, calls.get());
+            var quoteDate = LocalDate.parse("2026-11-06");
+            var seen = new java.util.ArrayList<ExposureMappings.DatedTicker>();
+            var confirmed = provider.latest("XX0000000025", quoteDate, key -> {
+                seen.add(key);
+                return key.equals(new ExposureMappings.DatedTicker("TESTB", quoteDate));
+            });
+            assertEquals(List.of(new ExposureMappings.DatedTicker("TESTB", quoteDate)), seen);
+            assertEquals(new BigDecimal("95.125"), confirmed.price());
+            assertNull(provider.latest("XX0000000025", quoteDate, key -> false));
 
             assertAll("valuation refresh regressions",
                     () -> {

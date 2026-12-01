@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
@@ -43,10 +44,15 @@ class MoexQuotes {
     }
 
     MarketValuations.Quote latest(String instrument, LocalDate date) {
+        return latest(instrument, date, null);
+    }
+
+    MarketValuations.Quote latest(String instrument, LocalDate date,
+                                  @Nullable Predicate<ExposureMappings.DatedTicker> confirmsTicker) {
         // Ledger entries can also contain free-form names. Only send exchange identifiers.
         if (!IDENTIFIER.matcher(instrument).matches()) return null;
         try {
-            var quotes = lookup(instrument, null, date);
+            var quotes = lookup(instrument, null, date, confirmsTicker);
             return quotes.isEmpty() ? null : quotes.lastEntry().getValue();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -59,7 +65,7 @@ class MoexQuotes {
     NavigableMap<LocalDate, MarketValuations.Quote> history(String instrument, LocalDate from, LocalDate till) {
         if (!IDENTIFIER.matcher(instrument).matches()) return new TreeMap<>();
         try {
-            return lookup(instrument, from, till);
+            return lookup(instrument, from, till, null);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw unavailable(interrupted);
@@ -100,7 +106,8 @@ class MoexQuotes {
         return null;
     }
 
-    private NavigableMap<LocalDate, MarketValuations.Quote> lookup(String instrument, LocalDate from, LocalDate date)
+    private NavigableMap<LocalDate, MarketValuations.Quote> lookup(String instrument, LocalDate from, LocalDate date,
+            @Nullable Predicate<ExposureMappings.DatedTicker> confirmsTicker)
             throws IOException, InterruptedException {
         String identifier = instrument.toUpperCase(Locale.ROOT);
         String security = identifier;
@@ -121,6 +128,7 @@ class MoexQuotes {
             if (!board.matches("[A-Za-z0-9_-]+") || !ticker.matches("[A-Za-z0-9_-]+")) {
                 throw new IOException("Invalid ISS listing");
             }
+            if (!ticker.equals(security)) continue;
             String lastSession = field(listing, "history_till");
             LocalDate end = lastSession.isEmpty() ? date : LocalDate.parse(lastSession);
             if (end.isAfter(date)) end = date;
@@ -129,9 +137,9 @@ class MoexQuotes {
             String path = "history/engines/stock/markets/" + market + "/boards/" + board
                     + "/securities/" + ticker + ".json?iss.only=history,history.cursor";
             if (from != null) {
-                return closes(path + "&from=" + from + "&till=" + date, listing, identifier, market, date, false);
+                return closes(path + "&from=" + from + "&till=" + date, listing, identifier, market, date, false, confirmsTicker);
             }
-            var latest = closes(path + "&from=" + recentFrom + "&till=" + date, listing, identifier, market, date, true);
+            var latest = closes(path + "&from=" + recentFrom + "&till=" + date, listing, identifier, market, date, true, confirmsTicker);
             if (!latest.isEmpty()) return latest;
 
             LocalDate olderTill = recentFrom.minusDays(1);
@@ -139,27 +147,37 @@ class MoexQuotes {
             LocalDate olderFrom = firstSession.isEmpty() ? LocalDate.of(1970, 1, 1) : LocalDate.parse(firstSession);
             return olderFrom.isAfter(olderTill) ? new TreeMap<>()
                     : closes(path + "&from=" + olderFrom + "&till=" + olderTill,
-                            listing, identifier, market, olderTill, true);
+                            listing, identifier, market, olderTill, true, confirmsTicker);
         }
         return new TreeMap<>();
     }
 
     private NavigableMap<LocalDate, MarketValuations.Quote> closes(String path, Map<String, JsonNode> listing,
-            String instrument, String market, LocalDate till, boolean latestOnly) throws IOException, InterruptedException {
+            String instrument, String market, LocalDate till, boolean latestOnly,
+            @Nullable Predicate<ExposureMappings.DatedTicker> confirmsTicker) throws IOException, InterruptedException {
         var quotes = new TreeMap<LocalDate, MarketValuations.Quote>();
         boolean requireIsin = isIsin(instrument);
         long start = 0;
         while (true) {
             var page = fetch(path + "&start=" + start);
             for (var trade : rows(page, "history")) {
-                String quotedIsin = field(trade, "ISIN");
-                // A ticker-scoped history row must independently identify the requested security.
-                if (requireIsin && !instrument.equals(quotedIsin)) continue;
                 BigDecimal price = decimal(trade, "CLOSE");
                 if (price == null) continue;
                 LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
                 if (tradeDate.isAfter(till) || quotes.containsKey(tradeDate)
                         || (latestOnly && !quotes.isEmpty() && tradeDate.isBefore(quotes.lastKey()))) continue;
+                String quotedIsin = field(trade, "ISIN");
+                String secid = field(trade, "SECID");
+                if (!secid.isEmpty() && !secid.equals(field(listing, "secid"))) continue;
+                if (requireIsin) {
+                    if (!quotedIsin.isEmpty() && !quotedIsin.equals(instrument)) continue;
+                    if (isIsin(secid) && !secid.equals(instrument)) continue;
+                    // Some ISS history tables publish only SECID. Risk needs evidence for that close's date.
+                    if (confirmsTicker != null && quotedIsin.isEmpty() && !instrument.equals(secid)
+                            && (secid.isEmpty() || !confirmsTicker.test(new ExposureMappings.DatedTicker(secid, tradeDate)))) {
+                        continue;
+                    }
+                }
                 boolean bond = market.equals("bonds");
                 BigDecimal nominal = bond ? decimal(trade, "FACEVALUE") : null;
                 String currency = currency(field(trade, "CURRENCYID"));
@@ -168,7 +186,7 @@ class MoexQuotes {
                 // The valuation uses one currency for nominal and accrued interest.
                 if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
                 if (latestOnly) quotes.clear();
-                quotes.put(tradeDate, new MarketValuations.Quote(requireIsin ? quotedIsin : instrument,
+                quotes.put(tradeDate, new MarketValuations.Quote(instrument,
                         tradeDate, field(listing, "boardid"), currency, price, nominal,
                         bond ? decimal(trade, "ACCRUEDINT") : null));
             }

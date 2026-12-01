@@ -90,11 +90,16 @@ class MarketValuations {
     }
 
     List<Position> identifiedPositions(List<InvestmentLedger.Entry> entries, LocalDate date,
-                                       Function<InvestmentLedger.Entry, String> holdingId) {
+                                       Function<InvestmentLedger.Entry, String> holdingId,
+                                       Function<ExposureMappings.DatedTicker, String> datedIdentity) {
         return positions(entries, date, holdingId, id -> {
             if (!MoexQuotes.isIsin(id)) return null;
-            var quote = quoteAt(id, date, true);
-            return quote != null && id.equals(MoexQuotes.holdingKey(quote.instrument())) ? quote : null;
+            if (synthetic) return quoteAt(id, date, true);
+            try {
+                return moex.latest(id, date, ticker -> id.equals(datedIdentity.apply(ticker)));
+            } catch (ResponseStatusException unavailable) {
+                return null;
+            }
         });
     }
 

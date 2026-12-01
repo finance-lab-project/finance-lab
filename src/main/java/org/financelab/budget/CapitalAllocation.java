@@ -91,7 +91,7 @@ class CapitalAllocation {
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }
-        for (var position : markets.identifiedPositions(entries, date, holdingId)) {
+        for (var position : markets.identifiedPositions(entries, date, holdingId, identify)) {
             var mapping = metadata.get(position.instrument());
             String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());
