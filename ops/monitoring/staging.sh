@@ -13,7 +13,7 @@ cleanup() {
 trap cleanup EXIT
 cd "$work"
 # Extract archive-authenticated distribution binaries without installing services.
-apt-get download prometheus prometheus-node-exporter caddy > packages.log
+apt-get download prometheus promtool prometheus-node-exporter caddy > packages.log
 for package in *.deb; do dpkg-deb -x "$package" tools; done
 export PATH="$work/tools/usr/bin:$PATH"
 mkdir textfile tsdb
@@ -48,12 +48,17 @@ workload() {
 import statistics, time, urllib.request
 times = []
 for i in range(110):
+    if i == 10:
+        measured_start = time.time()
     start = time.perf_counter()
     with urllib.request.urlopen("http://127.0.0.1:18767/login", timeout=5) as response:
         assert response.status == 200
         response.read()
     if i >= 10:
         times.append(1000 * (time.perf_counter() - start))
+    time.sleep(0.06)
+from pathlib import Path
+Path("measurement-window").write_text(f"{measured_start} {time.time()}")
 print(f"{statistics.median(times):.3f}")
 PY
 }
@@ -79,6 +84,18 @@ prometheus --config.file=staging.yml --web.listen-address=127.0.0.1:19090 \
 prom_pid=$!
 children+=("$prom_pid")
 for _ in {1..45}; do curl -fsS http://127.0.0.1:19090/-/ready -o /dev/null && break; sleep 1; done
+python3 - <<'PYTHON'
+import json, time
+from urllib.request import urlopen
+for _ in range(30):
+    with urlopen("http://127.0.0.1:19090/api/v1/query?query=up", timeout=3) as response:
+        rows = json.load(response)["data"]["result"]
+    if {r["metric"]["job"] for r in rows if r["value"][1] == "1"} == {"pilot-http", "pilot-host"}:
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("Both scrape targets must be healthy before benchmarking.")
+PYTHON
 after=$(workload)
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18767/synthetic-error)" = 503
 sleep 5
@@ -92,6 +109,13 @@ def query(expr, **params):
     url = 'http://127.0.0.1:19090/api/v1/query?' + urlencode(dict(query=expr, **params))
     with urlopen(url, timeout=5) as response:
         return json.load(response)['data']['result']
+start, end = map(float, Path("measurement-window").read_text().split())
+rows = query(f'up[{int(end-start)+2}s]', time=end)
+for job in ("pilot-http", "pilot-host"):
+    samples = [stamp for row in rows if row["metric"]["job"] == job
+               for stamp, value in row["values"] if start <= stamp <= end and value == "1"]
+    assert len(samples) >= 2, f"{job} needs two successful scrapes during the measured workload"
+    print(f'{job} overlapping_scrapes={len(samples)}')
 for expr in ['node_cpu_seconds_total', 'node_memory_MemAvailable_bytes', 'node_filesystem_avail_bytes',
              'pilot_agent_heartbeat_seconds', 'pilot_backup_success', 'pilot_backup_finished_seconds',
              'caddy_http_request_duration_seconds_bucket{code="200"}',
