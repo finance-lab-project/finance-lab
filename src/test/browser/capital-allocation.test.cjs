@@ -129,4 +129,12 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
     const allocations = await report.locator('section dl').allTextContents();
     assert.doesNotMatch(allocations.join(' '), /\d\s*%/);
+
+    await page.goto(ledgerUrl);
+    await add('BUY', { date: '2026-11-21', instrument: 'REUSED', units: '1', unitPrice: '40' });
+    await add('SELL', { date: '2026-11-22', instrument: 'REUSED', units: '1', unitPrice: '40' });
+    await show('2026-11-22');
+    await totals(0, 0);
+    assert.equal(await report.getByText('Без оценки в рублях: 2.', { exact: true }).count(), 1);
+    assert.equal(await section(3, 'REUSED').count(), 2);
 });

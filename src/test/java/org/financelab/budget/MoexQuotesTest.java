@@ -269,6 +269,55 @@ class MoexQuotesTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void allocationUsesNewestEligibleCloseAcrossPrimaryBoards(boolean firstBoardHasClose) throws IOException {
+        String isin = "XX0000000017";
+        var date = LocalDate.parse("2026-11-06");
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/iss/securities.json", exchange -> reply(exchange, 200, """
+                {"securities":{"columns":["secid","isin"],"data":[["TEST","XX0000000017"]]}}
+                """));
+        server.createContext("/iss/securities/TEST.json", exchange -> reply(exchange, 200, """
+                {"boards":{"columns":["secid","boardid","market","engine","is_primary","history_from",
+                "history_till","currencyid"],"data":[
+                ["TEST","FIRST","shares","stock",1,"2026-11-01","2026-11-06","RUB"],
+                ["TEST","SECOND","shares","stock",1,"2026-11-01","2026-11-07","RUB"]]}}
+                """));
+        String historyPath = "/iss/history/engines/stock/markets/shares/boards/";
+        server.createContext(historyPath + "FIRST/securities/TEST.json", exchange -> reply(exchange, 200, """
+                {"history":{"columns":["TRADEDATE","CLOSE","SECID","ISIN"],
+                "data":[["2026-11-04",%s,"TEST","XX0000000017"]]},
+                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
+                """.formatted(firstBoardHasClose ? "15" : "null")));
+        server.createContext(historyPath + "SECOND/securities/TEST.json", exchange -> reply(exchange, 200, """
+                {"history":{"columns":["TRADEDATE","CLOSE","SECID","ISIN"],"data":[
+                ["2026-11-05",20,"TEST","XX0000000017"],
+                ["2026-11-07",1000,"TEST","XX0000000017"]]},
+                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}
+                """));
+        server.start();
+        try {
+            var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
+            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
+            var ledger = mock(InvestmentLedger.class);
+            when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
+                    new InvestmentLedger.OverviewHistory(List.of(trade(isin)), null, false));
+            var rates = mock(ExchangeRates.class);
+            when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
+            var allocation = new CapitalAllocation(ledger, valuations, rates, mock(ExposureMappings.class));
+
+            var report = allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
+            var position = report.holdings().getLast();
+            assertEquals(isin, position.identifier());
+            assertEquals("2026-11-05", position.tradeDate());
+            assertEquals(0, new BigDecimal("40").compareTo(position.rubles()));
+            assertEquals(0, report.unpriced());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static InvestmentLedger.Entry trade(String instrument) {
         return new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.BUY,
                 instrument, "2", "100", "", "RUB", "");

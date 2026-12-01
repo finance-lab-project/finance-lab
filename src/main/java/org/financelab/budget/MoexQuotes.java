@@ -123,6 +123,7 @@ class MoexQuotes {
             if (!security.matches("[A-Za-z0-9_-]+")) return new TreeMap<>();
         }
         var boards = rows("securities/" + security + ".json?iss.only=boards", "boards");
+        var best = new TreeMap<LocalDate, MarketValuations.Quote>();
         for (var listing : boards) {
             String market = field(listing, "market");
             if (!"stock".equals(field(listing, "engine"))
@@ -145,16 +146,21 @@ class MoexQuotes {
                 return closes(path + "&from=" + from + "&till=" + date, listing, identifier, market, date, false, datedIdentity);
             }
             var latest = closes(path + "&from=" + recentFrom + "&till=" + date, listing, identifier, market, date, true, datedIdentity);
-            if (!latest.isEmpty()) return latest;
-
-            LocalDate olderTill = recentFrom.minusDays(1);
-            String firstSession = field(listing, "history_from");
-            LocalDate olderFrom = firstSession.isEmpty() ? LocalDate.of(1970, 1, 1) : LocalDate.parse(firstSession);
-            return olderFrom.isAfter(olderTill) ? new TreeMap<>()
-                    : closes(path + "&from=" + olderFrom + "&till=" + olderTill,
+            if (latest.isEmpty()) {
+                LocalDate olderTill = recentFrom.minusDays(1);
+                String firstSession = field(listing, "history_from");
+                LocalDate olderFrom = firstSession.isEmpty() ? LocalDate.of(1970, 1, 1) : LocalDate.parse(firstSession);
+                if (!olderFrom.isAfter(olderTill) && (best.isEmpty() || olderTill.isAfter(best.lastKey()))) {
+                    latest = closes(path + "&from=" + olderFrom + "&till=" + olderTill,
                             listing, identifier, market, olderTill, true, datedIdentity);
+                }
+            }
+            if (!latest.isEmpty() && (best.isEmpty() || latest.lastKey().isAfter(best.lastKey()))) {
+                best.clear();
+                best.putAll(latest);
+            }
         }
-        return new TreeMap<>();
+        return best;
     }
 
     private NavigableMap<LocalDate, MarketValuations.Quote> closes(String path, Map<String, JsonNode> listing,
