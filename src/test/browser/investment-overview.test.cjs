@@ -265,6 +265,34 @@ test('current drawdown and lifetime profit distinguish market loss from external
     }
 });
 
+test('an unquoted position closed in another currency leaves both profits unavailable', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-24', amount: '100', currency: 'RUB' });
+    await addTransaction(page, 'BUY', {
+        date: '2026-11-25', instrument: 'UNQUOTED', units: '1', unitPrice: '25', currency: 'RUB',
+    });
+    await addTransaction(page, 'SELL', {
+        date: '2026-11-26', instrument: 'UNQUOTED', units: '1', unitPrice: '30', currency: 'USD',
+    });
+
+    await page.goto(ledgerUrl);
+    const overview = page.locator('#ledger-overview');
+    await overview.getByText('No open positions.', { exact: true }).waitFor();
+    for (const [currency, value] of Object.entries({ RUB: '75', USD: '30' })) {
+        const row = overview.locator('[data-currency="' + currency + '"]');
+        assert.equal(await row.locator('[data-value]').innerText(), value);
+        for (const metric of ['profit', 'investment-result']) {
+            assert.equal(await row.locator('[data-' + metric + ']').innerText(), 'Incomplete valuation');
+        }
+        assert.match(await row.locator('[data-cross-currency-performance]').innerText(), /offsetting trades use different currencies/);
+    }
+});
+
 test('loading the portfolio overview keeps the monthly figures and accounts in place', async t => {
     for (const mobile of [true, false]) {
         const page = await demoPage(t, mobile);

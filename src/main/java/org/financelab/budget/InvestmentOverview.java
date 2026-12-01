@@ -104,15 +104,20 @@ class InvestmentOverview {
             }
             LocalDate firstDay = days.first();
             quotes.replaceAll((instrument, ignored) -> valuations.history(instrument, firstDay, date));
-            for (var entry : entries) {
+            var unquotedUnits = new TreeMap<String, Map<String, BigDecimal>>();
+            for (var entry : entries.reversed()) {
                 if (!entry.type().trade()) continue;
-                var series = quotes.get(MoexQuotes.holdingKey(entry.instrument()));
+                var instrument = MoexQuotes.holdingKey(entry.instrument());
+                var series = quotes.get(instrument);
                 var tradeDay = LocalDate.parse(entry.date());
                 var quote = series.floorEntry(tradeDay);
                 // A later quote can identify the denomination, never the earlier valuation.
                 if (quote == null) quote = series.firstEntry();
                 if (quote != null) {
                     recordCurrencyMismatch(currencyMismatches, tradeDay, entry.currency(), quote.getValue().currency());
+                } else {
+                    var unitsByCurrency = unquotedUnits.computeIfAbsent(instrument, ignored -> new TreeMap<>());
+                    recordUnquotedTrade(currencyMismatches, unitsByCurrency, tradeDay, entry);
                 }
             }
             for (var series : quotes.values()) {
@@ -147,6 +152,26 @@ class InvestmentOverview {
         tracks.forEach((currency, track) -> result.put(currency,
                 track.result(!unknownOpening, currencyMismatches.get(currency))));
         return result;
+    }
+
+    private static void recordUnquotedTrade(Map<String, LocalDate> affected, Map<String, BigDecimal> unitsByCurrency,
+                                            LocalDate day, InvestmentLedger.Entry trade) {
+        var units = new BigDecimal(trade.units());
+        var currency = trade.currency();
+        var signedUnits = trade.type() == InvestmentLedger.Type.SELL ? units.negate() : units;
+        var remaining = unitsByCurrency.getOrDefault(currency, ZERO).add(signedUnits);
+        unitsByCurrency.remove(currency);
+        // Offset units in the trade currency first. A foreign balance requires conversion.
+        for (var balance : unitsByCurrency.entrySet()) {
+            var openUnits = balance.getValue();
+            if (remaining.signum() * openUnits.signum() >= 0) continue;
+            recordCurrencyMismatch(affected, day, currency, balance.getKey());
+            var offset = remaining.abs().min(openUnits.abs()).multiply(BigDecimal.valueOf(openUnits.signum()));
+            balance.setValue(openUnits.subtract(offset));
+            remaining = remaining.add(offset);
+        }
+        if (remaining.signum() != 0) unitsByCurrency.put(currency, remaining);
+        unitsByCurrency.values().removeIf(balance -> balance.signum() == 0);
     }
 
     private static void recordCurrencyMismatch(Map<String, LocalDate> affected, LocalDate day,

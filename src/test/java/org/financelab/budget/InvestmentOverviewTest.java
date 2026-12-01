@@ -128,6 +128,29 @@ class InvestmentOverviewTest {
     }
 
     @Test
+    void closingAnUnquotedPositionInAnotherCurrencyLeavesBothProfitsUnavailable() {
+        var sellDay = LocalDate.of(2026, 10, 3);
+        var totals = october(
+                new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
+                        "", "", "", "100", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-02", InvestmentLedger.Type.BUY,
+                        "UNQUOTED", "1", "25", "", "RUB", ""),
+                new InvestmentLedger.Entry(0, sellDay.toString(), InvestmentLedger.Type.SELL,
+                        "UNQUOTED", "1", "30", "", "USD", ""));
+        var snapshot = overview.forMonth("owner", 1L, YearMonth.of(2026, 10));
+
+        assertEquals(List.of(), snapshot.holdings());
+        assertEquals(List.of("RUB", "USD"), totals.stream().map(InvestmentOverview.CurrencySummary::currency).toList());
+        assertEquals(List.of("75", "30"), totals.stream().map(InvestmentOverview.CurrencySummary::value).toList());
+        for (var total : totals) {
+            var performance = snapshot.performance().get(total.currency());
+            assertEquals(sellDay, performance.lastCurrencyMismatch());
+            assertNull(total.profit());
+            assertNull(performance.profit());
+        }
+    }
+
+    @Test
     void anOpenPositionChangingQuoteCurrencyDoesNotCreatePerformance() {
         var buyDay = LocalDate.of(2026, 10, 29);
         var switchDay = buyDay.plusDays(1);
