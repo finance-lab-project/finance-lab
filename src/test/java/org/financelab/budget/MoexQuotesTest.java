@@ -155,6 +155,10 @@ class MoexQuotesTest {
             revision.set(3);
             assertTrue(valuations.history("TEST", from, till).isEmpty());
 
+            assertEquals("XX0000000025", valuations.stableInstrumentId("testb"));
+            assertEquals("XX0000000025", valuations.stableInstrumentId("xx0000000025"));
+            assertEquals("TEST", valuations.stableInstrumentId("test"));
+
             environment.setActiveProfiles("demo");
             int callsBeforeDemo = calls.get();
             var demo = new MarketValuations(false, environment, provider);

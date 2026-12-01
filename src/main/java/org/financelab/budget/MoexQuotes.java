@@ -70,6 +70,25 @@ class MoexQuotes {
         return IDENTIFIER.matcher(instrument).matches() ? instrument.toUpperCase(Locale.ROOT) : instrument;
     }
 
+    String stableInstrumentId(String instrument) {
+        if (!IDENTIFIER.matcher(instrument).matches() || instrument.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
+            return instrument;
+        }
+        try {
+            var ids = rows("securities.json?iss.only=securities&q=" + instrument, "securities").stream()
+                    .filter(match -> instrument.equals(field(match, "secid")))
+                    .map(match -> field(match, "isin")).distinct().toList();
+            if (ids.size() == 1 && ids.getFirst().matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
+                return ids.getFirst();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException unavailable) {
+            // Keep the ledger identifier when the exchange cannot confirm an alias.
+        }
+        return instrument;
+    }
+
     private NavigableMap<LocalDate, MarketValuations.Quote> lookup(String instrument, LocalDate from, LocalDate date)
             throws IOException, InterruptedException {
         String identifier = instrument.toUpperCase(Locale.ROOT);

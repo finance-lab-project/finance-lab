@@ -53,8 +53,10 @@ class CapitalAllocationTest {
             ledger.add(owner, id, new Entry(0, "2026-11-25", Type.TRANSFER_IN, "", "", "", "100", "RUB", "0"), null);
             mvc.perform(post("/investments/2026-11/accounts/" + id + "/ledger").principal(() -> owner)
                     .param("date", "2026-11-25").param("type", "BUY").param("instrument", isin)
-                    .param("units", "1").param("unitPrice", "40").param("currency", "RUB")
+                    .param("units", "0.5").param("unitPrice", "40").param("currency", "RUB")
                     .param("instrumentType", "fund")).andExpect(status().is3xxRedirection());
+            ledger.add(owner, id, new Entry(0, "2026-11-25", Type.BUY, "DEMOF", "0.5", "40", "",
+                    "RUB", "0", "fund"), null);
             LocalDate seven = LocalDate.parse("2026-12-04");
             var initial = allocation.at(owner, accounts, seven);
             assertThat(initial.covered()).isEqualByComparingTo("100");
@@ -66,6 +68,9 @@ class CapitalAllocationTest {
             assertThat(beforeQuote.unpriced()).isOne();
 
             var moex = mock(MoexQuotes.class);
+            when(moex.stableInstrumentId(isin)).thenReturn(isin);
+            when(moex.stableInstrumentId("DEMOF")).thenReturn(isin);
+            when(moex.stableInstrumentId("FOREIGN")).thenReturn("FOREIGN");
             var live = new CapitalAllocation(ledger, new MarketValuations(false, new MockEnvironment(), moex),
                     app.getBean(ExchangeRates.class), app.getBean(ExposureMappings.class));
             var unquoted = live.at(owner, accounts, seven);
@@ -77,11 +82,17 @@ class CapitalAllocationTest {
                     });
 
             String route = "/fire/allocation";
-            mvc.perform(post(route).principal(() -> owner).param("instrument", isin).param("date", seven.toString())
+            mvc.perform(post(route).principal(() -> owner).param("instrument", "DEMOF").param("date", seven.toString())
                     .param("effective", "2026-12-01").param("source", "Synthetic fund disclosure")
                     .param("classes", "equity=75\nbond=25").param("currencies", "USD=60\nEUR=25")
                     .param("factors", "Energy=60")).andExpect(status().is3xxRedirection());
             var mapped = allocation.at(owner, accounts, seven);
+            assertThat(mapped.holdings().stream().filter(h -> !h.cash())).singleElement().satisfies(holding -> {
+                assertThat(holding.identifier()).isEqualTo(isin);
+                assertThat(holding.rubles()).isEqualByComparingTo("40");
+                assertThat(holding.mapping().instrument()).isEqualTo(isin);
+                assertThat(holding.mapping().effective()).isEqualTo(LocalDate.parse("2026-12-01"));
+            });
             assertBreakdown(mapped.ownership(), Map.of("cash", "60", "fund", "40"));
             assertBreakdown(mapped.lookThrough(), Map.of("cash", "60", "equity", "30", "bond", "10"));
             assertBreakdown(mapped.currencies(), Map.of("RUB", "60", "USD", "24", "EUR", "10", "unknown", "6"));

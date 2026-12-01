@@ -49,7 +49,7 @@ class CapitalAllocationController {
                 @RequestParam String instrument, @RequestParam String source,
                 @RequestParam(defaultValue = "") String classes, @RequestParam(defaultValue = "") String currencies,
                 @RequestParam String factors, Model model, HttpServletResponse response) {
-        String key = MoexQuotes.holdingKey(instrument.strip());
+        String key = allocation.stableInstrumentId(instrument.strip());
         String owner = PilotIdentity.ownerId(principal);
         var report = report(owner, date, model);
         var holding = report.holdings().stream().filter(h -> !h.cash() && h.identifier().equals(key))

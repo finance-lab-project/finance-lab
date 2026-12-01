@@ -1,0 +1,127 @@
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const test = require('node:test');
+const { demoPage, signIn } = require('./fixture.cjs');
+
+test('FIRE allocation reconciles dated holdings and exposes missing risk coverage', async t => {
+    const page = await demoPage(t);
+    const owner = 'allocation-' + randomUUID();
+    const password = randomUUID();
+    await page.goto('/register');
+    const registration = page.locator('form[action="/register"]');
+    await registration.locator('#username').fill(owner);
+    await registration.locator('#password').fill(password);
+    await registration.locator('[name="privacyNotice"]').check();
+    await registration.locator('button[type=submit]').click();
+    await page.locator('#recovery-code').waitFor();
+    await signIn(page, owner, password);
+
+    await page.goto('/investments/2026-11');
+    const accountName = 'Synthetic capital allocation';
+    const accountForm = page.locator('#add-investment-account');
+    await accountForm.locator('[name="name"]').fill(accountName);
+    await accountForm.locator('button[type=submit]').click();
+    await page.locator('.investment-account').filter({ hasText: accountName })
+        .locator('[data-investment-ledger]').click();
+    const ledgerUrl = page.url();
+
+    async function add(type, fields, assetType) {
+        const form = page.locator('section[aria-labelledby="add-transaction"] form');
+        await form.locator('[name="type"]').selectOption(type);
+        for (const [name, value] of Object.entries({ date: '2026-11-25', currency: 'RUB', ...fields })) {
+            await form.locator('[name="' + name + '"]').fill(value);
+        }
+        if (assetType) await form.locator('[name="instrumentType"]').selectOption(assetType);
+        const [response] = await Promise.all([
+            page.waitForResponse(r => r.request().method() === 'POST' && r.url() === ledgerUrl),
+            form.locator('button[type=submit]').click(),
+        ]);
+        assert.equal(response.status(), 302);
+        await page.waitForLoadState('domcontentloaded');
+    }
+
+    const isin = 'XX0000000033';
+    await add('TRANSFER_IN', { amount: '100' });
+    await add('BUY', { instrument: isin, units: '0.5', unitPrice: '40' }, 'fund');
+    await add('BUY', { instrument: 'DEMOF', units: '0.5', unitPrice: '40' }, 'fund');
+    await add('TRANSFER_IN', { date: '2026-11-26', amount: '1', currency: 'USD' });
+    await add('TRANSFER_OUT', { date: '2026-11-27', amount: '1', currency: 'USD' });
+
+    await page.goto('/fire');
+    const selection = page.locator('#fire-accounts-form');
+    await selection.getByRole('checkbox', { name: accountName }).check();
+    await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
+
+    async function show(date) {
+        const response = await page.goto('/fire/allocation?date=' + date);
+        assert.equal(response.status(), 200);
+    }
+
+    const report = page.locator('#capital-map');
+    const section = (level, label) => report.locator('section').filter({
+        has: page.getByRole('heading', { level, name: label, exact: true }),
+    });
+    const fund = section(3, isin);
+    async function totals(valued, covered) {
+        assert.equal(await report.locator('#valued').innerText(), valued + '\u00a0₽');
+        assert.equal(await report.locator('#covered').innerText(), covered + '\u00a0₽');
+    }
+    async function breakdown(label, expected) {
+        const rows = await section(2, label).locator('dl > div').evaluateAll(elements =>
+            Object.fromEntries(elements.map(row => [
+                row.querySelector('dt').textContent,
+                [...row.querySelectorAll('dd span')].map(span => span.textContent),
+            ])));
+        assert.deepEqual(rows, expected);
+    }
+
+    await show('2026-11-25');
+    await totals(60, 60);
+    assert.match(await fund.locator('p').first().innerText(), /Нет цены на дату оценки/);
+    assert.equal(await report.getByText('Без оценки в рублях: 1.', { exact: true }).count(), 1);
+
+    await show('2026-11-26');
+    await totals(60, 60);
+    assert.match(await section(3, 'USD').innerText(), /1 USD\s+Нет курса для пересчёта в рубли/);
+    assert.equal(await report.getByText('Без оценки в рублях: 2.', { exact: true }).count(), 1);
+
+    await show('2026-12-04');
+    await totals(100, 100);
+    assert.equal(await fund.count(), 1);
+    assert.equal(await report.getByRole('heading', { level: 3, name: 'DEMOF', exact: true }).count(), 0);
+    await breakdown('Во что вложены деньги', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Не классифицировано': ['40\u00a0₽', '40.00%'],
+    });
+
+    await fund.locator('summary').click();
+    const mapping = fund.locator('form');
+    for (const [name, value] of Object.entries({
+        effective: '2026-12-01', source: 'Synthetic fund disclosure',
+        classes: 'equity=75\nbond=25', currencies: 'USD=75\nRUB=25', factors: 'Energy=50',
+    })) await mapping.locator('[name="' + name + '"]').fill(value);
+    await Promise.all([page.waitForNavigation(), mapping.locator('button[type=submit]').click()]);
+    assert.equal(new URL(page.url()).pathname, '/fire/allocation');
+    assert.match(await fund.innerText(), /2026-12-01 · Synthetic fund disclosure/);
+    await breakdown('Чем я владею', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
+    });
+    await breakdown('Во что вложены деньги', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Акции': ['30\u00a0₽', '30.00%'],
+        'Облигации': ['10\u00a0₽', '10.00%'],
+    });
+
+    await show('2026-12-05');
+    await totals(100, 60);
+    assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
+    assert.equal(await report.getByText('За пределами окна оценки риска: 1.', { exact: true }).count(), 1);
+    await breakdown('Чем я владею', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+    await breakdown('Во что вложены деньги', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+
+    await page.goto(ledgerUrl);
+    await add('TRANSFER_OUT', { date: '2026-12-05', amount: '60' });
+    await show('2026-12-05');
+    await totals(40, 0);
+    assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
+    const allocations = await report.locator('section dl').allTextContents();
+    assert.doesNotMatch(allocations.join(' '), /\d\s*%/);
+});

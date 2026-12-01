@@ -34,6 +34,11 @@ class InstrumentCatalogue {
                         InterfaceLanguage.text(instrument.type()))).toList();
     }
 
+    static String syntheticInstrumentId(String identifier) {
+        var matches = DEMO.stream().filter(instrument -> instrument.ticker().equals(identifier)).toList();
+        return matches.size() == 1 ? matches.getFirst().isin() : identifier;
+    }
+
     private static boolean contains(String value, String term) {
         return value.toLowerCase(Locale.ROOT).contains(term);
     }

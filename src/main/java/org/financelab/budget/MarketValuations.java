@@ -80,7 +80,17 @@ class MarketValuations {
     }
 
     List<Position> asOf(List<InvestmentLedger.Entry> entries, LocalDate date, boolean allowUnavailableQuotes) {
-        return positions(entries, date, instrument -> {
+        return asOf(entries, date, allowUnavailableQuotes, MoexQuotes::holdingKey);
+    }
+
+    String stableInstrumentId(String instrument) {
+        String key = MoexQuotes.holdingKey(instrument);
+        return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key);
+    }
+
+    List<Position> asOf(List<InvestmentLedger.Entry> entries, LocalDate date, boolean allowUnavailableQuotes,
+                        Function<String, String> holdingId) {
+        return positions(entries, date, holdingId, instrument -> {
             try {
                 return synthetic ? DEMO_QUOTES.stream()
                         .filter(candidate -> candidate.instrument().equals(instrument) && !candidate.tradeDate().isAfter(date))
@@ -110,11 +120,16 @@ class MarketValuations {
     }
 
     List<Position> positions(List<InvestmentLedger.Entry> entries, LocalDate date, Function<String, Quote> quoteAtDate) {
+        return positions(entries, date, MoexQuotes::holdingKey, quoteAtDate);
+    }
+
+    private List<Position> positions(List<InvestmentLedger.Entry> entries, LocalDate date,
+                                     Function<String, String> holdingId, Function<String, Quote> quoteAtDate) {
         Map<String, BigDecimal> holdings = new LinkedHashMap<>();
         for (var entry : entries) {
             if (!entry.type().trade() || LocalDate.parse(entry.date()).isAfter(date)) continue;
             BigDecimal units = new BigDecimal(entry.units());
-            holdings.merge(MoexQuotes.holdingKey(entry.instrument()),
+            holdings.merge(holdingId.apply(entry.instrument()),
                     entry.type() == InvestmentLedger.Type.SELL ? units.negate() : units,
                     BigDecimal::add);
         }

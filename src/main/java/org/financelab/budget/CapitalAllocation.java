@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -35,6 +36,10 @@ class CapitalAllocation {
         this.mappings = mappings;
     }
 
+    String stableInstrumentId(String instrument) {
+        return markets.stableInstrumentId(instrument);
+    }
+
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
         var entries = new ArrayList<InvestmentLedger.Entry>();
         var incomplete = new ArrayList<String>();
@@ -56,15 +61,24 @@ class CapitalAllocation {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
                     null, "cash", true, null, true));
         });
-        var metadata = mappings.at(owner, date);
+        var instrumentIds = new LinkedHashMap<String, String>();
+        Function<String, String> holdingId = instrument ->
+                instrumentIds.computeIfAbsent(MoexQuotes.holdingKey(instrument), this::stableInstrumentId);
+        var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
+        mappings.at(owner, date).forEach((instrument, mapping) -> {
+            String id = holdingId.apply(instrument);
+            metadata.merge(id, mapping, (first, next) ->
+                    next.effective().isAfter(first.effective())
+                            || (next.effective().equals(first.effective()) && id.equals(next.instrument())) ? next : first);
+        });
         var savedTypes = new LinkedHashMap<String, String>();
         for (var entry : entries) {
             if (entry.type().trade() && !entry.instrumentType().equals("unknown")) {
-                savedTypes.merge(MoexQuotes.holdingKey(entry.instrument()), entry.instrumentType(),
+                savedTypes.merge(holdingId.apply(entry.instrument()), entry.instrumentType(),
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }
-        for (var position : markets.asOf(entries, date, true)) {
+        for (var position : markets.asOf(entries, date, true, holdingId)) {
             var mapping = metadata.get(position.instrument());
             String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());
