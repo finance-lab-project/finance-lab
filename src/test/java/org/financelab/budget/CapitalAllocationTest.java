@@ -84,6 +84,29 @@ class CapitalAllocationTest {
     }
 
     @Test
+    void dividendOnlyHistoryLeavesReportedCapitalOutsideRiskWeights() throws Exception {
+        var account = addAccount("Dividend-only portfolio");
+        store.saveAccounts(owner, List.of(account.id()));
+        var date = LocalDate.parse("2026-11-30");
+        app.getBean(InvestmentStore.class).saveMonth(owner, account.id(), java.time.YearMonth.from(date),
+                new InvestmentStore.Figures(9000, 10));
+        ledger.add(owner, account.id(), new Entry(0, "2026-11-05", Type.DIVIDEND, isin, "", "", "10", "RUB", "0"), null);
+
+        var report = allocation.at(owner, List.of(account), date);
+        assertTotals(report, "10", "10");
+        for (var breakdown : List.of(report.ownership(), report.lookThrough())) {
+            assertThat(breakdown.keySet()).containsExactly("cash");
+            assertThat(breakdown.get("cash")).isEqualByComparingTo("10");
+        }
+        assertThat(report.percent(report.ownership().get("cash"))).isEqualByComparingTo("100");
+        assertThat(report.incompleteAccounts()).containsExactly(account.name());
+        var response = mvc.perform(get("/fire/allocation").principal(() -> owner).param("date", date.toString()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(Jsoup.parse(response.getContentAsString(StandardCharsets.UTF_8)).select("#capital-map").text())
+                .contains("Неполная история операций по счетам: " + account.name());
+    }
+
+    @Test
     void selectedCapitalReconcilesAcrossDatedViewsAndPrivateMappings() throws Exception {
         long id = addAccount("Test portfolio").id();
         store.saveAccounts(owner, List.of(id));

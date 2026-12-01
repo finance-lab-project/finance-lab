@@ -53,9 +53,16 @@ class CapitalAllocation {
             if (history.latestOpening() != null && history.unknownOpeningComposition()) {
                 incomplete.add(account.name());
             } else if (history.latestOpening() == null) {
-                var activity = history.entries(); // Ledger entries are ordered newest first.
+                var activity = history.entries();
+                // Payouts can come from holdings acquired before the ledger began.
+                var reportedCapitalCutoff = activity.stream()
+                        .filter(entry -> entry.type().trade() || entry.type() == InvestmentLedger.Type.TRANSFER_IN)
+                        .map(InvestmentLedger.Entry::date)
+                        .min(String::compareTo)
+                        .map(LocalDate::parse)
+                        .orElse(date.plusDays(1));
                 if (activity.isEmpty() || (history.unknownOpeningComposition() && ledger.hasReportedCapitalBefore(
-                        owner, account.id(), LocalDate.parse(activity.getLast().date())))) {
+                        owner, account.id(), reportedCapitalCutoff))) {
                     incomplete.add(account.name());
                 }
             }

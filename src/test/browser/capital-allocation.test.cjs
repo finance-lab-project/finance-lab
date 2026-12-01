@@ -25,7 +25,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         .locator('[data-investment-ledger]').click();
     const ledgerUrl = page.url();
 
-    async function add(type, fields, assetType) {
+    async function add(type, fields, assetType, transactionUrl = ledgerUrl) {
         const form = page.locator('section[aria-labelledby="add-transaction"] form');
         await form.locator('[name="type"]').selectOption(type);
         for (const [name, value] of Object.entries({ date: '2026-11-25', currency: 'RUB', ...fields })) {
@@ -33,7 +33,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         }
         if (assetType) await form.locator('[name="instrumentType"]').selectOption(assetType);
         const [response] = await Promise.all([
-            page.waitForResponse(r => r.request().method() === 'POST' && r.url() === ledgerUrl),
+            page.waitForResponse(r => r.request().method() === 'POST' && r.url() === transactionUrl),
             form.locator('button[type=submit]').click(),
         ]);
         assert.equal(response.status(), 302);
@@ -224,4 +224,27 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await totals(0, 0);
     assert.equal(await report.getByText('Без оценки в рублях: 2.', { exact: true }).count(), 1);
     assert.equal(await section(3, 'REUSED').count(), 2);
+
+    await page.goto('/investments/2026-11');
+    const dividendAccountName = 'Dividend-only portfolio';
+    await accountForm.locator('[name="name"]').fill(dividendAccountName);
+    await accountForm.locator('button[type=submit]').click();
+    const dividendAccount = page.locator('.investment-account').filter({ hasText: dividendAccountName });
+    await dividendAccount.locator('[name="closingValue"]').fill('9000');
+    await dividendAccount.locator('[name="creditedIncome"]').fill('10');
+    await dividendAccount.locator('button[type=submit]').click();
+    await dividendAccount.getByRole('status').waitFor();
+    assert.equal((await dividendAccount.locator('[name="closingValue"]').inputValue()).replace(/\s/g, ''), '9000₽');
+    await dividendAccount.locator('[data-investment-ledger]').click();
+    await add('DIVIDEND', { date: '2026-11-05', instrument: isin, amount: '10' }, undefined, page.url());
+
+    await page.goto('/fire');
+    await selection.getByRole('checkbox', { name: accountName }).uncheck();
+    await selection.getByRole('checkbox', { name: dividendAccountName }).check();
+    await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
+    await show('2026-11-30');
+    await totals(10, 10);
+    await breakdown('Чем я владею', { Деньги: 10 }, 10);
+    await breakdown('Во что вложены деньги', { Деньги: 10 }, 10);
+    assert.equal(await report.getByText('Неполная история операций по счетам: ' + dividendAccountName).count(), 1);
 });
