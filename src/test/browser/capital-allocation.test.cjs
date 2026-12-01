@@ -149,6 +149,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         panel.locator('[data-refresh]').click(),
     ]);
     assert.equal(refresh.status(), 200);
+    const snapshot = await refresh.json();
     const succeededAt = refresh.headers()['x-quote-refreshed-at'];
     assert.ok(succeededAt);
     await lastRefresh.filter({ hasText: '(МСК)' }).waitFor();
@@ -165,6 +166,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
             assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
             assert.equal(await report.getByText('За пределами окна оценки риска: 1.', { exact: true }).count(),
                 covered === 60 ? 1 : 0);
+            assert.equal(await fund.locator('[data-outside-window]').count(), covered === 60 ? 1 : 0);
             if (covered === 60) {
                 await breakdown('Чем я владею', { Деньги: 60 }, 60);
                 await breakdown('Во что вложены деньги', { Деньги: 60 }, 60);
@@ -179,6 +181,15 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
             const quote = await quoteRow.innerText();
             assert.match(quote, /Дата торгов: 2026-11-27.*Оценка: 40 RUB/);
             assert.equal(quote.includes('Котировка устарела'), mode === '1' && covered === 60);
+            if (mode === '0' && covered === 60) {
+                const updated = '2026-12-05T12:00:00Z';
+                await page.route(quoteUrl, route => route.fulfill({ headers: { 'X-Quote-Refreshed-At': updated },
+                    json: snapshot.map(row => ({ ...row, ageDays: 8, stale: true })) }), { times: 1 });
+                await panel.locator('[data-refresh]').click();
+                await panel.locator('time[datetime="' + updated + '"]').waitFor();
+                assert.match(await quoteRow.innerText(), /Дата торгов: 2026-11-27 · Возраст \(дней\): 8/);
+                assert.doesNotMatch(await quoteRow.innerText(), /Котировка устарела/);
+            }
         }
         await page.clock.setSystemTime(new Date('2026-12-04T12:00:00Z'));
     }

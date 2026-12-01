@@ -48,6 +48,7 @@
             <p><span th:text="${#messages.msg('allocation.class.' + holding.direct())}"></span>
                 <span th:if="${holding.value() != null}" th:text="|${holding.value()} ${holding.currency()}|"></span>
                 <span th:if="${holding.tradeDate() != null}" th:text="${@budgetPeriod.date(holding.tradeDate())}"></span>
+                <span data-outside-window th:if="${holding.value() != null and !holding.eligible()}" th:text="#{allocation.excluded}"></span>
                 <span th:if="${holding.value() == null}" th:text="#{allocation.no-price}"></span>
                 <span th:if="${holding.value() != null and holding.rubles() == null}" th:text="#{allocation.no-fx}"></span>
             </p>

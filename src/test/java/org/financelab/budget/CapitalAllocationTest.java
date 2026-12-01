@@ -171,7 +171,7 @@ class CapitalAllocationTest {
         assertTotals(partial, "100", "100");
         assertThat(ledger.opening(owner, id)).contains(opening);
 
-        // A ticker that identifies two different securities must not inherit either disclosure.
+        // Conflicting identities invalidate the ticker mapping.
         when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn("XX0000000025");
         var conflicting = live.at(owner, accounts, seven);
         assertThat(holding(conflicting, "DEMOF").mapping()).isNull();
@@ -187,7 +187,6 @@ class CapitalAllocationTest {
                 .param("classes", "equity=100").param("factors", "Energy=100"))
                 .andExpect(status().is(422));
         assertThat(exposures.at(owner, seven)).doesNotContainKey("DEMOF");
-        // Even a disclosure written by an older version must not attach to this shared ticker.
         legacyDisclosure("DEMOF", LocalDate.parse("2026-12-01"));
         when(moex.latest(eq("DEMOF"), eq(seven), any())).thenReturn(quote("XX0000000025", seven, "RUB", 4000));
         stubClose(isin, seven, seven, "RUB", 40);
@@ -206,7 +205,6 @@ class CapitalAllocationTest {
         var ambiguousPage = renderReport();
         assertThat(ambiguousPage.select("form input[name=instrument][value=DEMOF]")).isEmpty();
         assertThat(ambiguousPage.text()).doesNotContain("Legacy ticker disclosure");
-
     }
 
     @Test
@@ -223,7 +221,7 @@ class CapitalAllocationTest {
         when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(isin);
         when(moex.latest("DEMOF", seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
         var saved = refresh(id, clock);
-        // The ledger can display a legacy price whose underlying security has not been verified.
+        // A panel price alone does not verify the instrument.
         assertThat(refreshes.retainedQuotes(id, seven)).isEmpty();
         stubClose(isin, seven, closeDate, "RUB", 40);
         when(moex.latest("DEMOF", seven)).thenReturn(null);
@@ -360,7 +358,6 @@ class CapitalAllocationTest {
         verify(moex).stableInstrumentId("REUSED", tradeDate);
         verify(moex, never()).stableInstrumentId("REUSED", seven);
         verify(moex, never()).latest(eq(replacement), eq(seven), any());
-
     }
 
     @Test
@@ -447,6 +444,29 @@ class CapitalAllocationTest {
         assertThat(actual.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
         expected.forEach((bucket, value) -> assertThat(actual.get(bucket)).isEqualByComparingTo(value));
         assertThat(actual.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void mixedQuoteAgesReconcileMappedAndUnknownExposure() {
+        var account = addAccount("Mixed quote ages");
+        var accounts = List.of(account);
+        var date = LocalDate.of(2026, 11, 28);
+        String stale = "XX0000000025", missing = "XX0000000017";
+        for (var id : List.of(isin, stale, missing)) trade(account.id(), tradeDate.toString(), Type.BUY, id, "1", "1", "fund");
+        transfer(account.id(), tradeDate.toString(), Type.TRANSFER_IN, "3");
+        stubClose(isin, date, date.minusDays(7), "RUB", 100);
+        stubClose(stale, date, date.minusDays(8), "RUB", 200);
+        var report = live.at(owner, accounts, date);
+        assertTotals(report, "300", "100");
+        assertBreakdown(report.factors(), Map.of("unknown", "100"));
+        exposures.save(owner, new ExposureMappings.Mapping(isin, date, "Factsheet", Map.of(), Map.of(),
+                Map.of("Energy", BigDecimal.valueOf(60))), "fund");
+        report = live.at(owner, accounts, date);
+        assertTotals(report, "300", "100");
+        assertThat(report.unpriced()).isOne();
+        assertThat(report.excluded()).isOne();
+        assertThat(holding(report, stale).rubles()).isEqualByComparingTo("200");
+        assertBreakdown(report.factors(), Map.of("Energy", "60", "unknown", "40"));
     }
 
     @Test
