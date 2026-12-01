@@ -19,8 +19,8 @@
                 <div><dt th:text="#{overview.profit}">Прибыль с учётом переводов</dt><dd data-profit th:text="${total.profit() ?: #messages.msg('ui.incomplete-valuation')}"></dd></div>
             </dl>
             <h4 th:text="#{overview.performance}"></h4>
-            <p class="hint" th:if="${performance.incomplete() and performance.lastCrossCurrencyTrade() == null}" data-performance-incomplete th:text="#{overview.performance-incomplete}"></p>
-            <p class="hint" th:if="${performance.lastCrossCurrencyTrade() != null}" data-cross-currency-performance th:text="#{overview.cross-currency-performance}"></p>
+            <p class="hint" th:if="${performance.incomplete() and performance.lastCurrencyMismatch() == null}" data-performance-incomplete th:text="#{overview.performance-incomplete}"></p>
+            <p class="hint" th:if="${performance.lastCurrencyMismatch() != null}" data-cross-currency-performance th:text="#{overview.cross-currency-performance}"></p>
             <dl class="summary">
                 <div><dt th:text="#{overview.net-invested}"></dt><dd data-net-invested th:text="${performance.netInvested() ?: #messages.msg('ui.incomplete-valuation')}"></dd></div>
                 <div><dt th:text="#{overview.investment-result}"></dt><dd data-investment-result th:text="${performance.profit() == null ? #messages.msg('ui.incomplete-valuation') : performance.profit() + ' ' + total.currency()}"></dd></div>

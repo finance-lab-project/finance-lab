@@ -70,8 +70,8 @@ class InvestmentOverview {
             var change = value != null && !includesOpeningDay && !opening.incompleteCurrencies.contains(currency)
                     ? value.subtract(opening.value.getOrDefault(currency, ZERO)) : null;
             var netTransfers = in.subtract(out);
-            var crossCurrencyTrade = performance.get(currency).lastCrossCurrencyTrade();
-            var profit = change == null || (crossCurrencyTrade != null && !crossCurrencyTrade.isBefore(start))
+            var currencyMismatch = performance.get(currency).lastCurrencyMismatch();
+            var profit = change == null || (currencyMismatch != null && !currencyMismatch.isBefore(start))
                     ? null : change.subtract(netTransfers);
             return new CurrencySummary(currency, display(value), display(unknownOpening ? null : closing.cash.getOrDefault(currency, ZERO)),
                     display(in), display(out), display(netTransfers), display(payouts.getOrDefault(currency, ZERO)),
@@ -81,12 +81,12 @@ class InvestmentOverview {
     }
 
     record Performance(String netInvested, String profit, String drawdown, LocalDate firstObservation, LocalDate peakDate,
-                       boolean incomplete, LocalDate lastCrossCurrencyTrade) {}
+                       boolean incomplete, LocalDate lastCurrencyMismatch) {}
 
     private Map<String, Performance> performance(List<InvestmentLedger.Entry> entries, Set<String> currencies,
                                                   boolean unknownOpening, LocalDate date) {
         var tracks = new TreeMap<String, PerformanceTrack>();
-        var crossCurrencyTrades = new TreeMap<String, LocalDate>();
+        var currencyMismatches = new TreeMap<String, LocalDate>();
         currencies.forEach(currency -> tracks.put(currency, new PerformanceTrack(unknownOpening)));
         if (!unknownOpening && !entries.isEmpty()) {
             var days = new TreeSet<LocalDate>();
@@ -111,9 +111,8 @@ class InvestmentOverview {
                 var quote = series.floorEntry(tradeDay);
                 // A later quote can identify the denomination, never the earlier valuation.
                 if (quote == null) quote = series.firstEntry();
-                if (quote == null || entry.currency().equals(quote.getValue().currency())) continue;
-                for (var currency : List.of(entry.currency(), quote.getValue().currency())) {
-                    crossCurrencyTrades.merge(currency, tradeDay, (a, b) -> a.isAfter(b) ? a : b);
+                if (quote != null) {
+                    recordCurrencyMismatch(currencyMismatches, tradeDay, entry.currency(), quote.getValue().currency());
                 }
             }
             for (var series : quotes.values()) {
@@ -123,11 +122,20 @@ class InvestmentOverview {
                 }
             }
             days.add(date);
+            Map<String, String> lastQuoteCurrencies = Map.of();
             for (LocalDate day : days) {
                 var holdings = valuations.positions(entries, day, instrument -> {
                     var quote = quotes.get(instrument).floorEntry(day);
                     return quote == null ? null : quote.getValue();
                 });
+                var openCurrencies = new TreeMap<String, String>();
+                for (var position : holdings) {
+                    var previous = lastQuoteCurrencies.get(position.instrument());
+                    var current = position.currency();
+                    recordCurrencyMismatch(currencyMismatches, day, previous, current);
+                    openCurrencies.put(position.instrument(), current == null ? previous : current);
+                }
+                lastQuoteCurrencies = openCurrencies;
                 var valuation = snapshot(entries, day, holdings, true);
                 var dayFlows = flows.getOrDefault(day, Map.of());
                 tracks.forEach((currency, track) -> track.observe(day,
@@ -137,8 +145,16 @@ class InvestmentOverview {
         }
         var result = new TreeMap<String, Performance>();
         tracks.forEach((currency, track) -> result.put(currency,
-                track.result(!unknownOpening, crossCurrencyTrades.get(currency))));
+                track.result(!unknownOpening, currencyMismatches.get(currency))));
         return result;
+    }
+
+    private static void recordCurrencyMismatch(Map<String, LocalDate> affected, LocalDate day,
+                                               String from, String to) {
+        if (from == null || to == null || from.equals(to)) return;
+        for (String currency : List.of(from, to)) {
+            affected.merge(currency, day, (a, b) -> a.isAfter(b) ? a : b);
+        }
     }
 
     private static void addObservation(Set<LocalDate> days, LocalDate day, LocalDate first, LocalDate last) {
@@ -193,10 +209,10 @@ class InvestmentOverview {
             previous = value;
         }
 
-        Performance result(boolean knownCapital, LocalDate lastCrossCurrencyTrade) {
-            if (lastCrossCurrencyTrade != null) {
+        Performance result(boolean knownCapital, LocalDate lastCurrencyMismatch) {
+            if (lastCurrencyMismatch != null) {
                 return new Performance(knownCapital ? display(invested) : null, null, null, null, null,
-                        true, lastCrossCurrencyTrade);
+                        true, lastCurrencyMismatch);
             }
             var drawdown = firstObservation == null ? null : index.divide(peak, PRECISION).subtract(BigDecimal.ONE)
                     .movePointRight(2).setScale(2, RoundingMode.HALF_UP);
