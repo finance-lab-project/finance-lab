@@ -34,6 +34,13 @@ class InstrumentCatalogue {
                         InterfaceLanguage.text(instrument.type()))).toList();
     }
 
+    static String syntheticInstrumentId(String identifier) {
+        if (MoexQuotes.isIsin(identifier)) return identifier;
+        var matches = DEMO.stream().filter(instrument -> instrument.ticker().equals(identifier)).toList();
+        if (matches.isEmpty()) return null;
+        return matches.size() == 1 ? matches.getFirst().isin() : identifier;
+    }
+
     private static boolean contains(String value, String term) {
         return value.toLowerCase(Locale.ROOT).contains(term);
     }
