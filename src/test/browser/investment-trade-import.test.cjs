@@ -49,12 +49,15 @@ test('imported equity trades are matched and deduplicated before holdings are ca
     await checkHolding(2);
     await submit(sell, 'accepted');
     await checkHolding(1);
+    const buyWithChangedUnits = [...buy];
+    buyWithChangedUnits[4] = '3';
     const excluded = [
         [['unknown', '2026-11-21', 'BUY', 'SYN-MISSING', '3', '90', 'RUB'], 'unknown'],
         [['ambiguous', '2026-11-21', 'BUY', 'DEMO', '3', '90', 'RUB'], 'ambiguous'],
         [['missing-units', '2026-11-21', 'BUY', 'XX0000000017', '', '90', 'RUB'], 'incomplete'],
         [['missing-price', '2026-11-21', 'BUY', 'XX0000000017', '3', '', 'RUB'], 'incomplete'],
         [buy, 'duplicate'],
+        [buyWithChangedUnits, 'duplicate'],
     ];
     for (const [row, reason] of excluded) {
         await submit(row, reason);
@@ -64,7 +67,9 @@ test('imported equity trades are matched and deduplicated before holdings are ca
     await checkHolding(1);
     assert.deepEqual(await section.locator('[data-import-status]').evaluateAll(
         rows => rows.map(row => row.dataset.importStatus)),
-    ['duplicate', 'incomplete', 'incomplete', 'ambiguous', 'unknown', 'accepted', 'accepted']);
+    ['duplicate', 'duplicate', 'incomplete', 'incomplete', 'ambiguous', 'unknown', 'accepted', 'accepted']);
+    assert.equal(await section.locator('[data-import-status]').first().locator('pre').textContent(),
+        buyWithChangedUnits.join('\t'));
     assert.equal(await page.locator('[data-entry-id]').count(), 2);
     const sellMonth = new URL(page.url()).pathname;
     assert.equal(await page.locator('[data-entry-id] [data-cash-change]').first().innerText(), '120 RUB');
