@@ -33,22 +33,23 @@ function stubCodex() {
     }
 
     const path = process.env.STUB_VERIFIER_PATH;
+    const scenario = process.env.STUB_VERIFIER_SCENARIO;
     const prompt = readFileSync(0, 'utf8');
     const fixtureConfig = config.filter(value => value.startsWith('mcp_servers.'));
     const read = {
         type: 'mcp_tool_call',
         server: 'fixture',
         tool: 'read_opening_balance',
-        arguments: { scenario: 'complete' },
+        arguments: { scenario },
         status: 'completed'
     };
     if (path === 'direct') {
         assert.deepEqual(fixtureConfig, []);
         const figures = JSON.parse(prompt.trim().split('\n').at(-1));
-        assert.equal(figures.observedBalance, 100000);
+        assert.equal(figures.observedBalance, scenario === 'missing-observation' ? null : 100000);
     } else {
         assert.ok(fixtureConfig.includes('mcp_servers.fixture.enabled_tools=["read_opening_balance"]'));
-        assert.match(prompt, /Read scenario complete once/);
+        assert.ok(prompt.startsWith(`Read scenario ${scenario} once with the fixture server's read_opening_balance tool.`), prompt);
     }
 
     const usage = { input_tokens: 42, output_tokens: 7 };
@@ -72,8 +73,8 @@ test('live verifier enforces subscription login and read-only actions with a stu
     writeFileSync(join(directory, 'codex'), '#!/usr/bin/env node\n(' + stubCodex.toString() + ')();\n',
         { mode: 0o700 });
 
-    function verify(path, action = 'none') {
-        const result = spawnSync('python3', [verifier, '--scenario', 'complete', '--path', path], {
+    function verify(path, scenario, action = 'none') {
+        const result = spawnSync('python3', [verifier, '--scenario', scenario, '--path', path], {
             encoding: 'utf8',
             timeout: 5000,
             env: {
@@ -84,6 +85,7 @@ test('live verifier enforces subscription login and read-only actions with a stu
                 CODEX_API_KEY: 'stub-codex-key',
                 OPENAI_BASE_URL: 'https://example.invalid',
                 STUB_VERIFIER_PATH: path,
+                STUB_VERIFIER_SCENARIO: scenario,
                 STUB_VERIFIER_ACTION: action
             }
         });
@@ -91,19 +93,21 @@ test('live verifier enforces subscription login and read-only actions with a stu
         return result;
     }
 
-    for (const path of ['direct', 'mcp']) {
-        const result = verify(path);
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(JSON.parse(result.stdout), {
-            scenario: 'complete',
-            path,
-            answer: 'Stub answer',
-            completed_model_turns: 1,
-            mcp_calls: path === 'mcp' ? 1 : 0,
-            usage: { input_tokens: 42, output_tokens: 7 },
-            underlying_model_request_count: null,
-            price_per_call: null
-        });
+    for (const scenario of ['complete', 'missing-observation']) {
+        for (const path of ['direct', 'mcp']) {
+            const result = verify(path, scenario);
+            assert.equal(result.status, 0, `${path} / ${scenario}: ${result.stderr}`);
+            assert.deepEqual(JSON.parse(result.stdout), {
+                scenario,
+                path,
+                answer: 'Stub answer',
+                completed_model_turns: 1,
+                mcp_calls: path === 'mcp' ? 1 : 0,
+                usage: { input_tokens: 42, output_tokens: 7 },
+                underlying_model_request_count: null,
+                price_per_call: null
+            });
+        }
     }
 
     for (const [path, action, error] of [
@@ -111,7 +115,7 @@ test('live verifier enforces subscription login and read-only actions with a stu
         ['direct', 'command', /Unexpected model action: command_execution/],
         ['mcp', 'write', /The expected synthetic fixture read did not complete/]
     ]) {
-        const result = verify(path, action);
+        const result = verify(path, 'complete', action);
         assert.equal(result.status, 1, result.stderr);
         assert.match(result.stderr, error);
         assert.equal(result.stdout, '');
