@@ -61,9 +61,7 @@ class CapitalAllocation {
             var history = ledger.overviewHistory(owner, account.id(), date);
             if (history.latestOpening() != null && history.unknownOpeningComposition()) {
                 incomplete.add(account.name());
-                continue;
-            }
-            if (history.latestOpening() == null) {
+            } else if (history.latestOpening() == null) {
                 var activity = history.entries(); // Ledger entries are ordered newest first.
                 if (activity.isEmpty() || (history.unknownOpeningComposition() && ledger.hasReportedCapitalBefore(
                         owner, account.id(), LocalDate.parse(activity.getLast().date())))) {

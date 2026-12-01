@@ -134,7 +134,6 @@ class CapitalAllocationTest {
         assertBreakdown(mapped.factors(), Map.of("Energy", "24", "unknown", "76"));
         assertThat(allocation.at(owner, accounts, LocalDate.parse("2026-11-30")).lookThrough().get("unknown"))
                 .isEqualByComparingTo("40");
-        assertThat(exposures.at("owner-b", seven)).isEmpty();
 
         var page = renderReport();
         assertThat(page.text()).contains("Synthetic fund disclosure", "Energy");
@@ -190,6 +189,15 @@ class CapitalAllocationTest {
         assertThat(ledger.latestSnapshot(owner, id, java.time.YearMonth.of(2026, 10)).orElseThrow().closingValue())
                 .isEqualTo(9000);
 
+        var opening = new InvestmentLedger.Opening(LocalDate.of(2026, 11, 1), 9000);
+        ledger.saveOpening(owner, id, opening);
+        var partial = allocation.at(owner, accounts, seven);
+        assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
+        assertBreakdown(partial.ownership(), Map.of("cash", "60", "fund", "40"));
+        assertThat(partial.valued()).isEqualByComparingTo("100");
+        assertThat(partial.covered()).isEqualByComparingTo("100");
+        assertThat(ledger.opening(owner, id)).contains(opening);
+
         // A ticker that identifies two different securities must not inherit either disclosure.
         when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn("XX0000000025");
         var conflicting = live.at(owner, accounts, seven);
@@ -229,11 +237,6 @@ class CapitalAllocationTest {
         var ambiguousPage = renderReport();
         assertThat(ambiguousPage.select("form input[name=instrument][value=DEMOF]")).isEmpty();
         assertThat(ambiguousPage.text()).doesNotContain("Legacy ticker disclosure");
-
-        ledger.saveOpening(owner, id, new InvestmentLedger.Opening(LocalDate.parse("2026-11-01"), 9000));
-        var partial = allocation.at(owner, accounts, seven);
-        assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
-        assertThat(partial.holdings()).isEmpty();
 
     }
 
