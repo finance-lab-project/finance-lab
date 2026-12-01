@@ -41,11 +41,8 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     }
 
     const isin = 'XX0000000033';
-    await add('BUY', { date: '2026-11-23', instrument: 'DEMOF', units: '1', unitPrice: '40' }, 'fund');
-    await add('SELL', { date: '2026-11-24', instrument: isin, units: '1', unitPrice: '40' }, 'fund');
     await add('TRANSFER_IN', { amount: '100' });
-    await add('BUY', { instrument: isin, units: '0.5', unitPrice: '40' }, 'fund');
-    await add('BUY', { instrument: 'DEMOF', units: '0.5', unitPrice: '40' }, 'fund');
+    await add('BUY', { instrument: isin, units: '1', unitPrice: '40' }, 'fund');
     await add('TRANSFER_IN', { date: '2026-11-26', amount: '1', currency: 'USD' });
     await add('TRANSFER_OUT', { date: '2026-11-27', amount: '1', currency: 'USD' });
 
@@ -77,9 +74,6 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         assert.deepEqual(rows, expected);
     }
 
-    await show('2026-11-24');
-    await totals(0, 0);
-    assert.equal(await report.getByRole('heading', { level: 3 }).count(), 0);
     await show('2026-11-25');
     await totals(60, 60);
     assert.match(await fund.locator('p').first().innerText(), /Нет цены на дату оценки/);
@@ -92,8 +86,6 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
 
     await show('2026-12-04');
     await totals(100, 100);
-    assert.equal(await fund.count(), 1);
-    assert.equal(await report.getByRole('heading', { level: 3, name: 'DEMOF', exact: true }).count(), 0);
     await breakdown('Во что вложены деньги', {
         'Деньги': ['60\u00a0₽', '60.00%'], 'Не классифицировано': ['40\u00a0₽', '40.00%'],
     });
@@ -119,6 +111,26 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     });
     await breakdown('Экономическая экспозиция', {
         Energy: ['20\u00a0₽', '20.00%'], 'Не классифицировано': ['80\u00a0₽', '80.00%'],
+    });
+
+    await show('2026-11-30');
+    await totals(100, 100);
+    await breakdown('Во что вложены деньги', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Не классифицировано': ['40\u00a0₽', '40.00%'],
+    });
+    await show('2026-12-04');
+    await fund.locator('summary').click();
+    await mapping.locator('[name="classes"]').fill('equity=75\nbond=26');
+    const [invalid] = await Promise.all([
+        page.waitForNavigation(),
+        mapping.locator('button[type=submit]').click(),
+    ]);
+    assert.equal(invalid.status(), 422);
+    await mapping.getByRole('alert').waitFor();
+    await show('2026-12-04');
+    await breakdown('Во что вложены деньги', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Акции': ['30\u00a0₽', '30.00%'],
+        'Облигации': ['10\u00a0₽', '10.00%'],
     });
 
     await page.goto('/investments/2026-10');
@@ -190,6 +202,23 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     assert.match(await fund.locator('p').first().innerText(), /40 RUB\s+2026-11-27/);
     const allocations = await report.locator('section dl').allTextContents();
     assert.doesNotMatch(allocations.join(' '), /\d\s*%/);
+
+    await page.goto(ledgerUrl);
+    // The capital report combines dated aliases even though the ledger quote panel groups by entered symbol.
+    await add('BUY', { date: '2026-11-23', instrument: 'DEMOF', units: '1', unitPrice: '40' }, 'fund');
+    await add('SELL', { date: '2026-11-24', instrument: isin, units: '1', unitPrice: '40' }, 'fund');
+    await add('SELL', { instrument: isin, units: '0.5', unitPrice: '40' }, 'fund');
+    await add('BUY', { instrument: 'DEMOF', units: '0.5', unitPrice: '40' }, 'fund');
+    await show('2026-11-24');
+    await totals(0, 0);
+    assert.equal(await report.getByRole('heading', { level: 3 }).count(), 0);
+    await show('2026-12-04');
+    await totals(100, 100);
+    assert.equal(await fund.count(), 1);
+    assert.equal(await report.getByRole('heading', { level: 3, name: 'DEMOF', exact: true }).count(), 0);
+    await breakdown('Чем я владею', {
+        'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
+    });
 
     await page.goto(ledgerUrl);
     await add('BUY', { date: '2026-11-21', instrument: 'REUSED', units: '1', unitPrice: '40' });
