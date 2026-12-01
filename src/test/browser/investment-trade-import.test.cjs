@@ -42,7 +42,7 @@ test('imported equity trades are matched and deduplicated before holdings are ca
         assert.match(await holdings.innerText(), new RegExp('Количество: ' + units + '(?:\\s|$)'));
     }
 
-    const buy = ['buy-1', '2026-11-10', 'BUY', 'XX0000000017', '2', '100', 'RUB'];
+    const buy = ['buy-1', '2026-10-10', 'BUY', 'XX0000000017', '2', '100', 'RUB'];
     const sell = ['sell-1', '2026-11-20', 'SELL', 'xx0000000017', '1', '120', 'RUB'];
     await openNewLedger();
     await submit(buy, 'accepted');
@@ -66,7 +66,13 @@ test('imported equity trades are matched and deduplicated before holdings are ca
         rows => rows.map(row => row.dataset.importStatus)),
     ['duplicate', 'incomplete', 'incomplete', 'ambiguous', 'unknown', 'accepted', 'accepted']);
     assert.equal(await page.locator('[data-entry-id]').count(), 2);
+    const sellMonth = new URL(page.url()).pathname;
     assert.equal(await page.locator('[data-entry-id] [data-cash-change]').first().innerText(), '120 RUB');
+    assert.equal(await page.locator('[data-movement-currency="RUB"] [data-net-cash]').innerText(), '120');
+    await page.goto(sellMonth.replace('/2026-11/', '/2026-10/'));
+    await checkHolding(2);
+    await page.goto(sellMonth);
+    await checkHolding(1);
 
     await submit(['buy-2', ...buy.slice(1)], 'accepted');
     await checkHolding(3);

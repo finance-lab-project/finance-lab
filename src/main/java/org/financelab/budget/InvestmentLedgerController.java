@@ -170,7 +170,7 @@ class InvestmentLedgerController {
         String reason = "incomplete";
         ExchangeRates.Rate rate = null;
         if (entry != null) {
-            List<InstrumentCatalogue.Instrument> matches = null;
+            List<String> matches = null;
             try {
                 matches = catalogue.exactMatches(entry.instrument());
             } catch (ResponseStatusException unavailable) {
@@ -181,7 +181,7 @@ class InvestmentLedgerController {
             else if (matches.size() > 1) reason = "ambiguous";
             else {
                 reason = "accepted";
-                entry = new Entry(0, entry.date(), entry.type(), matches.getFirst().isin(), entry.units(),
+                entry = new Entry(0, entry.date(), entry.type(), matches.getFirst(), entry.units(),
                         entry.unitPrice(), entry.amount(), entry.currency(), entry.fee());
                 rate = rates.applicable(entry.currency(), LocalDate.parse(entry.date()));
             }
