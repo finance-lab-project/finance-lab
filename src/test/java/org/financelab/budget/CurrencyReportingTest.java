@@ -58,7 +58,7 @@ class CurrencyReportingTest {
                     "perUnit", "30", "currency", "RUB", "dayCount", "Actual/365 Fixed").forEach(terms::set);
             mvc.perform(post(path).principal(() -> "owner-a").params(terms)).andExpect(status().isFound());
             assertThat(page(mvc, path).expectFirst("[data-expected]").text()).contains("неизвестна");
-            terms.set("settledUnits", "2");
+            terms.set("confirmEntitlement", "true");
             mvc.perform(post(path).principal(() -> "owner-a").params(terms)).andExpect(status().isFound());
             var report = page(mvc, path);
             assertThat(report.select("[data-expected]").eachText()).containsExactly("Ожидаемая выплата: 60 RUB");

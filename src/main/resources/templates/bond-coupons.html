@@ -21,7 +21,7 @@
         <h2 th:text="|${p.instrument} · ${p.paymentDate}|"></h2>
         <p th:text="|${p.perUnit} ${p.currency} · ${p.dayCount}|"></p>
         <p th:text="|${#messages.msg('coupon.record-date')}: ${p.recordDate}|"></p>
-        <p th:if="${p.settledUnits != null}" th:text="|${#messages.msg('coupon.units')}: ${p.settledUnits}|"></p>
+        <p data-eligible-units th:if="${p.settledUnits != null}" th:text="|${#messages.msg('coupon.units')}: ${p.settledUnits}|"></p>
         <p data-expected th:text="${p.expected() == null ? #messages.msg('coupon.unknown') : #messages.msg('coupon.expected') + ': ' + p.expected() + ' ' + p.currency}"></p>
     </section>
     <h2 th:text="#{coupon.edit}"></h2>
@@ -34,7 +34,7 @@
         <label><span th:text="#{coupon.per-unit}"></span><input required inputmode="decimal" name="perUnit" th:value="${draft['perUnit']}"></label>
         <label><span th:text="#{coupon.currency}"></span><input required name="currency" maxlength="3" th:value="${draft['currency']}"></label>
         <label><span th:text="#{coupon.basis}"></span><input required name="dayCount" maxlength="80" th:value="${draft['dayCount']}"></label>
-        <label><span th:text="#{coupon.units}"></span><input inputmode="decimal" name="settledUnits" th:value="${draft['settledUnits']}"></label>
+        <label><input type="checkbox" name="confirmEntitlement" value="true" th:checked="${draft['confirmEntitlement'] == 'true'}"><span th:text="#{coupon.confirm-entitlement}"></span></label>
         <button type="submit" th:text="#{coupon.save}"></button>
     </form>
 </main>

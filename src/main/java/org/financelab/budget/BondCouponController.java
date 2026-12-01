@@ -53,9 +53,11 @@ class BondCouponController {
                     || record.isAfter(payment) || !YearMonth.from(payment).equals(month)) {
                 throw new IllegalArgumentException();
             }
-            var submitted = fields.getOrDefault("settledUnits", "").strip();
+            var units = "true".equals(fields.get("confirmEntitlement"))
+                    ? ledger.couponUnits(owner, account, instrument, record).orElse(null)
+                    : null;
             var row = new BondCoupons.Payment(instrument, payment, record, number(fields.get("perUnit")),
-                    currency, dayCount, submitted.isEmpty() ? null : number(submitted));
+                    currency, dayCount, units);
             if (!coupons.save(owner, account, row)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         } catch (IllegalArgumentException | DateTimeParseException invalid) {
             response.setStatus(422);

@@ -30,12 +30,15 @@ async function addEntry(page, fields) {
 async function saveCouponSchedule(page, instrument) {
     await page.getByRole('link', { name: 'Календарь купонов' }).click();
     const schedule = page.locator('main form');
+    // Fixture trades settle on their recorded dates. Entitlement uses the November 30 close.
+    // Accrual uses Actual/365 Fixed. The published 30 RUB per bond is payable on December 3.
     for (const [name, value] of Object.entries({
         instrument, paymentDate: '2026-12-03', recordDate: '2026-11-30',
-        perUnit: '30', currency: 'RUB', dayCount: 'Actual/365 Fixed', settledUnits: '2',
+        perUnit: '30', currency: 'RUB', dayCount: 'Actual/365 Fixed',
     })) {
         await schedule.locator('[name="' + name + '"]').fill(value);
     }
+    await schedule.locator('[name="confirmEntitlement"]').check();
     await Promise.all([
         page.waitForNavigation(),
         schedule.getByRole('button', { name: 'Сохранить график' }).click(),
@@ -94,6 +97,8 @@ test('first coupon forecast uses entitlement when both purchases are already rec
     await assertThreeUnits(page, ledgerUrl, instrument);
 
     await saveCouponSchedule(page, instrument);
+    assert.deepEqual(await page.locator('[data-eligible-units]').allTextContents(),
+        ['Подтверждённое количество облигаций на конец даты фиксации: 2']);
     assert.deepEqual(await page.locator('[data-expected]').allTextContents(), ['Ожидаемая выплата: 60 RUB']);
 });
 
