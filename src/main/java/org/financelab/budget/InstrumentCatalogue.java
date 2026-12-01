@@ -34,6 +34,14 @@ class InstrumentCatalogue {
                         InterfaceLanguage.text(instrument.type()))).toList();
     }
 
+    List<Instrument> exactMatches(String identifier) {
+        if (!synthetic) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        return DEMO.stream().filter(instrument -> instrument.isin().equalsIgnoreCase(identifier)
+                || instrument.ticker().equalsIgnoreCase(identifier)).toList();
+    }
+
     private static boolean contains(String value, String term) {
         return value.toLowerCase(Locale.ROOT).contains(term);
     }
