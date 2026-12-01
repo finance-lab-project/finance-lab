@@ -81,7 +81,7 @@ class MarketValuations {
     }
 
     List<Position> asOf(List<InvestmentLedger.Entry> entries, LocalDate date, boolean allowUnavailableQuotes) {
-        return asOf(entries, date, allowUnavailableQuotes, MoexQuotes::holdingKey);
+        return positions(entries, date, instrument -> quoteAt(instrument, date, allowUnavailableQuotes));
     }
 
     @Nullable String stableInstrumentId(String instrument) {
@@ -89,18 +89,24 @@ class MarketValuations {
         return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key);
     }
 
-    List<Position> asOf(List<InvestmentLedger.Entry> entries, LocalDate date, boolean allowUnavailableQuotes,
-                        Function<String, String> holdingId) {
-        return positions(entries, date, holdingId, instrument -> {
-            try {
-                return synthetic ? DEMO_QUOTES.stream()
-                        .filter(candidate -> candidate.instrument().equals(instrument) && !candidate.tradeDate().isAfter(date))
-                        .max(Comparator.comparing(Quote::tradeDate)).orElse(null) : moex.latest(instrument, date);
-            } catch (ResponseStatusException unavailable) {
-                if (!allowUnavailableQuotes) throw unavailable;
-                return null;
-            }
+    List<Position> identifiedPositions(List<InvestmentLedger.Entry> entries, LocalDate date,
+                                       Function<String, String> holdingId) {
+        return positions(entries, date, holdingId, id -> {
+            if (!MoexQuotes.isIsin(id)) return null;
+            var quote = quoteAt(id, date, true);
+            return quote != null && id.equals(MoexQuotes.holdingKey(quote.instrument())) ? quote : null;
         });
+    }
+
+    private Quote quoteAt(String instrument, LocalDate date, boolean allowUnavailableQuotes) {
+        try {
+            return synthetic ? DEMO_QUOTES.stream()
+                    .filter(candidate -> candidate.instrument().equals(instrument) && !candidate.tradeDate().isAfter(date))
+                    .max(Comparator.comparing(Quote::tradeDate)).orElse(null) : moex.latest(instrument, date);
+        } catch (ResponseStatusException unavailable) {
+            if (!allowUnavailableQuotes) throw unavailable;
+            return null;
+        }
     }
 
     NavigableMap<LocalDate, Quote> history(String instrument, LocalDate from, LocalDate till) {

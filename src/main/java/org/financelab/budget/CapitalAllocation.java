@@ -87,13 +87,13 @@ class CapitalAllocation {
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }
-        for (var position : markets.asOf(entries, date, true, holdingId)) {
+        for (var position : markets.identifiedPositions(entries, date, holdingId)) {
             var mapping = metadata.get(position.instrument());
             String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());
             holdings.add(new Holding(position.instrument(), position.currency(), value,
                     convert(position.currency(), value, date), position.tradeDate(), direct,
-                    !position.stale(), mapping, false));
+                    value != null && !position.stale(), mapping, false));
         }
         return summarize(holdings, incomplete);
     }

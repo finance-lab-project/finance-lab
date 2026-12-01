@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -71,7 +72,7 @@ class CapitalAllocationTest {
             var moex = mock(MoexQuotes.class);
             when(moex.stableInstrumentId(isin)).thenReturn(isin);
             when(moex.stableInstrumentId("DEMOF")).thenReturn(isin);
-            when(moex.stableInstrumentId("FOREIGN")).thenReturn("FOREIGN");
+
             var live = new CapitalAllocation(ledger, new MarketValuations(false, new MockEnvironment(), moex),
                     app.getBean(ExchangeRates.class), app.getBean(ExposureMappings.class));
             var unquoted = live.at(owner, accounts, seven);
@@ -167,11 +168,25 @@ class CapitalAllocationTest {
                     VALUES (?, 'DEMOF', '2026-12-01', 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
                     """).param(owner).update();
             when(moex.latest("DEMOF", seven)).thenReturn(new MarketValuations.Quote(
-                    "DEMOF", seven, "TEST", "RUB", new BigDecimal("40"), null, null));
+                    "XX0000000025", seven, "TEST", "RUB", new BigDecimal("4000"), null, null));
+            when(moex.latest(isin, seven)).thenReturn(new MarketValuations.Quote(
+                    isin, seven, "TEST", "RUB", new BigDecimal("40"), null, null));
             var ambiguous = live.at(owner, accounts, seven);
-            assertThat(ambiguous.lookThrough().get("unknown")).isEqualByComparingTo("20");
+            assertThat(ambiguous.valued()).isEqualByComparingTo("80");
+            assertThat(ambiguous.covered()).isEqualByComparingTo("80");
+            assertThat(ambiguous.unpriced()).isOne();
+            assertThat(ambiguous.ownership().get("cash")).isEqualByComparingTo("60");
+            assertThat(ambiguous.ownership().get("fund")).isEqualByComparingTo("20");
+            assertThat(ambiguous.holdings()).filteredOn(h -> isin.equals(h.identifier()))
+                    .singleElement().satisfies(holding -> assertThat(holding.rubles()).isEqualByComparingTo("20"));
+            verify(moex, never()).latest("DEMOF", seven);
             assertThat(ambiguous.holdings()).filteredOn(h -> "DEMOF".equals(h.identifier()))
-                    .singleElement().satisfies(holding -> assertThat(holding.mapping()).isNull());
+                    .singleElement().satisfies(holding -> {
+                        assertThat(holding.value()).isNull();
+                        assertThat(holding.rubles()).isNull();
+                        assertThat(holding.eligible()).isFalse();
+                        assertThat(holding.mapping()).isNull();
+                    });
             var ambiguousPage = Jsoup.parse(mvc.perform(get(route).principal(() -> owner).param("date", seven.toString()))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
             assertThat(ambiguousPage.select("form input[name=instrument][value=DEMOF]")).isEmpty();
@@ -189,7 +204,8 @@ class CapitalAllocationTest {
             var fxAccount = store.accounts(owner).stream().filter(a -> a.name().equals("FX portfolio"))
                     .findFirst().orElseThrow();
             var fxAccounts = List.of(fxAccount);
-            String foreign = "FOREIGN";
+            String foreign = "XX0000000041";
+            when(moex.stableInstrumentId(foreign)).thenReturn(foreign);
             var foreignTrade = LocalDate.parse("2026-11-25");
             ledger.add(owner, fxAccount.id(),
                     new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN, "", "", "", "1", "RUB", "0"), null);
