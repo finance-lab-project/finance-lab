@@ -38,6 +38,21 @@ class InvestmentOverviewTest {
     }
 
     @Test
+    void firstReliableCloseSetsPeakAfterSameDayFees() {
+        var totals = october(
+                new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
+                        "", "", "", "100", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.COMMISSION,
+                        "", "", "", "10", "RUB", ""));
+        var performance = overview.forMonth("owner", 1L, YearMonth.of(2026, 10)).performance().get("RUB");
+
+        assertEquals("90", totals.get(0).value());
+        assertEquals("−10", performance.profit());
+        assertEquals("0", performance.drawdown());
+        assertEquals(LocalDate.of(2026, 10, 1), performance.peakDate());
+    }
+
+    @Test
     void aKnownNegativeValuationKeepsLifetimeProfitWhenDrawdownIsUnavailable() {
         var totals = october(
                 new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,

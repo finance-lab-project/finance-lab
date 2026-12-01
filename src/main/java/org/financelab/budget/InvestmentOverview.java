@@ -138,7 +138,6 @@ class InvestmentOverview {
         private LocalDate firstObservation;
         private LocalDate peakDate;
         private boolean incomplete;
-        private boolean gap;
 
         PerformanceTrack(boolean incomplete) {
             this.incomplete = incomplete;
@@ -148,17 +147,16 @@ class InvestmentOverview {
             invested = invested.add(flow);
             if (value == null || value.signum() < 0) {
                 incomplete = true;
-                gap = true;
                 previous = value;
                 firstObservation = peakDate = null;
                 return;
             }
 
-            if (gap || (previous.signum() == 0 && flow.signum() <= 0 && value.signum() > 0)) {
+            // The first reliable positive close establishes the high-water mark.
+            if (firstObservation == null || (previous.signum() == 0 && flow.signum() <= 0 && value.signum() > 0)) {
                 if (value.signum() > 0) {
                     firstObservation = peakDate = day;
                     index = peak = BigDecimal.ONE;
-                    gap = false;
                 }
             } else if (previous.signum() > 0 || flow.signum() > 0) {
                 // Same-day external flows are applied at the close, except when funding an empty portfolio.
@@ -169,7 +167,6 @@ class InvestmentOverview {
                     firstObservation = peakDate = value.signum() > 0 ? day : null;
                     index = peak = BigDecimal.ONE;
                 } else {
-                    if (firstObservation == null) firstObservation = peakDate = day;
                     index = index.multiply(beforeFlow.divide(base, PRECISION), PRECISION);
                     if (index.compareTo(peak) > 0) {
                         peak = index;

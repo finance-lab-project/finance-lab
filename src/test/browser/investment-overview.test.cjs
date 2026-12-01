@@ -230,19 +230,23 @@ test('current drawdown and lifetime profit distinguish market loss from external
     assert.match(await page.locator('#ledger-overview').innerText(),
         /Results are separate by currency and exclude FX gains and losses from conversion/);
 
+    await add('TRANSFER_IN', { date: '2026-11-27', amount: '4000', currency: 'RUB' });
+    await assertPerformance('104000', '+8000 RUB', '−10%');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
+
     // Free up cash at the closing quote before withdrawing it.
     await add('SELL', { date: '2026-11-28', instrument: 'DRAWDEMO', units: '100', unitPrice: '108' });
     await add('TRANSFER_OUT', { date: '2026-11-28', amount: '8000' });
-    await assertPerformance('92000', '+8000 RUB', '−10%');
+    await assertPerformance('96000', '+8000 RUB', '−10%');
     assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
 
     await add('BUY', { date: '2026-11-29', instrument: 'UNQUOTED', units: '1', unitPrice: '25' });
-    await assertPerformance('92000', 'Incomplete valuation', 'No reliable peak');
+    await assertPerformance('96000', 'Incomplete valuation', 'No reliable peak');
     await rub.locator('[data-performance-incomplete]').waitFor();
     assert.equal(await rub.locator('[data-peak-date]').count(), 0);
 
     await add('SELL', { date: '2026-11-30', instrument: 'UNQUOTED', units: '1', unitPrice: '25' });
-    await assertPerformance('92000', '+8000 RUB', '0%');
+    await assertPerformance('96000', '+8000 RUB', '0%');
     await rub.locator('[data-performance-incomplete]').waitFor();
     assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-30');
 
