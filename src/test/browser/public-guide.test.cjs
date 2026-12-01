@@ -2,6 +2,11 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { demoPage } = require('./fixture.cjs');
 
+async function assertFitsViewport(page) {
+    assert.ok(await page.evaluate(() =>
+        document.documentElement.scrollWidth <= window.innerWidth), 'Public page overflows the viewport');
+}
+
 for (const mobile of [false, true]) {
     test('signed-out visitor follows the guide and checks the project evidence on ' +
         (mobile ? 'mobile' : 'desktop'), async t => {
@@ -10,9 +15,20 @@ for (const mobile of [false, true]) {
         await page.getByRole('link', { name: 'Как пользоваться Finance Lab' }).click();
         assert.equal(new URL(page.url()).pathname, '/guide');
         assert.match(await page.locator('main').innerText(), /1 500 ₽/);
+        await assertFitsViewport(page);
 
-        for (const target of ['budget', 'investments-demo', 'fire']) {
+        const budgetLink = page.locator('a[href="/demo#budget"]');
+        await page.locator('.language-picker button').focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await budgetLink.evaluate(link => link === document.activeElement), true);
+        await page.keyboard.press('Enter');
+        assert.equal(new URL(page.url()).hash, '#budget');
+        assert.ok(await page.locator('#budget h2').isVisible());
+        await page.goBack();
+
+        for (const target of ['investments-demo', 'fire']) {
             await page.locator('a[href="/demo#' + target + '"]').click();
+            assert.equal(new URL(page.url()).hash, '#' + target);
             assert.ok(await page.locator('#' + target + ' h2').isVisible());
             await page.goBack();
         }
@@ -33,12 +49,11 @@ for (const mobile of [false, true]) {
         ]) {
             assert.equal(await page.getByRole('link', { name: label }).getAttribute('href'), href);
         }
-        const fitsScreen = await page.evaluate(() =>
-            document.documentElement.scrollWidth <= window.innerWidth);
-        assert.equal(fitsScreen, true);
+        await assertFitsViewport(page);
 
         await page.getByRole('link', { name: 'How to use Finance Lab' }).click();
         assert.equal(await page.title(), 'User guide · Finance Lab');
+        await assertFitsViewport(page);
         assert.ok(await page.getByRole('heading', { name: 'Compare spending with the plan' }).isVisible());
         assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).includes('sample data'));
     });
