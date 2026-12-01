@@ -1,7 +1,6 @@
 package org.financelab.budget;
 
 import java.math.BigDecimal;
-import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -193,11 +192,9 @@ class InvestmentOverview {
     }
 
     private static class PerformanceTrack {
-        private static final MathContext PRECISION = MathContext.DECIMAL128;
         private BigDecimal invested = ZERO;
         private BigDecimal previous = ZERO;
-        private BigDecimal index = BigDecimal.ONE;
-        private BigDecimal peak = BigDecimal.ONE;
+        private Fraction relativeToPeak = Fraction.ONE;
         private LocalDate firstObservation;
         private LocalDate peakDate;
         private boolean incomplete;
@@ -226,7 +223,7 @@ class InvestmentOverview {
             if (firstObservation == null || (previous.signum() == 0 && flow.signum() <= 0 && value.signum() > 0)) {
                 if (value.signum() > 0) {
                     firstObservation = peakDate = day;
-                    index = peak = BigDecimal.ONE;
+                    relativeToPeak = Fraction.ONE;
                 }
             } else if (previous.signum() != 0 || flow.signum() > 0) {
                 // Same-day external flows are applied at the close, except when funding an empty portfolio.
@@ -235,11 +232,12 @@ class InvestmentOverview {
                 if (previous.signum() < 0 || beforeFlow.signum() < 0) {
                     incomplete = true;
                     firstObservation = peakDate = value.signum() > 0 ? day : null;
-                    index = peak = BigDecimal.ONE;
+                    relativeToPeak = Fraction.ONE;
                 } else {
-                    index = index.multiply(beforeFlow.divide(base, PRECISION), PRECISION);
-                    if (index.compareTo(peak) > 0) {
-                        peak = index;
+                    // Keep the ratio exact so returning to a prior high preserves its first date.
+                    relativeToPeak = relativeToPeak.times(Fraction.ratio(beforeFlow, base));
+                    if (relativeToPeak.compareTo(Fraction.ONE) > 0) {
+                        relativeToPeak = Fraction.ONE;
                         peakDate = day;
                     }
                 }
@@ -252,8 +250,9 @@ class InvestmentOverview {
                 return new Performance(knownCapital ? display(invested) : null, null, null, null, null,
                         true, lastCurrencyMismatch);
             }
-            var drawdown = firstObservation == null ? null : index.divide(peak, PRECISION).subtract(BigDecimal.ONE)
-                    .movePointRight(2).setScale(2, RoundingMode.HALF_UP);
+            var change = relativeToPeak.minusOne();
+            var drawdown = firstObservation == null ? null : new BigDecimal(change.numerator()).movePointRight(2)
+                    .divide(new BigDecimal(change.denominator()), 2, RoundingMode.HALF_UP);
             var profit = knownCapital && previous != null ? previous.subtract(invested) : null;
             return new Performance(knownCapital ? display(invested) : null, signed(profit), signed(drawdown),
                     firstObservation, peakDate, incomplete, null);

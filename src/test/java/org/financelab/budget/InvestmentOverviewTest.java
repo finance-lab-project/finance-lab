@@ -68,6 +68,26 @@ class InvestmentOverviewTest {
     }
 
     @Test
+    void recoveringToTheSameValueKeepsTheFirstPeakUntilAGenuineNewHigh() {
+        october(new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
+                        "", "", "", "75", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-02", InvestmentLedger.Type.COMMISSION,
+                        "", "", "", "1", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-03", InvestmentLedger.Type.INTEREST,
+                        "", "", "", "1", "RUB", ""));
+        var month = YearMonth.of(2026, 10);
+        var recovery = overview.forMonth("owner", 1L, month).performance().get("RUB");
+        assertEquals("0", recovery.drawdown());
+        assertEquals(LocalDate.of(2026, 10, 1), recovery.peakDate());
+
+        ledger.add("owner", 1, new InvestmentLedger.Entry(0, "2026-10-04", InvestmentLedger.Type.INTEREST,
+                "", "", "", "0.01", "RUB", ""), null);
+        var newHigh = overview.forMonth("owner", 1L, month).performance().get("RUB");
+        assertEquals("0", newHigh.drawdown());
+        assertEquals(LocalDate.of(2026, 10, 4), newHigh.peakDate());
+    }
+
+    @Test
     void firstReliableCloseSetsPeakAfterSameDayFees() {
         var totals = october(
                 new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
