@@ -28,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 class MoexQuotes {
     private static final Duration TIMEOUT = Duration.ofSeconds(3);
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9_-]{1,32}");
+    private static final Pattern ISIN = Pattern.compile("[A-Z]{2}[A-Z0-9]{9}[0-9]");
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
     private final JsonMapper json = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -67,13 +68,17 @@ class MoexQuotes {
         }
     }
 
+    static boolean isIsin(String identifier) {
+        return ISIN.matcher(identifier).matches();
+    }
+
     static String holdingKey(String instrument) {
         return IDENTIFIER.matcher(instrument).matches() ? instrument.toUpperCase(Locale.ROOT) : instrument;
     }
 
     // Null means the directory could not establish an identity. Multiple matches keep the raw ticker.
     @Nullable String stableInstrumentId(String instrument) {
-        if (!IDENTIFIER.matcher(instrument).matches() || instrument.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
+        if (!IDENTIFIER.matcher(instrument).matches() || isIsin(instrument)) {
             return instrument;
         }
         try {
@@ -81,7 +86,7 @@ class MoexQuotes {
                     .filter(match -> instrument.equals(field(match, "secid")))
                     .map(match -> field(match, "isin")).distinct().toList();
             if (ids.isEmpty()) return null;
-            if (ids.size() == 1 && ids.getFirst().matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
+            if (ids.size() == 1 && isIsin(ids.getFirst())) {
                 return ids.getFirst();
             }
             return instrument;
@@ -97,7 +102,7 @@ class MoexQuotes {
             throws IOException, InterruptedException {
         String identifier = instrument.toUpperCase(Locale.ROOT);
         String security = identifier;
-        if (identifier.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
+        if (isIsin(identifier)) {
             security = rows("securities.json?iss.only=securities&q=" + identifier, "securities").stream()
                     .filter(match -> identifier.equals(field(match, "isin")))
                     .map(match -> field(match, "secid")).findFirst().orElse("");

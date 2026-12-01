@@ -61,7 +61,7 @@ class ExposureMappings {
 
     @Transactional
     void save(String owner, Mapping mapping, String savedType) {
-        if (mapping.instrument().isBlank() || mapping.instrument().length() > 120
+        if (!MoexQuotes.isIsin(mapping.instrument())
                 || mapping.source().isBlank() || mapping.source().length() > 300
                 || ((!mapping.classes().isEmpty() || !mapping.currencies().isEmpty()) && !savedType.equals("fund"))) {
             throw new IllegalArgumentException();

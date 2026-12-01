@@ -52,7 +52,8 @@
                 <span th:if="${holding.value() != null and holding.rubles() == null}" th:text="#{allocation.no-fx}"></span>
             </p>
             <p th:if="${mapping != null}" th:text="|${mapping.effective()} · ${mapping.source()}|"></p>
-            <details th:unless="${holding.cash()}" th:open="${failed}">
+            <p th:if="${!holding.cash() and !holding.canMapExposure()}" th:text="#{allocation.needs-isin}"></p>
+            <details th:if="${holding.canMapExposure()}" th:open="${failed}">
                 <summary th:text="#{allocation.edit}"></summary>
                 <form method="post" th:action="@{/fire/allocation}">
                     <input type="hidden" name="date" th:value="${date}">

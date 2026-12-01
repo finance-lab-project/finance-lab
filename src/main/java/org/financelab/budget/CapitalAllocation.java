@@ -13,7 +13,9 @@ import org.springframework.stereotype.Service;
 @Service
 class CapitalAllocation {
     record Holding(String identifier, String currency, BigDecimal value, BigDecimal rubles, String tradeDate,
-                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash) {}
+                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash) {
+        public boolean canMapExposure() { return !cash && MoexQuotes.isIsin(identifier); }
+    }
 
     record Report(List<Holding> holdings, List<String> incompleteAccounts, BigDecimal valued, BigDecimal covered,
                   int unpriced, int excluded, Map<String, BigDecimal> ownership, Map<String, BigDecimal> currencies,
@@ -73,6 +75,7 @@ class CapitalAllocation {
         var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
         mappings.at(owner, date).forEach((instrument, mapping) -> {
             String id = holdingId.apply(instrument);
+            if (!MoexQuotes.isIsin(id)) return;
             metadata.merge(id, mapping, (first, next) ->
                     next.effective().isAfter(first.effective())
                             || (next.effective().equals(first.effective()) && id.equals(next.instrument())) ? next : first);

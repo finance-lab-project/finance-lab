@@ -15,6 +15,7 @@ import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -154,6 +155,28 @@ class CapitalAllocationTest {
             assertThat(conflicting.holdings()).filteredOn(h -> "DEMOF".equals(h.identifier()))
                     .singleElement().satisfies(holding -> assertThat(holding.mapping()).isNull());
             assertThat(app.getBean(ExposureMappings.class).aliases("owner-b")).isEmpty();
+            mvc.perform(post(route).principal(() -> owner).param("instrument", "DEMOF").param("date", seven.toString())
+                    .param("effective", "2026-12-01").param("source", "Ambiguous disclosure")
+                    .param("classes", "equity=100").param("factors", "Energy=100"))
+                    .andExpect(status().is(422));
+            var exposures = app.getBean(ExposureMappings.class);
+            assertThat(exposures.at(owner, seven)).doesNotContainKey("DEMOF");
+            // Even a disclosure written by an older version must not attach to this shared ticker.
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
+                    VALUES (?, 'DEMOF', '2026-12-01', 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
+                    """).param(owner).update();
+            when(moex.latest("DEMOF", seven)).thenReturn(new MarketValuations.Quote(
+                    "DEMOF", seven, "TEST", "RUB", new BigDecimal("40"), null, null));
+            var ambiguous = live.at(owner, accounts, seven);
+            assertThat(ambiguous.lookThrough().get("unknown")).isEqualByComparingTo("20");
+            assertThat(ambiguous.holdings()).filteredOn(h -> "DEMOF".equals(h.identifier()))
+                    .singleElement().satisfies(holding -> assertThat(holding.mapping()).isNull());
+            var ambiguousPage = Jsoup.parse(mvc.perform(get(route).principal(() -> owner).param("date", seven.toString()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(ambiguousPage.select("form input[name=instrument][value=DEMOF]")).isEmpty();
+            assertThat(ambiguousPage.text()).doesNotContain("Legacy ticker disclosure");
+
 
             // A legacy monthly balance may include assets acquired before recorded trades.
             app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
