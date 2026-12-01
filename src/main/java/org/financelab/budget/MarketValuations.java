@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.function.Function;
+import org.financelab.budget.ExposureMappings.DatedTicker;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
@@ -91,15 +92,41 @@ class MarketValuations {
         return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key, tradeDate);
     }
 
+    Function<DatedTicker, String> identities(String owner, ExposureMappings mappings) {
+        var saved = mappings.aliases(owner);
+        var resolved = new LinkedHashMap<DatedTicker, String>();
+        return ticker -> {
+            if (!resolved.containsKey(ticker)) resolved.put(ticker, resolveInstrument(owner, ticker, mappings, saved));
+            return resolved.get(ticker);
+        };
+    }
+
+    private String resolveInstrument(String owner, DatedTicker ticker, ExposureMappings mappings,
+                                     Map<DatedTicker, String> savedAliases) {
+        String key = ticker.ticker();
+        if (MoexQuotes.isIsin(key)) return key;
+        String saved = savedAliases.get(ticker);
+        if (ExposureMappings.UNRESOLVED.equals(saved) || key.equals(saved)) return ExposureMappings.UNRESOLVED;
+        String observed = stableInstrumentId(key, ticker.date());
+        if (observed == null) return saved;
+        if (observed.equals(key)) return mappings.markAmbiguous(owner, ticker);
+        if (observed.equals(saved)) return saved;
+        return mappings.recordAlias(owner, ticker, observed);
+    }
+
+    String holdingId(InvestmentLedger.Entry entry, Function<DatedTicker, String> identify) {
+        String ticker = MoexQuotes.holdingKey(entry.instrument());
+        String id = identify.apply(new DatedTicker(ticker, LocalDate.parse(entry.date())));
+        return MoexQuotes.isIsin(id) ? id : ticker;
+    }
+
     List<Position> identifiedPositions(List<InvestmentLedger.Entry> entries, LocalDate date,
-                                       Function<InvestmentLedger.Entry, String> holdingId,
-                                       Function<ExposureMappings.DatedTicker, String> datedIdentity,
-                                       Map<String, Quote> retained) {
+                                       Function<DatedTicker, String> identify, Function<String, Quote> quoteAt) {
         var resolved = new LinkedHashMap<String, BigDecimal>();
         var unpriced = new ArrayList<Position>();
         for (var entry : entries) {
             if (!entry.type().trade() || LocalDate.parse(entry.date()).isAfter(date)) continue;
-            String id = holdingId.apply(entry);
+            String id = holdingId(entry, identify);
             BigDecimal units = signedUnits(entry);
             if (MoexQuotes.isIsin(id)) {
                 resolved.merge(id, units, BigDecimal::add);
@@ -108,17 +135,12 @@ class MarketValuations {
                 unpriced.add(value(id, units, date, null));
             }
         }
-        var positions = new ArrayList<>(valueHoldings(resolved, date, id -> {
-            var saved = retained.get(id);
-            var live = verifiedQuote(id, date, datedIdentity);
-            if (saved == null || (live != null && !live.tradeDate().isBefore(saved.tradeDate()))) return live;
-            return saved;
-        }));
+        var positions = new ArrayList<>(valueHoldings(resolved, date, quoteAt));
         positions.addAll(unpriced);
         return positions;
     }
 
-    @Nullable Quote verifiedQuote(String id, LocalDate date, Function<ExposureMappings.DatedTicker, String> datedIdentity) {
+    @Nullable Quote verifiedQuote(String id, LocalDate date, Function<DatedTicker, String> datedIdentity) {
         try {
             return synthetic ? quoteAt(id, date, true) : moex.latest(id, date, datedIdentity);
         } catch (ResponseStatusException unavailable) {

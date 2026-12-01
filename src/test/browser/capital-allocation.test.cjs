@@ -51,7 +51,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await selection.getByRole('checkbox', { name: accountName }).check();
     await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
 
-    async function show(date) {
+    async function show(date = '2026-12-04') {
         const response = await page.goto('/fire/allocation?date=' + date);
         assert.equal(response.status(), 200);
     }
@@ -90,7 +90,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     assert.match(await section(3, 'USD').innerText(), /1 USD\s+Нет курса для пересчёта в рубли/);
     assert.equal(await report.getByText('Без оценки в рублях: 2.', { exact: true }).count(), 1);
 
-    await show('2026-12-04');
+    await show();
     await totals(100, 100);
     await breakdown('Во что вложены деньги', unmapped);
 
@@ -111,7 +111,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await show('2026-11-30');
     await totals(100, 100);
     await breakdown('Во что вложены деньги', unmapped);
-    await show('2026-12-04');
+    await show();
     await fund.locator('summary').click();
     await mapping.locator('[name="classes"]').fill('equity=75\nbond=26');
     const [invalid] = await Promise.all([
@@ -120,7 +120,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     ]);
     assert.equal(invalid.status(), 422);
     await mapping.getByRole('alert').waitFor();
-    await show('2026-12-04');
+    await show();
     await breakdown('Во что вложены деньги', underlying);
 
     await page.goto('/investments/2026-10');
@@ -130,7 +130,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await monthlyAccount.locator('button[type=submit]').click();
     await monthlyAccount.getByRole('status').waitFor();
     assert.equal((await monthlyAccount.locator('[name="closingValue"]').inputValue()).replace(/\s/g, ''), '9000₽');
-    await show('2026-12-04');
+    await show();
     await totals(100, 100);
     const incomplete = report.getByText('Неполная история операций по счетам: ' + accountName, { exact: false });
     assert.match(await incomplete.innerText(), /Веса риска учитывают только капитал, который можно восстановить по журналу/);
@@ -200,7 +200,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await show('2026-11-24');
     await totals(0, 0);
     assert.equal(await report.getByRole('heading', { level: 3 }).count(), 0);
-    await show('2026-12-04');
+    await show();
     await totals(100, 100);
     assert.equal(await fund.count(), 1);
     assert.equal(await report.getByRole('heading', { level: 3, name: 'DEMOF', exact: true }).count(), 0);

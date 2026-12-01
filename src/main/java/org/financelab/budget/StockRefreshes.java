@@ -19,11 +19,13 @@ class StockRefreshes {
     private final JdbcClient jdbc;
     private final MarketValuations markets;
     private final JsonMapper json;
+    private final ExposureMappings mappings;
 
-    StockRefreshes(JdbcClient jdbc, MarketValuations markets, JsonMapper json) {
+    StockRefreshes(JdbcClient jdbc, MarketValuations markets, JsonMapper json, ExposureMappings mappings) {
         this.jdbc = jdbc;
         this.markets = markets;
         this.json = json;
+        this.mappings = mappings;
     }
 
     Saved saved(long account) {
@@ -42,23 +44,20 @@ class StockRefreshes {
                 .query((rs, i) -> json.readValue(rs.getString(1), MarketValuations.Quote.class)).list();
     }
 
-    private List<MarketValuations.Quote> verify(List<MarketValuations.Position> positions, LocalDate date) {
-        var quotes = new ArrayList<MarketValuations.Quote>();
-        for (var position : positions) {
-            if (position.tradeDate() == null) continue;
-            String id = markets.stableInstrumentId(position.instrument(), LocalDate.parse(position.tradeDate()));
-            if (!MoexQuotes.isIsin(id)) continue;
-            var quote = markets.verifiedQuote(id, date, key -> markets.stableInstrumentId(key.ticker(), key.date()));
-            if (quote != null) quotes.add(quote);
-        }
-        return quotes;
-    }
-
     @Transactional(noRollbackFor = ResponseStatusException.class)
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {
         try {
             var date = LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow")));
             var positions = markets.asOf(entries, date);
+            String owner = jdbc.sql("SELECT owner FROM investment_account WHERE id = ?").param(account).query(String.class).single();
+            var identify = markets.identities(owner, mappings);
+            var quotes = new ArrayList<MarketValuations.Quote>();
+            var identified = markets.identifiedPositions(entries, date, identify, id -> {
+                var quote = markets.verifiedQuote(id, date, identify);
+                if (quote != null) quotes.add(quote);
+                return quote;
+            });
+            if (positions.isEmpty() && !quotes.isEmpty()) positions = identified;
             if (positions.isEmpty()) {
                 jdbc.sql("UPDATE investment_stock_refresh SET failed = 0 WHERE account_id = ?").param(account).update();
                 return new Saved(null, "[]", false);
@@ -66,7 +65,6 @@ class StockRefreshes {
             if (positions.stream().noneMatch(position -> position.tradeDate() != null)) {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
-            var quotes = verify(positions, date);
             var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
             // A never-quoted holding can coexist with dated quotes. Keep the whole last snapshot
             // if an open holding that previously had a dated quote no longer has one.

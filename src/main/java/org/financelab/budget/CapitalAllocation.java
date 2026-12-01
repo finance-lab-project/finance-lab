@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -40,19 +39,6 @@ class CapitalAllocation {
         this.stockRefreshes = stockRefreshes;
     }
 
-    private String resolveInstrument(String owner, ExposureMappings.DatedTicker ticker,
-                                     Map<ExposureMappings.DatedTicker, String> savedAliases) {
-        String key = ticker.ticker();
-        if (MoexQuotes.isIsin(key)) return key;
-        String saved = savedAliases.get(ticker);
-        if (ExposureMappings.UNRESOLVED.equals(saved) || key.equals(saved)) return ExposureMappings.UNRESOLVED;
-        String observed = markets.stableInstrumentId(key, ticker.date());
-        if (observed == null) return saved;
-        if (observed.equals(key)) return mappings.markAmbiguous(owner, ticker);
-        if (observed.equals(saved)) return saved;
-        return mappings.recordAlias(owner, ticker, observed);
-    }
-
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
         var entries = new ArrayList<InvestmentLedger.Entry>();
         var incomplete = new ArrayList<String>();
@@ -81,34 +67,21 @@ class CapitalAllocation {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
                     null, "cash", true, null, true));
         });
-        var savedAliases = mappings.aliases(owner);
-        var instrumentIds = new LinkedHashMap<ExposureMappings.DatedTicker, String>();
-        Function<ExposureMappings.DatedTicker, String> identify = ticker -> {
-            if (!instrumentIds.containsKey(ticker)) instrumentIds.put(ticker, resolveInstrument(owner, ticker, savedAliases));
-            return instrumentIds.get(ticker);
-        };
-        Function<InvestmentLedger.Entry, String> holdingId = entry -> {
-            String key = MoexQuotes.holdingKey(entry.instrument());
-            String id = identify.apply(new ExposureMappings.DatedTicker(key, LocalDate.parse(entry.date())));
-            return MoexQuotes.isIsin(id) ? id : key;
-        };
-        var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
-        mappings.at(owner, date).forEach((instrument, mapping) -> {
-            String id = identify.apply(new ExposureMappings.DatedTicker(MoexQuotes.holdingKey(instrument), mapping.effective()));
-            if (!MoexQuotes.isIsin(id)) return;
-            metadata.merge(id, mapping, (first, next) ->
-                    next.effective().isAfter(first.effective())
-                            || (next.effective().equals(first.effective()) && id.equals(next.instrument())) ? next : first);
-        });
+        var identify = markets.identities(owner, mappings);
+        var metadata = mappings.at(owner, date);
         var savedTypes = new LinkedHashMap<String, String>();
         for (var entry : entries) {
             if (entry.type().trade() && !entry.instrumentType().equals("unknown")) {
-                savedTypes.merge(holdingId.apply(entry), entry.instrumentType(),
+                savedTypes.merge(markets.holdingId(entry, identify), entry.instrumentType(),
                         (first, next) -> first.equals(next) ? first : "unknown");
             }
         }
-        for (var position : markets.identifiedPositions(entries, date, holdingId, identify, retained)) {
-            var mapping = metadata.get(position.instrument());
+        for (var position : markets.identifiedPositions(entries, date, identify, id -> {
+            var saved = retained.get(id);
+            var live = markets.verifiedQuote(id, date, identify);
+            return saved != null && (live == null || saved.tradeDate().isAfter(live.tradeDate())) ? saved : live;
+        })) {
+            var mapping = MoexQuotes.isIsin(position.instrument()) ? metadata.get(position.instrument()) : null;
             String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());
             holdings.add(new Holding(position.instrument(), position.currency(), value,

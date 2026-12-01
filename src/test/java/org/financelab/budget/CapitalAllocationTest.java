@@ -47,11 +47,13 @@ class CapitalAllocationTest {
     @TempDir Path directory;
 
     private final String owner = "owner-a", isin = "XX0000000033";
+    private final LocalDate tradeDate = LocalDate.parse("2026-11-25");
     private final LocalDate seven = LocalDate.parse("2026-12-04");
     private final MoexQuotes moex = mock(MoexQuotes.class);
     private ConfigurableApplicationContext app;
     private MockMvc mvc;
     private FireStore store;
+    private StockRefreshes refreshes;
     private InvestmentLedger ledger;
     private ExposureMappings exposures;
     private CapitalAllocation allocation, live;
@@ -72,6 +74,7 @@ class CapitalAllocationTest {
         exposures = app.getBean(ExposureMappings.class);
         rates = app.getBean(ExchangeRates.class);
         liveMarkets = new MarketValuations(false, new MockEnvironment(), moex);
+        refreshes = new StockRefreshes(app.getBean(JdbcClient.class), liveMarkets, app.getBean(JsonMapper.class), exposures);
         live = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
     }
 
@@ -85,14 +88,13 @@ class CapitalAllocationTest {
         long id = addAccount("Test portfolio").id();
         store.saveAccounts(owner, List.of(id));
         var accounts = store.accounts(owner);
-        ledger.add(owner, id, new Entry(0, "2026-11-25", Type.TRANSFER_IN, "", "", "", "100", "RUB", "0"), null);
+        transfer(id, "2026-11-25", Type.TRANSFER_IN, "100");
         mvc.perform(post("/investments/2026-11/accounts/" + id + "/ledger").principal(() -> owner)
                 .param("date", "2026-11-25").param("type", "BUY").param("instrument", isin)
                 .param("units", "0.5").param("unitPrice", "40").param("currency", "RUB")
                 .param("instrumentType", "fund")).andExpect(status().is3xxRedirection());
-        ledger.add(owner, id, new Entry(0, "2026-11-25", Type.BUY, "DEMOF", "0.5", "40", "",
-                "RUB", "0", "fund"), null);
-        when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn(isin);
+        trade(id, "2026-11-25", Type.BUY, "DEMOF", "0.5", "40", "fund");
+        when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(isin);
 
         var unquoted = live.at(owner, accounts, seven);
         verify(moex).latest(eq(isin), eq(seven), any());
@@ -111,7 +113,7 @@ class CapitalAllocationTest {
             assertThat(holding.mapping().effective()).isEqualTo(LocalDate.parse("2026-12-01"));
         });
         // A later report can still link the original trades and disclosure during an ISS outage.
-        when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn(null);
+        when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(null);
         var reopened = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
         var offline = reopened.at(owner, accounts, seven);
         assertThat(offline.holdings()).filteredOn(h -> !h.cash()).singleElement().satisfies(holding -> {
@@ -154,14 +156,13 @@ class CapitalAllocationTest {
         investments.saveMonth(owner, id, november, new InvestmentStore.Figures(0, 0),
                 LocalDate.of(2026, 11, 20), List.of());
         assertThat(allocation.at(owner, accounts, seven).incompleteAccounts()).isEmpty();
-        app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
+        investments.saveMonth(owner, id, november.minusMonths(1),
                 new InvestmentStore.Figures(9000, 0));
         var withReportedBalance = allocation.at(owner, accounts, seven);
         assertThat(withReportedBalance.incompleteAccounts()).containsExactly("Test portfolio");
-        assertThat(withReportedBalance.valued()).isEqualByComparingTo("100");
-        assertThat(withReportedBalance.covered()).isEqualByComparingTo("100");
+        assertTotals(withReportedBalance, "100", "100");
         assertBreakdown(withReportedBalance.ownership(), Map.of("cash", "60", "fund", "40"));
-        assertThat(ledger.latestSnapshot(owner, id, java.time.YearMonth.of(2026, 10)).orElseThrow().closingValue())
+        assertThat(ledger.latestSnapshot(owner, id, november.minusMonths(1)).orElseThrow().closingValue())
                 .isEqualTo(9000);
 
         var opening = new InvestmentLedger.Opening(LocalDate.of(2026, 11, 1), 9000);
@@ -169,12 +170,11 @@ class CapitalAllocationTest {
         var partial = allocation.at(owner, accounts, seven);
         assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
         assertBreakdown(partial.ownership(), Map.of("cash", "60", "fund", "40"));
-        assertThat(partial.valued()).isEqualByComparingTo("100");
-        assertThat(partial.covered()).isEqualByComparingTo("100");
+        assertTotals(partial, "100", "100");
         assertThat(ledger.opening(owner, id)).contains(opening);
 
         // A ticker that identifies two different securities must not inherit either disclosure.
-        when(moex.stableInstrumentId("DEMOF", LocalDate.parse("2026-11-25"))).thenReturn("XX0000000025");
+        when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn("XX0000000025");
         var conflicting = live.at(owner, accounts, seven);
         assertThat(holding(conflicting, "DEMOF").mapping()).isNull();
         assertThat(exposures.aliases("owner-b")).isEmpty();
@@ -184,7 +184,7 @@ class CapitalAllocationTest {
                 .param("units", "1").param("unitPrice", "1").param("currency", "RUB"))
                 .andExpect(status().is3xxRedirection());
         assertThat(exposures.aliases(owner)).containsEntry(
-                new ExposureMappings.DatedTicker("DEMO", LocalDate.parse("2026-11-25")), ExposureMappings.UNRESOLVED);
+                new ExposureMappings.DatedTicker("DEMO", tradeDate), ExposureMappings.UNRESOLVED);
         mvc.perform(disclosure(owner, "DEMOF", "2026-12-01", "Ambiguous disclosure")
                 .param("classes", "equity=100").param("factors", "Energy=100"))
                 .andExpect(status().is(422));
@@ -195,10 +195,9 @@ class CapitalAllocationTest {
                 VALUES (?, 'DEMOF', '2026-12-01', 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
                 """).param(owner).update();
         when(moex.latest(eq("DEMOF"), eq(seven), any())).thenReturn(quote("XX0000000025", seven, "RUB", 4000));
-        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, seven, "RUB", 40));
+        stubClose(isin, seven, seven, "RUB", 40);
         var ambiguous = live.at(owner, accounts, seven);
-        assertThat(ambiguous.valued()).isEqualByComparingTo("80");
-        assertThat(ambiguous.covered()).isEqualByComparingTo("80");
+        assertTotals(ambiguous, "80", "80");
         assertThat(ambiguous.unpriced()).isOne();
         assertThat(ambiguous.ownership().get("cash")).isEqualByComparingTo("60");
         assertThat(ambiguous.ownership().get("fund")).isEqualByComparingTo("20");
@@ -220,40 +219,37 @@ class CapitalAllocationTest {
         var account = addAccount("Retained quote portfolio");
         long id = account.id();
         var accounts = List.of(account);
-        var tradeDate = LocalDate.parse("2026-11-25");
         var closeDate = seven.minusDays(7);
         var refreshTime = Instant.parse("2026-12-04T20:59:30Z");
         var clock = Clock.fixed(refreshTime, ZoneOffset.UTC);
-        var refreshes = new StockRefreshes(app.getBean(JdbcClient.class), liveMarkets, app.getBean(JsonMapper.class));
-        ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.TRANSFER_IN, "", "", "", "140", "RUB", "0"), null);
-        ledger.add(owner, id, new Entry(0, tradeDate.toString(), Type.BUY, isin, "2", "40", "", "RUB", "0", "fund"), null);
+        var unavailable = new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        transfer(id, tradeDate.toString(), Type.TRANSFER_IN, "140");
+        trade(id, tradeDate.toString(), Type.BUY, isin, "2", "40", "fund");
         when(moex.latest(isin, seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
-        refreshes.refresh(id, ledger.read(owner, id), clock);
+        refresh(id, clock);
         // The ledger can display a legacy price whose underlying security has not been verified.
         assertThat(refreshes.retainedQuotes(id, seven)).isEmpty();
-        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, closeDate, "RUB", 40));
-        var saved = refreshes.refresh(id, ledger.read(owner, id), clock);
+        stubClose(isin, seven, closeDate, "RUB", 40);
+        var saved = refresh(id, clock);
         assertThat(saved.succeededAt()).isEqualTo(refreshTime.toString());
         assertThat(saved.positions()).contains("\"value\":\"80\"");
 
-        ledger.add(owner, id, new Entry(0, "2026-11-26", Type.SELL, isin, "1", "40", "", "RUB", "0", "fund"), null);
-        ledger.add(owner, id, new Entry(0, "2026-11-26", Type.TRANSFER_OUT, "", "", "", "40", "RUB", "0"), null);
-        when(moex.latest(isin, seven)).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+        trade(id, "2026-11-26", Type.SELL, isin, "1", "40", "fund");
+        transfer(id, "2026-11-26", Type.TRANSFER_OUT, "40");
+        when(moex.latest(isin, seven)).thenThrow(unavailable);
         when(moex.latest(eq(isin), any(LocalDate.class), any()))
-                .thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
-        assertThatThrownBy(() -> refreshes.refresh(id, ledger.read(owner, id), clock))
+                .thenThrow(unavailable);
+        assertThatThrownBy(() -> refresh(id, clock))
                 .isInstanceOf(ResponseStatusException.class);
         assertThat(live.at(owner, accounts, closeDate.minusDays(1)).unpriced()).isOne();
 
         var eligible = live.at(owner, accounts, seven);
-        assertThat(eligible.valued()).isEqualByComparingTo("100");
-        assertThat(eligible.covered()).isEqualByComparingTo("100");
+        assertTotals(eligible, "100", "100");
         assertThat(eligible.unpriced()).isZero();
         assertBreakdown(eligible.ownership(), Map.of("cash", "60", "fund", "40"));
 
         var stale = live.at(owner, accounts, seven.plusDays(1));
-        assertThat(stale.valued()).isEqualByComparingTo("100");
-        assertThat(stale.covered()).isEqualByComparingTo("60");
+        assertTotals(stale, "100", "60");
         assertThat(stale.unpriced()).isZero();
         assertThat(stale.excluded()).isOne();
         assertThat(stale.ownership()).containsOnlyKeys("cash");
@@ -261,27 +257,60 @@ class CapitalAllocationTest {
         assertThat(holding(stale, isin).rubles()).isEqualByComparingTo("40");
         assertThat(refreshes.saved(id)).isEqualTo(new StockRefreshes.Saved(saved.succeededAt(), saved.positions(), true));
 
-        doReturn(quote(isin, closeDate.minusDays(1), "RUB", 1)).when(moex).latest(eq(isin), eq(seven), any());
+        stubClose(isin, seven, closeDate.minusDays(1), "RUB", 1);
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
-        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, closeDate.plusDays(1), "RUB", 45));
+        stubClose(isin, seven, closeDate.plusDays(1), "RUB", 45);
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("105");
 
         var nextDay = seven.plusDays(1);
         var newer = quote(isin, nextDay, "RUB", 50);
         when(moex.latest(isin, nextDay)).thenReturn(newer);
         doReturn(newer).when(moex).latest(eq(isin), eq(nextDay), any());
-        refreshes.refresh(id, ledger.read(owner, id), Clock.offset(clock, java.time.Duration.ofDays(1)));
-        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+        refresh(id, Clock.offset(clock, java.time.Duration.ofDays(1)));
+        org.mockito.Mockito.doThrow(unavailable)
                 .when(moex).latest(eq(isin), any(LocalDate.class), any());
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
         assertThat(live.at(owner, accounts, nextDay).covered()).isEqualByComparingTo("110");
     }
 
     @Test
+    void reusedTickerKeepsTwoVerifiedClosesAndCannotTransferALegacyDisclosure() {
+        var account = addAccount("Reused ticker");
+        var accounts = List.of(account);
+        var older = seven.minusDays(10);
+        var newer = older.plusDays(1);
+        var close = seven.minusDays(7);
+        String replacement = "XX0000000025";
+        trade(account.id(), older.toString(), Type.BUY, "REUSED", "1", "40", "fund");
+        trade(account.id(), newer.toString(), Type.SELL, "REUSED", "1", "40", "fund");
+        exposures.recordAlias(owner, new ExposureMappings.DatedTicker("REUSED", older), isin);
+        exposures.recordAlias(owner, new ExposureMappings.DatedTicker("REUSED", newer), replacement);
+        app.getBean(JdbcClient.class).sql("""
+                INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
+                VALUES (?, 'REUSED', ?, 'Legacy', 'fund', 'equity=100', '')
+                """).params(owner, older.toString()).update();
+        stubClose(isin, seven, close, "RUB", 70);
+        stubClose(replacement, seven, close, "RUB", 40);
+        var report = live.at(owner, accounts, seven);
+        assertThat(holding(report, isin).mapping()).isNull();
+        assertThat(holding(report, replacement).mapping()).isNull();
+
+        refresh(account.id(), Clock.fixed(seven.atStartOfDay().toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+        assertThat(refreshes.retainedQuotes(account.id(), seven)).hasSize(2);
+        org.mockito.Mockito.reset(moex);
+        report = live.at(owner, accounts, seven);
+        assertThat(holding(report, isin).rubles()).isEqualByComparingTo("70");
+        assertThat(holding(report, replacement).rubles()).isEqualByComparingTo("-40");
+        assertThat(report.covered()).isEqualByComparingTo("30");
+        var stale = live.at(owner, accounts, seven.plusDays(1));
+        assertTotals(stale, "30", "0");
+        assertThat(stale.excluded()).isEqualTo(2);
+    }
+
+    @Test
     void pricedLegacyHoldingWithoutInstrumentTypeRemainsCoveredAndUnclassified() {
         var account = addAccount("Legacy portfolio");
-        ledger.add(owner, account.id(),
-                new Entry(0, "2026-11-25", Type.TRANSFER_IN, "", "", "", "100", "RUB", "0"), null);
+        transfer(account.id(), "2026-11-25", Type.TRANSFER_IN, "100");
         ledger.add(owner, account.id(),
                 new Entry(0, "2026-11-25", Type.BUY, isin, "1", "100", "", "RUB", "0"), null);
         int removed = app.getBean(JdbcClient.class).sql("""
@@ -291,11 +320,10 @@ class CapitalAllocationTest {
                 )
                 """).param(account.id()).update();
         assertThat(removed).isOne();
-        when(moex.latest(eq(isin), eq(seven), any())).thenReturn(quote(isin, seven, "RUB", 100));
+        stubClose(isin, seven, seven, "RUB", 100);
 
         var report = live.at(owner, List.of(account), seven);
-        assertThat(report.valued()).isEqualByComparingTo("100");
-        assertThat(report.covered()).isEqualByComparingTo("100");
+        assertTotals(report, "100", "100");
         assertThat(report.unpriced()).isZero();
         assertBreakdown(report.ownership(), Map.of("unknown", "100"));
         assertBreakdown(report.lookThrough(), Map.of("unknown", "100"));
@@ -306,13 +334,10 @@ class CapitalAllocationTest {
         var fxAccount = addAccount("FX portfolio");
         var fxAccounts = List.of(fxAccount);
         String foreign = "XX0000000041";
-        var foreignTrade = LocalDate.parse("2026-11-25");
-        ledger.add(owner, fxAccount.id(),
-                new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN, "", "", "", "1", "RUB", "0"), null);
-        ledger.add(owner, fxAccount.id(),
-                new Entry(0, foreignTrade.toString(), Type.BUY, foreign, "1", "1", "", "RUB", "0", "equity"), null);
+        transfer(fxAccount.id(), tradeDate.toString(), Type.TRANSFER_IN, "1");
+        trade(fxAccount.id(), tradeDate.toString(), Type.BUY, foreign, "1", "1", "equity");
         when(moex.latest(eq(foreign), any(LocalDate.class), any())).thenReturn(
-                quote(foreign, foreignTrade, "USD", 1));
+                quote(foreign, tradeDate, "USD", 1));
         var missingFx = live.at(owner, fxAccounts, LocalDate.parse("2026-11-26"));
         assertThat(missingFx.unpriced()).isOne();
         assertThat(missingFx.holdings().getFirst().value()).isEqualByComparingTo("1");
@@ -325,19 +350,17 @@ class CapitalAllocationTest {
         // No report preceded the ticker reassignment.
         String replacement = "XX0000000025";
         when(moex.stableInstrumentId("REUSED", seven)).thenReturn(replacement);
-        when(moex.latest(eq(replacement), eq(seven), any())).thenReturn(quote(replacement, seven, "RUB", 4000));
-        ledger.add(owner, fxAccount.id(), new Entry(0, foreignTrade.toString(), Type.BUY,
-                "REUSED", "1", "1", "", "RUB", "0", "fund"), null);
-        ledger.add(owner, fxAccount.id(), new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN,
-                "", "", "", "1", "RUB", "0"), null);
-        when(moex.latest(eq(foreign), eq(seven), any())).thenReturn(quote(foreign, seven, "USD", 1));
+        stubClose(replacement, seven, seven, "RUB", 4000);
+        trade(fxAccount.id(), tradeDate.toString(), Type.BUY, "REUSED", "1", "1", "fund");
+        transfer(fxAccount.id(), tradeDate.toString(), Type.TRANSFER_IN, "1");
+        stubClose(foreign, seven, seven, "USD", 1);
         var historical = live.at(owner, fxAccounts, seven);
         assertThat(historical.covered()).isEqualByComparingTo("95");
         assertThat(historical.unpriced()).isOne();
         var oldHolding = holding(historical, "REUSED");
         assertThat(oldHolding.value()).isNull();
         assertThat(oldHolding.mapping()).isNull();
-        verify(moex).stableInstrumentId("REUSED", foreignTrade);
+        verify(moex).stableInstrumentId("REUSED", tradeDate);
         verify(moex, never()).stableInstrumentId("REUSED", seven);
         verify(moex, never()).latest(eq(replacement), eq(seven), any());
 
@@ -364,10 +387,21 @@ class CapitalAllocationTest {
                 .andExpect(status().is3xxRedirection());
         var closed = live.at(owner, List.of(closedAccount), sellDate);
         assertThat(closed.holdings()).isEmpty();
-        assertThat(closed.valued()).isEqualByComparingTo("0");
-        assertThat(closed.covered()).isEqualByComparingTo("0");
+        assertTotals(closed, "0", "0");
         assertThat(closed.unpriced()).isZero();
         verify(moex, never()).latest(eq(isin), eq(sellDate), any());
+    }
+
+    private StockRefreshes.Saved refresh(long account, Clock clock) {
+        return refreshes.refresh(account, ledger.read(owner, account), clock);
+    }
+
+    private void transfer(long account, String date, Type type, String amount) {
+        ledger.add(owner, account, new Entry(0, date, type, "", "", "", amount, "RUB", "0"), null);
+    }
+
+    private void trade(long account, String date, Type type, String symbol, String units, String price, String assetType) {
+        ledger.add(owner, account, new Entry(0, date, type, symbol, units, price, "", "RUB", "0", assetType), null);
     }
 
     private FireStore.Account addAccount(String name) {
@@ -392,8 +426,17 @@ class CapitalAllocationTest {
         return matches.getFirst();
     }
 
+    private void stubClose(String id, LocalDate asOf, LocalDate close, String currency, int price) {
+        doReturn(quote(id, close, currency, price)).when(moex).latest(eq(id), eq(asOf), any());
+    }
+
     private static MarketValuations.Quote quote(String isin, LocalDate date, String currency, int price) {
         return new MarketValuations.Quote(isin, date, "TEST", currency, BigDecimal.valueOf(price), null, null);
+    }
+
+    private static void assertTotals(CapitalAllocation.Report report, String valued, String covered) {
+        assertThat(report.valued()).isEqualByComparingTo(valued);
+        assertThat(report.covered()).isEqualByComparingTo(covered);
     }
 
     private static void assertBreakdown(Map<String, BigDecimal> actual, Map<String, String> expected) {
