@@ -347,6 +347,21 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     }
     await assertScenarioAmounts(220, 10);
 
+    const submitScenario = form.locator('button[type=submit]');
+    const results = form.locator('[data-results]');
+    for (const [name, value] of Object.entries({
+        target: '2028-03', contribution: '10', nominal: '0', inflation: '0',
+    })) {
+        const assumption = form.locator(`[name=${name}]`);
+        await assumption.fill('');
+        await submitScenario.click();
+        assert.equal(await results.isVisible(), false, `projection with blank ${name}`);
+
+        await assumption.fill(value);
+        await submitScenario.click();
+        assert.equal(await results.isVisible(), true, `projection after restoring ${name}`);
+    }
+
     await form.locator('[name=nominal]').fill('21');
     await form.locator('[name=inflation]').fill('10');
     await form.locator('button[type=submit]').click();
