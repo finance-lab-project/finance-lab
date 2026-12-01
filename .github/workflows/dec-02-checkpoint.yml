@@ -61,16 +61,47 @@ jobs:
           runner = Path(os.environ["RUNNER_TEMP"])
           previous = runner / "finance-lab-0.4.0.jar"
           candidate, = (runner / "receipt").glob("*.jar")
-          with TemporaryDirectory() as directory:
+
+          def submit(session, path, selector, values):
+              form = harness.page(session, path).select_one(selector)
+              hidden = {field["name"]: field.get("value", "") for field in form.select("input[type=hidden][name]")}
+              response = session.post(harness.ROOT + form["action"], data=hidden | values, timeout=10)
+              response.raise_for_status()
+
+          def seed(session):
+              submit(session, "/investments/2027-02", "#add-investment-account", {"name": "Synthetic checkpoint"})
+              for month in ("2027-02", "2027-03"):
+                  submit(session, f"/investments/{month}", "form.investment-account",
+                         {"closingValue": "1200000", "creditedIncome": "10000"})
+              for goal, amount in (("capital", "6000000"), ("income", "100000")):
+                  submit(session, "/fire", f"#{goal}-goal-form", {"amount": amount})
+              account = harness.page(session, "/fire").select_one("input[name=accountIds]")["value"]
+              submit(session, "/fire", "#fire-accounts-form", {"accountIds": account})
+
+          def observations(session):
+              investments = harness.page(session, "/investments/2027-03")
+              fire = harness.page(session, "/fire")
+              keys = ("capital-target", "income-target", "capital-percentage", "income-percentage")
+              targets = [fire.select_one(f"#{key}").get_text(strip=True) for key in keys]
+              return harness.budget(session), harness.amount(investments, "#budget-contributions"), targets
+
+          def rehearse(directory, populated):
               work = Path(directory)
               source, backup, upgraded, restored = (work / name for name in
                   ("seed.sqlite", "backup.sqlite", "upgraded.sqlite", "restored.sqlite"))
               with harness.pilot(previous, "demo", source) as session:
+                  if populated:
+                      seed(session)
                   baseline = harness.budget(session)
                   assert baseline["march_income"] == 50000 and baseline["march_contributions"] == 10000
                   assert baseline["december_food_plan"] == 22000 and baseline["december_food_spending"] == 24000
                   assert all(baseline[k] > 0 for k in ("annual_income", "annual_spending", "annual_contributions"))
-                  harness.check_upgrade(session, baseline)
+                  if populated:
+                      expected = observations(session)
+                      assert expected[1] == 10000 and expected[2][-2:] == ["20%", "10%"], expected
+                      print("Populated baseline:", expected, flush=True)
+                  else:
+                      harness.check_upgrade(session, baseline)
               harness.snapshot(source, backup)
               original, backup_digest = harness.digest(source), harness.digest(backup)
               harness.snapshot(backup, upgraded)
@@ -82,10 +113,18 @@ jobs:
                   if phase == "restore-baseline":
                       harness.snapshot(backup, restored)
                   with harness.pilot(binary, "fixture", database) as session:
-                      harness.check_upgrade(session, baseline)
+                      if populated:
+                          actual = observations(session)
+                          assert actual == expected, (phase, actual, expected)
+                      else:
+                          harness.check_upgrade(session, baseline)
                   print(f"PASS {phase} {time.monotonic() - started:.2f} seconds", flush=True)
               assert harness.digest(source) == original and harness.digest(backup) == backup_digest
               print("PASS source and backup checksums preserved", flush=True)
+          for populated in (False, True):
+              with TemporaryDirectory() as directory:
+                  print("Populated FIRE goals" if populated else "Unset FIRE goals", flush=True)
+                  rehearse(directory, populated)
           PY
       - name: Preserve the tested checkpoint and receipts
         uses: actions/upload-artifact@v4
