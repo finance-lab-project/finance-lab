@@ -6,6 +6,8 @@ import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -77,10 +79,11 @@ class ExposureMappingsTest {
         assertThat(mappings.at("first", first)).containsExactlyEntriesOf(Map.of(fund, initial));
     }
 
-    @Test
-    void conflictingTickerIdentityStaysUnresolvedForExactlyOneOwnerAndDate() {
-        var ticker = new ExposureMappings.DatedTicker("DEMOF", first);
-        var later = new ExposureMappings.DatedTicker("DEMOF", first.plusDays(1));
+    @ParameterizedTest
+    @ValueSource(strings = {"DEMOF", "XX0000000033"})
+    void conflictingTickerIdentityStaysUnresolvedForExactlyOneOwnerAndDate(String symbol) {
+        var ticker = new ExposureMappings.DatedTicker(symbol, first);
+        var later = new ExposureMappings.DatedTicker(symbol, first.plusDays(1));
         String other = "XX0000000025";
         assertThat(mappings.recordAlias("first", ticker, fund)).isEqualTo(fund);
         assertThat(mappings.recordAlias("first", ticker, fund)).isEqualTo(fund);
@@ -88,10 +91,12 @@ class ExposureMappingsTest {
         assertThat(mappings.aliases("first")).containsEntry(ticker, fund);
         mappings.recordAlias("first", later, other);
         assertThat(mappings.aliases("second")).isEmpty();
-        assertThat(mappings.recordAlias("first", ticker, other)).isEqualTo("DEMOF");
+        assertThat(mappings.recordAlias("first", ticker, other)).isEqualTo(ExposureMappings.UNRESOLVED);
         var reopened = new ExposureMappings(JdbcClient.create(database()));
-        assertThat(reopened.aliases("first")).containsExactlyInAnyOrderEntriesOf(Map.of(ticker, "DEMOF", later, other));
-        assertThat(reopened.recordAlias("first", ticker, fund)).isEqualTo("DEMOF");
+        assertThat(reopened.aliases("first")).containsExactlyInAnyOrderEntriesOf(Map.of(ticker, ExposureMappings.UNRESOLVED, later, other));
+        assertThat(reopened.recordAlias("first", ticker, fund)).isEqualTo(ExposureMappings.UNRESOLVED);
         assertThat(reopened.recordAlias("second", ticker, fund)).isEqualTo(fund);
+        assertThat(reopened.markAmbiguous("first", later)).isEqualTo(ExposureMappings.UNRESOLVED);
+        assertThat(reopened.recordAlias("first", later, other)).isEqualTo(ExposureMappings.UNRESOLVED);
     }
 }
