@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import owner_notifications
 from board_status import deliver, previous_blocker, transition
 from subscription import OwnerAction, Waiting, agent, authenticated_cli, preflight
 
@@ -627,7 +628,11 @@ def main():
         except BlockingIOError:
             return
         save(ROOT / "heartbeat.json", {"at": dt.datetime.now(dt.timezone.utc).isoformat()})
-        tick()
+        try:
+            tick()
+        finally:
+            if sys.platform == "darwin":
+                owner_notifications.dispatch(ROOT, REPO, save)
 
 
 if __name__ == "__main__":
