@@ -227,7 +227,8 @@ test('monthly snapshots and dated payouts coexist without carrying account value
     assert.ok(await monthlyMovements.getByText('Для расчёта остатка денег нужен начальный остаток.', {
         exact: false,
     }).isVisible());
-    assert.equal(await monthlyMovements.locator('dd').count(), 6);
+    assert.equal(await monthlyMovements.locator('dd').count(), 9);
+    assert.equal(await amount('[data-booked-rub] [data-net-transfers]'), '23₽');
     assert.equal(await monthlyMovements.locator('dd:not([data-net-cash], [data-payouts], [data-net-transfers])').count(), 0);
 
     await page.goto('/investments/2026-10');
