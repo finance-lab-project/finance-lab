@@ -394,7 +394,8 @@ def advance(issue, state, persist, report):
             open_pr(number, branch)
             return
         git(checkout, "checkout", "-q", "-B", branch, "origin/" + (branch if pr else BASE))
-        if sha and git(checkout, "rev-parse", "HEAD") != sha:
+        checkout_sha = git(checkout, "rev-parse", "HEAD")
+        if sha and checkout_sha != sha:
             return
         snapshot(checkout, work)
         spec = f"Issue #{number}: {issue['title']}\n{issue['body']}\n"
@@ -438,7 +439,7 @@ def advance(issue, state, persist, report):
                        "to the delivery system.\n" + spec + "\nFeedback:\n" + feedback,
                        ["decision", "summary"], True,
                        measurement=(ROOT / "runs.sqlite", number, "implementation",
-                                    state.get("spec", "") + ":" + (sha or "initial"), bool(feedback or specialist)),
+                                    state.get("spec", "") + ":" + checkout_sha, bool(feedback or specialist)),
                        on_ready=lambda: report(
                            "working", "The product worker is implementing the issue.",
                            "The worker implements and tests the acceptance examples."))
