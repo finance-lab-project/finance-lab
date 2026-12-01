@@ -254,6 +254,7 @@ def check_main(issue, state, persist, report, pr):
 
 
 def reconcile_completion(receipt):
+    """Return the issue number when its intake snapshot can no longer be used."""
     pending = json.loads(receipt.read_text())
     number = pending["number"]
     path = ROOT / f"{number}.json"
@@ -263,7 +264,7 @@ def reconcile_completion(receipt):
     if (digest != pending["spec"] or state.get("spec") != digest
             or live["state_reason"] == "not_planned"):
         receipt.unlink()
-        return
+        return number
     if live["state"] != "closed":
         return
     if "pull" in pending:
@@ -272,15 +273,16 @@ def reconcile_completion(receipt):
                 or pr["base"]["ref"] != BASE or pr["head"]["ref"] != f"sprint/issue-{number}"
                 or pr["state"] == "closed" and not pr["merged"]):
             receipt.unlink()
-            return
+            return number
         if not pr["merged"]:
-            return
+            return number
     def persist():
         save(path, state)
     transition(state, "done", pending["evidence"], "Completed on main.", persist, state.get("pr_url"), number)
     deliver(state, persist, gh, REPO, OWNER, number)
     if set(state["progress"]["delivered"]) == {"board", "comment"}:
         receipt.unlink()
+    return number
 
 
 def update_branch(pr):
@@ -543,8 +545,8 @@ def tick():
         return
     if api("user")["login"] != OWNER:
         raise OwnerAction("The Mac GitHub identity must be " + OWNER)
-    for receipt in receipts:
-        reconcile_completion(receipt)
+    reconciled = {reconcile_completion(receipt) for receipt in receipts}
+    items = [issue for issue in items if issue["number"] not in reconciled]
     active = ROOT / "active.json"
     current = json.loads(active.read_text()) if active.exists() else None
     items.sort(key=lambda i: i["number"] != current)

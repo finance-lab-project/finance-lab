@@ -108,9 +108,10 @@ class OwnerNotificationTests(unittest.TestCase):
         live = dict(self.issue, state="closed", state_reason="completed")
         merged = dict(pr, state="closed", merged=True, base={"ref": "main"},
                       head=dict(pr["head"], ref="sprint/issue-700"))
-        with patch.object(worker, "ROOT", self.root), patch.object(worker, "scheduled_issues", return_value=[]), \
+        with patch.object(worker, "ROOT", self.root), patch.object(worker, "scheduled_issues", side_effect=[[self.issue], []]), \
                 patch.object(worker, "api", side_effect=[{"login": worker.OWNER}, live, merged]), \
                 patch.object(board_status, "publish_board"), patch.object(board_status, "publish_comment"):
+            # GitHub closed the issue between the open intake read and receipt reconciliation.
             worker.tick()
             self.poll()
             worker.tick()
