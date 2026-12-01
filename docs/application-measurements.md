@@ -61,4 +61,13 @@ The hosted synthetic run above identified Year Summary as the slowest screen by 
 
 Under the same synthetic March 2027 report input, the figures-query count goes from 24 to 1 per request. This count follows from the query call sites. The new query fetches the union of both month ranges for the active owner and maps each stored month once. The browser regression checks annual income and contributions, rolling values and recorded-month counts, using an overlapping report year and a future report year with no annual figures.
 
-Candidate HTTP timings are pending hosted Maven. Run the synthetic workload above on the pre-change revision and the candidate on the same runner with the same JDK and seed data. Record both Year Summary p50/p95 values and request errors before drawing a latency conclusion. Report any release-window waiting separately from implementation time. The synthetic HTTP sample measures neither.
+The December 1 hosted runs used Temurin 25, Ubuntu 26.04 image `20261122.9.1`, the same seed and the same 20-journey workload. Each run completed all 140 requests. These were separate hosted machines. Release-window waiting and implementation time fall outside both HTTP measurement windows.
+
+| Year Summary run | Requests | Errors | p50 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [Parent `7ad4180`](https://github.com/finance-lab-project/finance-lab/actions/runs/46614558408/job/142528151849) | 20 | 0 | 18.903 | 26.963 |
+| [Candidate `07d4d25`](https://github.com/finance-lab-project/finance-lab/actions/runs/46628069388/job/142574969817) | 20 | 0 | 26.709 | 32.356 |
+
+An isolated SQL check used one in-memory SQLite 3.54.0 connection on arm64 macOS with the repository schema, demo fixture and March 2027 reporting date. The queries from the two revisions returned identical figures for all 24 requested month slots for `owner-a`. SQLite statement tracing counted 24 queries before and one after. After 100 warm-ups per version, 2,000 paired runs alternated which version ran first. Median time for these lookups and mapping their results fell from 23.666 to 4.291 microseconds (p95 from 25.833 to 4.584). This check excludes JDBC, rendering and HTTP.
+
+The change reduced database work. End-to-end median and p95 both rose in the hosted comparison. Repeat paired HTTP samples on one runner before claiming a page latency improvement. If that result persists, profile the remaining per-month plan and category reads.
