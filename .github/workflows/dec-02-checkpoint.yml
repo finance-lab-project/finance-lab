@@ -24,7 +24,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
-          mvn --batch-mode --no-transfer-progress "-Dbudget.measurement.release=$SOURCE_REVISION" verify
+          cat > "$RUNNER_TEMP/central.xml" <<'XML'
+          <settings><mirrors><mirror><id>central-repo1</id><mirrorOf>central</mirrorOf><url>https://repo1.maven.org/maven2</url></mirror></mirrors></settings>
+          XML
+          mvn --settings "$RUNNER_TEMP/central.xml" --batch-mode --no-transfer-progress "-Dbudget.measurement.release=$SOURCE_REVISION" verify
           mkdir -p "$RUNNER_TEMP/receipt"
           jar="finance-lab-checkpoint-${SOURCE_REVISION:0:12}.jar"
           cp target/finance-lab-0.1.0.jar "$RUNNER_TEMP/receipt/$jar"
