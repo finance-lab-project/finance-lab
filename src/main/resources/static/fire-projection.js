@@ -1,4 +1,4 @@
-const FireDecimal = (typeof module === 'undefined' ? globalThis.Decimal
+const BaseDecimal = (typeof module === 'undefined' ? globalThis.Decimal
         : require('./vendor/decimal-light-2.5.1.min.js')).clone({ precision: 80 });
 
 function monthIndex(month) {
@@ -9,8 +9,9 @@ function monthIndex(month) {
 // For n end-of-period payments, return factor^n and 1 + factor + ... + factor^(n-1).
 // Doubling the period also works at zero growth and avoids subtracting nearly equal powers.
 function annuityTerms(factor, periods) {
-    const one = new FireDecimal(1);
-    if (periods === 0 || factor.eq(one)) return { growth: one, payments: new FireDecimal(periods) };
+    const Decimal = factor.constructor;
+    const one = new Decimal(1);
+    if (periods === 0 || factor.eq(one)) return { growth: one, payments: new Decimal(periods) };
     const half = annuityTerms(factor, Math.floor(periods / 2));
     const growth = half.growth.times(half.growth);
     const payments = half.payments.times(one.plus(half.growth));
@@ -32,6 +33,13 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const validAmount = v => (typeof v === 'number' || (typeof v === 'string'
             && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v))) && Number.isFinite(Number(v));
     if (!(months > 0) || ![capital, goal, contribution, nominal, inflation].every(validAmount)) return null;
+    // Keep the significant digits supplied on the form, plus guard digits for compounding
+    // and comparison across the supported calendar. Each scenario has its own context.
+    const significantDigits = Math.max(...[capital, goal, contribution, nominal, inflation]
+            .map(value => new BaseDecimal(value).precision()));
+    const precision = Math.max(80, significantDigits + 32);
+    const FireDecimal = BaseDecimal.clone({ precision });
+    const arithmeticTolerance = new FireDecimal('1e-' + (precision - 10));
     const principal = new FireDecimal(capital);
     const targetCapital = new FireDecimal(goal);
     const flow = new FireDecimal(contribution);
@@ -40,17 +48,23 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const inflationBase = new FireDecimal(100).plus(inflation);
     const nominalBase = new FireDecimal(100).plus(nominal);
     const annualFactor = nominalBase.div(inflationBase);
-    const monthlyFactor = annualFactor.pow(new FireDecimal(1).div(12));
+    // Start with a fixed-precision twelfth root, then refine it in the scenario context.
+    // Integer powers in Newton's iteration do not depend on a fixed logarithm constant.
+    const seed = new BaseDecimal(annualFactor.toString()).pow(new BaseDecimal(1).div(12));
+    let monthlyFactor = new FireDecimal(seed.toString());
+    for (let digits = 64; digits < precision * 2; digits *= 2) {
+        monthlyFactor = monthlyFactor.times(11).plus(annualFactor.div(monthlyFactor.pow(11))).div(12);
+    }
     const year = annuityTerms(monthlyFactor, 12);
     // (factor^12 - 1) / (1 + factor + ... + factor^11) retains very small monthly rates.
     const rate = new FireDecimal(nominal).minus(inflation).div(inflationBase).div(year.payments);
 
-    // Fractional powers and non-terminating division round at 80 significant digits.
+    // Non-terminating division rounds at the working precision.
     // Remove only residuals at that arithmetic precision, before dividing by the annuity.
     function gap(a, b) {
         const difference = a.minus(b);
         const scale = a.abs().plus(b.abs());
-        return difference.abs().lte(scale.times('1e-70')) ? new FireDecimal(0) : difference;
+        return difference.abs().lte(scale.times(arithmeticTolerance)) ? new FireDecimal(0) : difference;
     }
 
     function terms(n) {

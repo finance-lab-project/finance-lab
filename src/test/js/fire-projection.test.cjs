@@ -123,3 +123,18 @@ test('an April balance just below the goal with a contribution first reaches it 
 test('an out-of-range decimal exponent is invalid', () => {
     assert.equal(projectFire({ ...input, nominal: '1e-9999999999999999' }), null);
 });
+
+test('monthly contributions distinguish exact and adjacent multi-month goal dates', () => {
+    const start = '2027-03';
+    const exact = '12874.6337890625'; // Exactly 50% growth per month.
+    for (const digits of [63, 110]) {
+        const below = '12874.6337890624' + '9'.repeat(digits);
+        const above = exact + '0'.repeat(digits - 1) + '1';
+        for (const [target, goal, next] of [['2027-05', 250, '2027-06'], ['2027-06', 385, '2027-07']]) {
+            const scenario = { ...input, start, target, goal };
+            assert.equal(projectFire({ ...scenario, nominal: exact }).reached, target);
+            assert.equal(projectFire({ ...scenario, nominal: below }).reached, next);
+            assert.equal(projectFire({ ...scenario, nominal: above }).reached, target);
+        }
+    }
+});
