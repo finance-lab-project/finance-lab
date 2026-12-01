@@ -27,6 +27,8 @@ class MarketValuations {
                     new BigDecimal("120"), null, null),
             new Quote("DRAWDEMO", LocalDate.of(2026, 11, 27), "DEMO-S", "RUB",
                     new BigDecimal("108"), null, null),
+            new Quote("DRAWDEMO", LocalDate.of(2027, 1, 28), "DEMO-S", "RUB",
+                    new BigDecimal("110"), null, null),
             new Quote("FXSWITCH", LocalDate.of(2026, 11, 26), "DEMO-S", "RUB",
                     new BigDecimal("100"), null, null),
             new Quote("FXSWITCH", LocalDate.of(2026, 11, 27), "DEMO-S", "USD",

@@ -208,6 +208,11 @@ class InvestmentOverview {
 
         void observe(LocalDate day, BigDecimal value, BigDecimal flow) {
             invested = invested.add(flow);
+            // A flow-only close preserves the return index even when the balance crosses zero.
+            if (firstObservation != null && value != null && value.subtract(flow).compareTo(previous) == 0) {
+                previous = value;
+                return;
+            }
             if (value == null || value.signum() < 0) {
                 incomplete = true;
                 previous = value;
@@ -221,11 +226,11 @@ class InvestmentOverview {
                     firstObservation = peakDate = day;
                     index = peak = BigDecimal.ONE;
                 }
-            } else if (previous.signum() > 0 || flow.signum() > 0) {
+            } else if (previous.signum() != 0 || flow.signum() > 0) {
                 // Same-day external flows are applied at the close, except when funding an empty portfolio.
                 var base = previous.signum() > 0 ? previous : flow;
                 var beforeFlow = previous.signum() > 0 ? value.subtract(flow) : value;
-                if (beforeFlow.signum() < 0) {
+                if (previous.signum() < 0 || beforeFlow.signum() < 0) {
                     incomplete = true;
                     firstObservation = peakDate = value.signum() > 0 ? day : null;
                     index = peak = BigDecimal.ONE;

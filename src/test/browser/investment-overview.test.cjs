@@ -265,6 +265,60 @@ test('current drawdown and lifetime profit distinguish market loss from external
     }
 });
 
+test('external flows across zero preserve the original drawdown window', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+    const rub = page.locator('#ledger-overview [data-currency="RUB"]');
+
+    async function assertPerformance(netInvested) {
+        await page.goto(ledgerUrl);
+        assert.equal(await rub.locator('[data-net-invested]').innerText(), netInvested);
+        assert.equal(await rub.locator('[data-investment-result]').innerText(), '0 RUB');
+        assert.equal(await rub.locator('[data-drawdown]').innerText(), '0%');
+        assert.equal(await rub.locator('[data-first-observation]').getAttribute('datetime'), '2026-11-24');
+        assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-24');
+        assert.equal(await rub.locator('[data-performance-incomplete]').count(), 0);
+    }
+
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-24', amount: '100' });
+    await addTransaction(page, 'TRANSFER_OUT', { date: '2026-11-25', amount: '150' });
+    await assertPerformance('-50');
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-26', amount: '100' });
+    await assertPerformance('50');
+});
+
+test('a stale quote breaks the overview drawdown window until a fresh quote arrives', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    await switchLanguage(page, 'en');
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-24', amount: '100' });
+    await addTransaction(page, 'BUY', {
+        date: '2026-11-26', instrument: 'DRAWDEMO', units: '1', unitPrice: '100',
+    });
+    const rub = page.locator('#ledger-overview [data-currency="RUB"]');
+
+    await page.goto('/investments/2026-11');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
+    assert.equal(await rub.locator('[data-performance-incomplete]').count(), 0);
+
+    await page.goto('/investments/2026-12');
+    assert.equal(await rub.locator('[data-drawdown]').innerText(), 'No reliable peak');
+    assert.equal(await rub.locator('[data-peak-date]').count(), 0);
+    await rub.locator('[data-performance-incomplete]').waitFor();
+
+    await page.goto('/investments/2027-01');
+    assert.equal(await rub.locator('[data-drawdown]').innerText(), '0%');
+    assert.equal(await rub.locator('[data-first-observation]').getAttribute('datetime'), '2027-01-28');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2027-01-28');
+    await rub.locator('[data-performance-incomplete]').waitFor();
+});
+
 test('an unquoted position closed in another currency leaves both profits unavailable', async t => {
     const page = await demoPage(t);
     await signInNewOwner(page);
