@@ -19,7 +19,7 @@ const baseline = {
 };
 const minimumMedian = { ...baseline.median, performance: 0.95 };
 const requiredPublic = ['/login', '/privacy'];
-const optionalPublic = ['/', '/demo'];
+const optionalPublic = ['/', '/demo', '/guide', '/project'];
 const authenticatedRoutes = ['/months/2027-03', '/years/2027', '/investments/2027-03', '/fire'];
 
 function assertPublicCrawlAllowed(policy, routes) {
