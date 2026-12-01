@@ -250,6 +250,36 @@ class CapitalAllocationTest {
             verify(moex).stableInstrumentId("REUSED", foreignTrade);
             verify(moex, never()).stableInstrumentId("REUSED", seven);
             verify(moex, never()).latest(replacement, seven);
+
+            // Resolve at save time. The first report runs with no ticker identity available from the provider.
+            app.getBean(InvestmentStore.class).addAccount(owner, "Closed position");
+            var closedAccount = store.accounts(owner).stream().filter(a -> a.name().equals("Closed position"))
+                    .findFirst().orElseThrow();
+            var liveMarkets = new MarketValuations(false, new MockEnvironment(), moex);
+            var rates = app.getBean(ExchangeRates.class);
+            var liveLedger = MockMvcBuilders.standaloneSetup(new InvestmentLedgerController(ledger,
+                    app.getBean(InstrumentCatalogue.class), liveMarkets, rates, app.getBean(CurrencyBalances.class),
+                    refreshes, app.getBean(InvestmentOverview.class))).build();
+            var buyDate = LocalDate.parse("2026-11-26");
+            var sellDate = buyDate.plusDays(1);
+            when(moex.stableInstrumentId("CLOSED", buyDate)).thenReturn(isin);
+            when(moex.latest(isin, sellDate)).thenReturn(new MarketValuations.Quote(
+                    isin, sellDate, "TEST", "RUB", new BigDecimal("40"), null, null));
+            String ledgerRoute = "/investments/2026-11/accounts/" + closedAccount.id() + "/ledger";
+            liveLedger.perform(post(ledgerRoute).principal(() -> owner)
+                    .param("date", buyDate.toString()).param("type", "BUY").param("instrument", "CLOSED")
+                    .param("units", "1").param("unitPrice", "40").param("currency", "RUB"))
+                    .andExpect(status().is3xxRedirection());
+            when(moex.stableInstrumentId("CLOSED", buyDate)).thenReturn(null);
+            liveLedger.perform(post(ledgerRoute).principal(() -> owner)
+                    .param("date", sellDate.toString()).param("type", "SELL").param("instrument", isin)
+                    .param("units", "1").param("unitPrice", "40").param("currency", "RUB"))
+                    .andExpect(status().is3xxRedirection());
+            var closed = live.at(owner, List.of(closedAccount), sellDate);
+            assertThat(closed.holdings()).isEmpty();
+            assertThat(closed.valued()).isEqualByComparingTo("0");
+            assertThat(closed.covered()).isEqualByComparingTo("0");
+            assertThat(closed.unpriced()).isZero();
         }
     }
 

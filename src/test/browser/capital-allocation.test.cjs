@@ -41,6 +41,8 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     }
 
     const isin = 'XX0000000033';
+    await add('BUY', { date: '2026-11-23', instrument: 'DEMOF', units: '1', unitPrice: '40' }, 'fund');
+    await add('SELL', { date: '2026-11-24', instrument: isin, units: '1', unitPrice: '40' }, 'fund');
     await add('TRANSFER_IN', { amount: '100' });
     await add('BUY', { instrument: isin, units: '0.5', unitPrice: '40' }, 'fund');
     await add('BUY', { instrument: 'DEMOF', units: '0.5', unitPrice: '40' }, 'fund');
@@ -75,6 +77,9 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         assert.deepEqual(rows, expected);
     }
 
+    await show('2026-11-24');
+    await totals(0, 0);
+    assert.equal(await report.getByRole('heading', { level: 3 }).count(), 0);
     await show('2026-11-25');
     await totals(60, 60);
     assert.match(await fund.locator('p').first().innerText(), /Нет цены на дату оценки/);

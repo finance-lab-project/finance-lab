@@ -128,7 +128,11 @@ class InvestmentLedgerController {
             response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
             return view(owner, month, accountId, model);
         }
-        boolean saved = entryId == null ? ledger.add(owner, accountId, entry, rate) : ledger.update(owner, accountId, entry, rate);
+        String ticker = MoexQuotes.holdingKey(entry.instrument());
+        String identity = entry.type().trade() && !MoexQuotes.isIsin(ticker)
+                ? valuations.stableInstrumentId(ticker, LocalDate.parse(entry.date())) : null;
+        boolean saved = entryId == null ? ledger.add(owner, accountId, entry, rate, identity)
+                : ledger.update(owner, accountId, entry, rate, identity);
         if (!saved) throw notFound();
         return "redirect:" + path;
     }

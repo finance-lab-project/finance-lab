@@ -129,9 +129,9 @@ class MoexQuotes {
             String path = "history/engines/stock/markets/" + market + "/boards/" + board
                     + "/securities/" + ticker + ".json?iss.only=history,history.cursor";
             if (from != null) {
-                return closes(path + "&from=" + from + "&till=" + date, listing, instrument, market, date, false);
+                return closes(path + "&from=" + from + "&till=" + date, listing, identifier, market, date, false);
             }
-            var latest = closes(path + "&from=" + recentFrom + "&till=" + date, listing, instrument, market, date, true);
+            var latest = closes(path + "&from=" + recentFrom + "&till=" + date, listing, identifier, market, date, true);
             if (!latest.isEmpty()) return latest;
 
             LocalDate olderTill = recentFrom.minusDays(1);
@@ -139,7 +139,7 @@ class MoexQuotes {
             LocalDate olderFrom = firstSession.isEmpty() ? LocalDate.of(1970, 1, 1) : LocalDate.parse(firstSession);
             return olderFrom.isAfter(olderTill) ? new TreeMap<>()
                     : closes(path + "&from=" + olderFrom + "&till=" + olderTill,
-                            listing, instrument, market, olderTill, true);
+                            listing, identifier, market, olderTill, true);
         }
         return new TreeMap<>();
     }
@@ -147,10 +147,14 @@ class MoexQuotes {
     private NavigableMap<LocalDate, MarketValuations.Quote> closes(String path, Map<String, JsonNode> listing,
             String instrument, String market, LocalDate till, boolean latestOnly) throws IOException, InterruptedException {
         var quotes = new TreeMap<LocalDate, MarketValuations.Quote>();
+        boolean requireIsin = isIsin(instrument);
         long start = 0;
         while (true) {
             var page = fetch(path + "&start=" + start);
             for (var trade : rows(page, "history")) {
+                String quotedIsin = field(trade, "ISIN");
+                // A ticker-scoped history row must independently identify the requested security.
+                if (requireIsin && !instrument.equals(quotedIsin)) continue;
                 BigDecimal price = decimal(trade, "CLOSE");
                 if (price == null) continue;
                 LocalDate tradeDate = LocalDate.parse(field(trade, "TRADEDATE"));
@@ -164,7 +168,8 @@ class MoexQuotes {
                 // The valuation uses one currency for nominal and accrued interest.
                 if (bond && (nominal == null || !currency.equals(currency(field(trade, "FACEUNIT"))))) continue;
                 if (latestOnly) quotes.clear();
-                quotes.put(tradeDate, new MarketValuations.Quote(instrument, tradeDate, field(listing, "boardid"), currency, price, nominal,
+                quotes.put(tradeDate, new MarketValuations.Quote(requireIsin ? quotedIsin : instrument,
+                        tradeDate, field(listing, "boardid"), currency, price, nominal,
                         bond ? decimal(trade, "ACCRUEDINT") : null));
             }
             var cursor = rows(page, "history.cursor");

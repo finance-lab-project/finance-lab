@@ -117,8 +117,11 @@ class InvestmentLedger {
 
     private final JdbcClient jdbc;
 
-    InvestmentLedger(JdbcClient jdbc) {
+    private final ExposureMappings mappings;
+
+    InvestmentLedger(JdbcClient jdbc, ExposureMappings mappings) {
         this.jdbc = jdbc;
+        this.mappings = mappings;
     }
 
     Optional<String> accountName(String owner, long accountId) {
@@ -229,6 +232,11 @@ class InvestmentLedger {
 
     @Transactional
     boolean add(String owner, long accountId, Entry entry, ExchangeRates.Rate rate) {
+        return add(owner, accountId, entry, rate, null);
+    }
+
+    @Transactional
+    boolean add(String owner, long accountId, Entry entry, ExchangeRates.Rate rate, String identity) {
         var id = bind(jdbc.sql("""
                 INSERT INTO investment_transaction
                     (operation_date, type, instrument, units, unit_price, amount, currency, fee, account_id)
@@ -239,12 +247,13 @@ class InvestmentLedger {
         id.ifPresent(transaction -> {
             saveRate(transaction, rate);
             saveInstrumentType(transaction, entry.instrumentType());
+            saveIdentity(owner, entry, identity);
         });
         return id.isPresent();
     }
 
     @Transactional
-    boolean update(String owner, long accountId, Entry entry, ExchangeRates.Rate rate) {
+    boolean update(String owner, long accountId, Entry entry, ExchangeRates.Rate rate, String identity) {
         boolean updated = bind(jdbc.sql("""
                 UPDATE investment_transaction
                 SET operation_date = :date, type = :type, instrument = :instrument, units = :units,
@@ -255,8 +264,17 @@ class InvestmentLedger {
         if (updated) {
             saveRate(entry.id(), rate);
             saveInstrumentType(entry.id(), entry.instrumentType());
+            saveIdentity(owner, entry, identity);
         }
         return updated;
+    }
+
+    private void saveIdentity(String owner, Entry entry, String identity) {
+        if (identity == null) return;
+        String ticker = MoexQuotes.holdingKey(entry.instrument());
+        if (MoexQuotes.isIsin(identity) || ticker.equals(identity)) {
+            mappings.recordAlias(owner, new ExposureMappings.DatedTicker(ticker, LocalDate.parse(entry.date())), identity);
+        }
     }
 
     private void saveInstrumentType(long id, String instrumentType) {

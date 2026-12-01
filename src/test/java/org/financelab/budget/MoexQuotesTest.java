@@ -2,18 +2,23 @@ package org.financelab.budget;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.StandardEnvironment;
@@ -88,8 +93,8 @@ class MoexQuotesTest {
                 """));
         server.createContext("/iss/history/engines/stock/markets/bonds/boards/TQOB/securities/TESTB.json",
                 exchange -> replyCounted(calls, exchange, """
-                        {"history":{"columns":["TRADEDATE","CLOSE","FACEVALUE","FACEUNIT","ACCRUEDINT","CURRENCYID"],
-                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR"]]},
+                        {"history":{"columns":["TRADEDATE","CLOSE","FACEVALUE","FACEUNIT","ACCRUEDINT","CURRENCYID","ISIN"],
+                        "data":[["2026-11-06",95.125,1000,"RUB",10.50,"SUR","XX0000000025"]]},
                         "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
                         """));
         server.start();
@@ -174,6 +179,54 @@ class MoexQuotesTest {
             assertEquals("Синтетические данные (формат MOEX)", positions.get(1).source());
             assertEquals("240", positions.get(1).value());
             assertEquals(callsBeforeDemo, calls.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void excludesReplacementSecurityCloseFromCapitalAndRisk() throws IOException {
+        String requested = "XX0000000017";
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/iss/securities.json", exchange -> reply(exchange, 200, """
+                {"securities":{"columns":["secid","isin"],"data":[["REUSED","XX0000000017"]]}}
+                """));
+        server.createContext("/iss/securities/REUSED.json", exchange -> reply(exchange, 200, """
+                {"boards":{"columns":["secid","boardid","market","engine","is_primary","history_from",
+                "history_till","currencyid"],"data":[["REUSED","TQBR","shares","stock",1,
+                "2026-11-05","2026-11-06","SUR"]]}}
+                """));
+        var historyCalls = new AtomicInteger();
+        server.createContext("/iss/history/engines/stock/markets/shares/boards/TQBR/securities/REUSED.json",
+                exchange -> replyCounted(historyCalls, exchange, """
+                        {"history":{"columns":["TRADEDATE","CLOSE","SECID","ISIN"],
+                        "data":[["2026-11-06",4000,"REUSED","XX0000000025"],
+                                ["2026-11-05",3000,"REUSED",null]]},
+                        "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}
+                        """));
+        server.start();
+        try {
+            var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
+            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
+            var date = LocalDate.parse("2026-11-06");
+            var ledger = mock(InvestmentLedger.class);
+            var deposit = new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.TRANSFER_IN,
+                    "", "", "", "260", "RUB", "");
+            when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
+                    new InvestmentLedger.OverviewHistory(List.of(deposit, trade(requested)), null, false));
+            var rates = mock(ExchangeRates.class);
+            when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
+            var allocation = new CapitalAllocation(ledger, valuations, rates, mock(ExposureMappings.class));
+            var report = allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
+            assertEquals(1, historyCalls.get());
+            assertEquals(1, report.unpriced());
+            assertEquals(0, report.valued().compareTo(new BigDecimal("60")));
+            assertEquals(0, report.covered().compareTo(new BigDecimal("60")));
+            assertEquals(Set.of("cash"), report.ownership().keySet());
+            var position = report.holdings().getLast();
+            assertEquals(requested, position.identifier());
+            assertNull(position.value());
+            assertFalse(position.eligible());
         } finally {
             server.stop(0);
         }
