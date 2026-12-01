@@ -269,6 +269,8 @@ class MoexQuotesTest {
         server.start();
         try {
             var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
+            // Even a matching row ISIN cannot override conflicting evidence for its dated SECID.
+            assertNull(provider.latest(isin, date, key -> "XX0000000025"));
             var quote = provider.latest(isin, date, ticker -> null);
             assertEquals(isin, quote.instrument());
             assertEquals(LocalDate.parse("2026-11-05"), quote.tradeDate());

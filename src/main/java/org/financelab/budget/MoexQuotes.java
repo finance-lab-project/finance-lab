@@ -186,12 +186,12 @@ class MoexQuotes {
                 if (requireIsin) {
                     if (!quotedIsin.isEmpty() && !quotedIsin.equals(instrument)) continue;
                     if (isIsin(secid) && !secid.equals(instrument)) continue;
-                    if (datedIdentity != null && quotedIsin.isEmpty() && !instrument.equals(secid)) {
-                        if (secid.isEmpty()) continue;
-                        String datedIsin = datedIdentity.apply(new ExposureMappings.DatedTicker(secid, tradeDate));
-                        if (!instrument.equals(datedIsin)) {
-                            // The listing's start date bounds the use of today's directory for SECID-only closes.
-                            if (datedIsin != null || listingStart == null || tradeDate.isBefore(listingStart)) continue;
+                    if (datedIdentity != null && !instrument.equals(secid)) {
+                        String datedIsin = secid.isEmpty() ? null
+                                : datedIdentity.apply(new ExposureMappings.DatedTicker(secid, tradeDate));
+                        if (datedIsin != null && !instrument.equals(datedIsin)) continue;
+                        if (quotedIsin.isEmpty() && datedIsin == null) {
+                            if (secid.isEmpty() || listingStart == null || tradeDate.isBefore(listingStart)) continue;
                             if (uniqueListing == null) uniqueListing = uniquelyListedAs(secid, instrument);
                             if (!uniqueListing) continue;
                         }
