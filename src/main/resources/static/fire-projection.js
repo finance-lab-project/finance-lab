@@ -37,7 +37,13 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     // and comparison across the supported calendar. Each scenario has its own context.
     const significantDigits = Math.max(...[capital, goal, contribution, nominal, inflation]
             .map(value => new BaseDecimal(value).precision()));
-    const precision = Math.max(80, significantDigits + 32);
+    // Adding a small percentage to 100 also needs room for its leading fractional zeros.
+    // Bound exponent-based padding to the order of magnitude of the smallest browser number.
+    const ratePadding = Math.max(...[nominal, inflation].map(value => {
+        const decimal = new BaseDecimal(value);
+        return Math.min(324, Math.max(0, decimal.decimalPlaces() - decimal.precision() + 1));
+    }));
+    const precision = Math.max(80, significantDigits + ratePadding + 32);
     const FireDecimal = BaseDecimal.clone({ precision });
     const arithmeticTolerance = new FireDecimal('1e-' + (precision - 10));
     const principal = new FireDecimal(capital);

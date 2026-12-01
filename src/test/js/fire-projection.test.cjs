@@ -138,3 +138,10 @@ test('monthly contributions distinguish exact and adjacent multi-month goal date
         }
     }
 });
+
+test('near-zero returns distinguish the first month reaching a contribution-funded goal', () => {
+    const scenario = { ...input, start: '2027-03', target: '2027-05', goal: 120 };
+    for (const [nominal, reached] of [['-1e-100', '2027-06'], ['0', '2027-05'], ['1e-100', '2027-05']]) {
+        assert.equal(projectFire({ ...scenario, nominal }).reached, reached, nominal);
+    }
+});
