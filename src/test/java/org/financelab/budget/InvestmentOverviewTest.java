@@ -1,6 +1,7 @@
 package org.financelab.budget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
@@ -35,6 +36,28 @@ class InvestmentOverviewTest {
     private List<InvestmentOverview.CurrencySummary> october(InvestmentLedger.Entry... entries) {
         for (var entry : entries) ledger.add("owner", 1, entry, null);
         return overview.forMonth("owner", null, YearMonth.of(2026, 10)).totals();
+    }
+
+    @Test
+    void aDepositAfterTotalLossPreservesDrawdownAndOriginalPeak() {
+        var date = YearMonth.of(2026, 10);
+        october(new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
+                        "", "", "", "100", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-02", InvestmentLedger.Type.COMMISSION,
+                        "", "", "", "100", "RUB", ""));
+        var before = overview.forMonth("owner", 1L, date).performance().get("RUB");
+        assertEquals("−100", before.drawdown());
+        assertEquals("−100", before.profit());
+        assertEquals(LocalDate.of(2026, 10, 1), before.peakDate());
+
+        ledger.add("owner", 1, new InvestmentLedger.Entry(0, "2026-10-03", InvestmentLedger.Type.TRANSFER_IN,
+                "", "", "", "100", "RUB", ""), null);
+        var after = overview.forMonth("owner", 1L, date).performance().get("RUB");
+        assertEquals("200", after.netInvested());
+        assertEquals(before.drawdown(), after.drawdown());
+        assertEquals(before.profit(), after.profit());
+        assertEquals(before.peakDate(), after.peakDate());
+        assertFalse(after.incomplete());
     }
 
     @Test

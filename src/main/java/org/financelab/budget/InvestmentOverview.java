@@ -162,7 +162,7 @@ class InvestmentOverview {
                 // Same-day external flows are applied at the close, except when funding an empty portfolio.
                 var base = previous.signum() > 0 ? previous : flow;
                 var beforeFlow = previous.signum() > 0 ? value.subtract(flow) : value;
-                if (beforeFlow.signum() < 0 || (index.signum() == 0 && value.signum() > 0)) {
+                if (beforeFlow.signum() < 0) {
                     incomplete = true;
                     firstObservation = peakDate = value.signum() > 0 ? day : null;
                     index = peak = BigDecimal.ONE;
