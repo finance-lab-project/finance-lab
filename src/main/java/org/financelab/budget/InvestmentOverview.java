@@ -61,6 +61,7 @@ class InvestmentOverview {
         var currencies = new TreeSet<>(closing.value.keySet());
         currencies.addAll(opening.value.keySet());
         if (history.latestOpening() != null) currencies.add("RUB");
+        var performance = performance(entries, currencies, history.latestOpening(), unknownOpening, date);
         var totals = currencies.stream().map(currency -> {
             var in = inflows.getOrDefault(currency, ZERO);
             var out = outflows.getOrDefault(currency, ZERO);
@@ -69,21 +70,23 @@ class InvestmentOverview {
             var change = value != null && !includesOpeningDay && !opening.incompleteCurrencies.contains(currency)
                     ? value.subtract(opening.value.getOrDefault(currency, ZERO)) : null;
             var netTransfers = in.subtract(out);
-            var profit = change == null ? null : change.subtract(netTransfers);
+            var crossCurrencyTrade = performance.get(currency).lastCrossCurrencyTrade();
+            var profit = change == null || (crossCurrencyTrade != null && !crossCurrencyTrade.isBefore(start))
+                    ? null : change.subtract(netTransfers);
             return new CurrencySummary(currency, display(value), display(unknownOpening ? null : closing.cash.getOrDefault(currency, ZERO)),
                     display(in), display(out), display(netTransfers), display(payouts.getOrDefault(currency, ZERO)),
                     display(change), display(profit));
         }).toList();
-        return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings,
-                performance(entries, currencies, history.latestOpening(), unknownOpening, date));
+        return new Snapshot(date, !totals.isEmpty(), unknownOpening, totals, closing.holdings, performance);
     }
 
     record Performance(String netInvested, String profit, String drawdown, LocalDate firstObservation, LocalDate peakDate,
-                       boolean incomplete) {}
+                       boolean incomplete, LocalDate lastCrossCurrencyTrade) {}
 
     private Map<String, Performance> performance(List<InvestmentLedger.Entry> entries, Set<String> currencies,
                                                   LocalDate opening, boolean unknownOpening, LocalDate date) {
         var tracks = new TreeMap<String, PerformanceTrack>();
+        var crossCurrencyTrades = new TreeMap<String, LocalDate>();
         currencies.forEach(currency -> tracks.put(currency, new PerformanceTrack(opening != null || unknownOpening)));
         if (!unknownOpening && !entries.isEmpty()) {
             var days = new TreeSet<LocalDate>();
@@ -101,6 +104,18 @@ class InvestmentOverview {
             }
             LocalDate firstDay = days.first();
             quotes.replaceAll((instrument, ignored) -> valuations.history(instrument, firstDay, date));
+            for (var entry : entries) {
+                if (!entry.type().trade()) continue;
+                var series = quotes.get(MoexQuotes.holdingKey(entry.instrument()));
+                var tradeDay = LocalDate.parse(entry.date());
+                var quote = series.floorEntry(tradeDay);
+                // A later quote can identify the denomination, never the earlier valuation.
+                if (quote == null) quote = series.firstEntry();
+                if (quote == null || entry.currency().equals(quote.getValue().currency())) continue;
+                for (var currency : List.of(entry.currency(), quote.getValue().currency())) {
+                    crossCurrencyTrades.merge(currency, tradeDay, (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
             for (var series : quotes.values()) {
                 for (LocalDate quoteDate : series.keySet()) {
                     addObservation(days, quoteDate, firstDay, date);
@@ -121,7 +136,8 @@ class InvestmentOverview {
             }
         }
         var result = new TreeMap<String, Performance>();
-        tracks.forEach((currency, track) -> result.put(currency, track.result(opening == null && !unknownOpening)));
+        tracks.forEach((currency, track) -> result.put(currency,
+                track.result(opening == null && !unknownOpening, crossCurrencyTrades.get(currency))));
         return result;
     }
 
@@ -177,12 +193,16 @@ class InvestmentOverview {
             previous = value;
         }
 
-        Performance result(boolean knownCapital) {
+        Performance result(boolean knownCapital, LocalDate lastCrossCurrencyTrade) {
+            if (lastCrossCurrencyTrade != null) {
+                return new Performance(knownCapital ? display(invested) : null, null, null, null, null,
+                        true, lastCrossCurrencyTrade);
+            }
             var drawdown = firstObservation == null ? null : index.divide(peak, PRECISION).subtract(BigDecimal.ONE)
                     .movePointRight(2).setScale(2, RoundingMode.HALF_UP);
             var profit = knownCapital && previous != null ? previous.subtract(invested) : null;
             return new Performance(knownCapital ? display(invested) : null, signed(profit), signed(drawdown),
-                    firstObservation, peakDate, incomplete);
+                    firstObservation, peakDate, incomplete, null);
         }
     }
 

@@ -252,6 +252,17 @@ test('current drawdown and lifetime profit distinguish market loss from external
 
     await page.goto('/investments/2026-11');
     assert.equal(await rub.locator('[data-investment-result]').innerText(), '+8000 RUB');
+
+    await page.goto(ledgerUrl);
+    await add('BUY', { date: '2026-11-30', instrument: 'FXDEMO', units: '1', unitPrice: '5400', currency: 'RUB' });
+    await page.goto(ledgerUrl);
+    assert.equal(await usd.locator('[data-value]').innerText(), '310');
+    for (const row of [rub, usd]) {
+        assert.equal(await row.locator('[data-profit]').innerText(), 'Incomplete valuation');
+        assert.equal(await row.locator('[data-investment-result]').innerText(), 'Incomplete valuation');
+        assert.equal(await row.locator('[data-drawdown]').innerText(), 'No reliable peak');
+        assert.match(await row.locator('[data-cross-currency-performance]').innerText(), /Trade and quote currencies differ/);
+    }
 });
 
 test('loading the portfolio overview keeps the monthly figures and accounts in place', async t => {
