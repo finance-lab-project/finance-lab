@@ -6,8 +6,8 @@ scrape_configs:
     static_configs:
       - targets: ['127.0.0.1:2019']
     metric_relabel_configs:
-      - source_labels: [__name__, handler]
-        regex: 'caddy_http_request_duration_seconds_(bucket|count|sum);reverse_proxy'
+      - source_labels: [__name__, server, handler]
+        regex: 'caddy_http_(request_duration_seconds_(bucket|count|sum)|request_errors_total);pilot;subroute'
         action: keep
   - job_name: pilot-host
     static_configs:

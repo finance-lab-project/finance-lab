@@ -1,6 +1,6 @@
 # Private pilot monitoring
 
-The pilot already routes traffic through Caddy. Its reverse-proxy histogram measures
+The pilot already routes traffic through Caddy. Its site-handler histogram measures
 client-facing latency and HTTP status, including errors returned by the application.
 This gives the pilot one observation point without adding Actuator dependencies or
 a management port to the Spring Boot application. It covers proxied requests;
@@ -12,7 +12,11 @@ currently needs raw requests or budgets, so this configuration collects metrics 
 
 On a private staging host enable Caddy HTTP server metrics (`apps.http.servers.<name>.metrics = {}` in its JSON configuration) and keep its admin
 listener at `127.0.0.1:2019`. Leave per-host labels off. Keep the admin API and
-all monitoring listeners outside the public reverse-proxy routes.
+all monitoring listeners outside the public reverse-proxy routes. The scrape filter
+selects the dedicated pilot HTTP server named `pilot` and its outer `subroute`
+handler. Match the actual dedicated server name and outer handler in the adapted
+private config before use. Selecting one layer prevents duplicated counts from
+nested handlers. Avoid sharing this selector with unrelated virtual hosts.
 
 Run node_exporter as an unprivileged account with the following arguments (Debian
 packages call the executable `prometheus-node-exporter`).
@@ -49,6 +53,7 @@ Grafana access disabled. The initial footprint below excludes a Grafana process.
 | Signal | PromQL |
 | --- | --- |
 | HTTP 5xx responses per second | `sum(rate(caddy_http_request_duration_seconds_count{code=~"5.."}[5m]))` |
+| Proxy handling failures per second | `sum(rate(caddy_http_request_errors_total[5m]))` |
 | HTTP p95 seconds | `histogram_quantile(0.95, sum by (le) (rate(caddy_http_request_duration_seconds_bucket[5m])))` |
 | CPU busy fraction | `1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))` |
 | Memory available bytes | `node_memory_MemAvailable_bytes` |

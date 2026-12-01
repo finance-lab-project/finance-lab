@@ -66,8 +66,10 @@ baseline=$(workload)
 caddy adapt --config Caddyfile --adapter caddyfile | python3 -c '
 import json, sys
 config = json.load(sys.stdin)
-for server in config["apps"]["http"]["servers"].values():
-    server["metrics"] = {}
+servers = config["apps"]["http"]["servers"]
+name, = [name for name, server in servers.items() if "127.0.0.1:18767" in server["listen"]]
+servers["pilot"] = servers.pop(name)
+servers["pilot"]["metrics"] = {}
 json.dump(config, sys.stdout)' > monitored.json
 caddy reload --config monitored.json
 now=$(date +%s)
