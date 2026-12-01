@@ -180,6 +180,22 @@ class InvestmentLedger {
                         rs.getLong("credited_income"))).optional();
     }
 
+    boolean hasReportedCapitalBefore(String owner, long accountId, LocalDate firstTrade) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM investment_month m
+                    JOIN investment_account a ON a.id = m.account_id
+                    LEFT JOIN investment_closing_date d USING (account_id, period)
+                    WHERE a.owner = :owner AND a.id = :account AND
+                        coalesce(d.valuation_date, (SELECT min(f.valuation_date) FROM investment_closing_fx f
+                            WHERE f.account_id = m.account_id AND f.period = m.period),
+                            date(m.period || '-01', '+1 month', '-1 day')) < :firstTrade
+                    AND (m.closing_value != 0 OR EXISTS (SELECT 1 FROM investment_closing_fx f
+                        WHERE f.account_id = m.account_id AND f.period = m.period AND CAST(f.amount AS NUMERIC) != 0)))
+                """).param("owner", owner).param("account", accountId).param("firstTrade", firstTrade.toString())
+                .query(Integer.class).single() != 0;
+    }
+
     List<Entry> read(String owner, long accountId) {
         return jdbc.sql("""
                 SELECT t.*, it.instrument_type FROM investment_transaction t

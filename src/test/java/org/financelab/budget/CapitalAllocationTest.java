@@ -163,6 +163,19 @@ class CapitalAllocationTest {
         assertThat(staleFund.rubles()).isEqualByComparingTo("40");
         assertThat(refreshes.saved(id).succeededAt()).isEqualTo(refreshTime.toString());
 
+        var investments = app.getBean(InvestmentStore.class);
+        var november = java.time.YearMonth.of(2026, 11);
+        investments.saveMonth(owner, id, november, new InvestmentStore.Figures(8000, 0));
+        var separate = allocation.at(owner, accounts, seven);
+        assertThat(separate.incompleteAccounts()).isEmpty();
+        assertThat(separate.valued()).isEqualByComparingTo("100");
+        // A saved valuation date, including one in the same month, sets the order of the evidence.
+        investments.saveMonth(owner, id, november, new InvestmentStore.Figures(8000, 0),
+                LocalDate.of(2026, 11, 20), List.of());
+        assertThat(allocation.at(owner, accounts, seven).incompleteAccounts()).containsExactly("Test portfolio");
+        investments.saveMonth(owner, id, november, new InvestmentStore.Figures(0, 0),
+                LocalDate.of(2026, 11, 20), List.of());
+        assertThat(allocation.at(owner, accounts, seven).incompleteAccounts()).isEmpty();
         app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
                 new InvestmentStore.Figures(9000, 0));
         var withReportedBalance = allocation.at(owner, accounts, seven);
@@ -170,7 +183,7 @@ class CapitalAllocationTest {
         assertThat(withReportedBalance.valued()).isEqualByComparingTo("100");
         assertThat(withReportedBalance.covered()).isEqualByComparingTo("100");
         assertBreakdown(withReportedBalance.ownership(), Map.of("cash", "60", "fund", "40"));
-        assertThat(ledger.latestSnapshot(owner, id, java.time.YearMonth.from(seven)).orElseThrow().closingValue())
+        assertThat(ledger.latestSnapshot(owner, id, java.time.YearMonth.of(2026, 10)).orElseThrow().closingValue())
                 .isEqualTo(9000);
 
         // A ticker that identifies two different securities must not inherit either disclosure.

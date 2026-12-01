@@ -56,12 +56,16 @@ class CapitalAllocation {
         var incomplete = new ArrayList<String>();
         for (var account : selected) {
             var history = ledger.overviewHistory(owner, account.id(), date);
-            if (history.unknownOpeningComposition() || (history.entries().isEmpty() && history.latestOpening() == null)) {
-                incomplete.add(account.name());
-            }
             if (history.latestOpening() != null && history.unknownOpeningComposition()) {
-                // An unitemized opening cannot be safely reconstructed from later trades alone.
+                incomplete.add(account.name());
                 continue;
+            }
+            if (history.latestOpening() == null) {
+                var activity = history.entries(); // Ledger entries are ordered newest first.
+                if (activity.isEmpty() || (history.unknownOpeningComposition() && ledger.hasReportedCapitalBefore(
+                        owner, account.id(), LocalDate.parse(activity.getLast().date())))) {
+                    incomplete.add(account.name());
+                }
             }
             entries.addAll(history.entries());
         }
