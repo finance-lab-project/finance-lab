@@ -59,7 +59,11 @@ The [48-pass candidate at 2dbbdf99](https://github.com/finance-lab-project/finan
 
 The hosted synthetic run above identified Year Summary as the slowest screen by p95, at 20.163 ms (p50 15.624 ms). Inspection of `MonthStore.readYear` found one figures lookup per month for each of the 12 report months and each of the 12 rolling-average months. Some months occur in both sets. The hypothesis is that batching these lookups reduces JDBC statement and row-mapping overhead on the Year Summary request.
 
-Under the same synthetic March 2027 report input, the figures-query count goes from 24 to 1 per request. This count follows from the query call sites. The new query fetches the union of both month ranges for the active owner and maps each stored month once. The browser regression checks annual income and contributions, rolling values and recorded-month counts, using an overlapping report year and a future report year with no annual figures.
+Under the same synthetic March 2027 report input, the figures-query count goes from 24 to 1 per request. The new query fetches the union of both month ranges for the active owner and maps each stored month once. The Maven regression below requires exactly one figures SELECT in the JDBC log for the Year Summary request, whose annual and rolling periods overlap in January and February 2027. The browser regression checks annual income and contributions, rolling values and recorded-month counts, using an overlapping report year and a future report year with no annual figures.
+
+```sh
+mvn -Dtest=MarchBudgetTest#yearSummarySelectsFiguresOnceWhenReportAndRollingWindowOverlap test
+```
 
 The December 1 hosted runs used Temurin 25, Ubuntu 26.04 image `20261122.9.1`, the same seed and the same 20-journey workload. Each run completed all 140 requests. These were separate hosted machines. Release-window waiting and implementation time fall outside both HTTP measurement windows.
 
