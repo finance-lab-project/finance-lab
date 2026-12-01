@@ -163,11 +163,12 @@ class CapitalAllocationTest {
         assertThat(staleFund.rubles()).isEqualByComparingTo("40");
         assertThat(refreshes.saved(id).succeededAt()).isEqualTo(refreshTime.toString());
 
-        app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 11),
+        app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
                 new InvestmentStore.Figures(9000, 0));
         var withReportedBalance = allocation.at(owner, accounts, seven);
-        assertThat(withReportedBalance.incompleteAccounts()).isEmpty();
+        assertThat(withReportedBalance.incompleteAccounts()).containsExactly("Test portfolio");
         assertThat(withReportedBalance.valued()).isEqualByComparingTo("100");
+        assertThat(withReportedBalance.covered()).isEqualByComparingTo("100");
         assertBreakdown(withReportedBalance.ownership(), Map.of("cash", "60", "fund", "40"));
         assertThat(ledger.latestSnapshot(owner, id, java.time.YearMonth.from(seven)).orElseThrow().closingValue())
                 .isEqualTo(9000);

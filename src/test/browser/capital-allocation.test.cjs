@@ -114,6 +114,25 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         'Деньги': ['60\u00a0₽', '60.00%'], 'Акции': ['30\u00a0₽', '30.00%'],
         'Облигации': ['10\u00a0₽', '10.00%'],
     });
+    await breakdown('Валюты базовых активов', {
+        RUB: ['70\u00a0₽', '70.00%'], USD: ['30\u00a0₽', '30.00%'],
+    });
+    await breakdown('Экономическая экспозиция', {
+        Energy: ['20\u00a0₽', '20.00%'], 'Не классифицировано': ['80\u00a0₽', '80.00%'],
+    });
+
+    await page.goto('/investments/2026-10');
+    const monthlyAccount = page.locator('.investment-account').filter({ hasText: accountName });
+    await monthlyAccount.locator('[name="closingValue"]').fill('9000');
+    await monthlyAccount.locator('[name="creditedIncome"]').fill('0');
+    await monthlyAccount.locator('button[type=submit]').click();
+    await monthlyAccount.getByRole('status').waitFor();
+    assert.equal((await monthlyAccount.locator('[name="closingValue"]').inputValue()).replace(/\s/g, ''), '9000₽');
+    await show('2026-12-04');
+    await totals(100, 100);
+    const incomplete = report.getByText('Неполная история операций по счетам: ' + accountName, { exact: false });
+    assert.match(await incomplete.innerText(), /Веса риска учитывают только капитал, который можно восстановить по журналу/);
+    assert.match(await incomplete.innerText(), /Указанные остатки на конец месяца учитываются отдельно/);
 
     await show('2026-12-05');
     await totals(100, 60);
