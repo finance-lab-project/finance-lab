@@ -179,6 +179,17 @@ function submitProjection(dataset, values) {
     return outputs;
 }
 
+test('rounds an exact half-kopeck projection up in the localized result', () => {
+    for (const [nominal, expected] of [
+        ['12874.633789062499999999999999999999', '2,52₽'],
+        ['12874.6337890625', '2,53₽'],
+    ]) {
+        const outputs = submitProjection({ capital: '0', goal: '220', start: '2027-03' },
+                { target: '2027-05', contribution: '1.01', nominal, inflation: '0' });
+        assert.equal(outputs['[data-projected]'].textContent.replace(/\s/gu, ''), expected, nominal);
+    }
+});
+
 test('displays a projected balance above the safe integer limit without losing a ruble', () => {
     const outputs = submitProjection({
         capital: '9007199254740993', goal: '9007199254740994', start: '2027-03',

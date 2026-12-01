@@ -481,6 +481,18 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await account.getByRole('status').waitFor();
     await editFire(page, 220);
     assert.equal(await amount(page.locator('#fire-capital')), 0);
+    await form.locator('[name=target]').fill('2027-05');
+    await form.locator('[name=contribution]').fill('1.01');
+    await form.locator('[name=inflation]').fill('0');
+    for (const [nominal, expected] of [
+        ['12874.633789062499999999999999999999', '2,52₽'],
+        ['12874.6337890625', '2,53₽'],
+    ]) {
+        await form.locator('[name=nominal]').fill(nominal);
+        await submitScenario.click();
+        assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''), expected);
+    }
+
     await form.locator('[name=target]').fill('9999-12');
     await form.locator('[name=contribution]').fill('0');
     await form.locator('[name=nominal]').fill('10');

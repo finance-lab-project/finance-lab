@@ -62,9 +62,19 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     for (let digits = 64; digits < precision * 2; digits *= 2) {
         monthlyFactor = monthlyFactor.times(11).plus(annualFactor.div(monthlyFactor.pow(11))).div(12);
     }
+    // Recover a terminating root exactly so its residual cannot move a balance below
+    // a currency rounding midpoint. Verify against the annual ratio before using it.
+    const candidate = monthlyFactor.toSignificantDigits(precision - 16, FireDecimal.ROUND_HALF_UP);
+    const RootDecimal = FireDecimal.clone({
+        precision: Math.max(precision, 12 * candidate.precision() + inflationBase.precision())
+    });
+    const exactRoot = new RootDecimal(candidate.toString()).pow(12)
+            .times(inflationBase.toString()).eq(nominalBase.toString());
+    if (exactRoot) monthlyFactor = candidate;
     const year = annuityTerms(monthlyFactor, 12);
     // (factor^12 - 1) / (1 + factor + ... + factor^11) retains very small monthly rates.
-    const rate = new FireDecimal(nominal).minus(inflation).div(inflationBase).div(year.payments);
+    const rate = exactRoot ? monthlyFactor.minus(1)
+            : new FireDecimal(nominal).minus(inflation).div(inflationBase).div(year.payments);
 
     // Non-terminating division rounds at the working precision.
     // Remove only residuals at that arithmetic precision, before dividing by the annuity.
@@ -75,7 +85,7 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     }
 
     function terms(n) {
-        const years = annuityTerms(annualFactor, Math.floor(n / 12));
+        const years = annuityTerms(exactRoot ? year.growth : annualFactor, Math.floor(n / 12));
         const tail = annuityTerms(monthlyFactor, n % 12);
         return { growth: years.growth.times(tail.growth),
             payments: year.payments.times(years.payments).times(tail.growth).plus(tail.payments) };
