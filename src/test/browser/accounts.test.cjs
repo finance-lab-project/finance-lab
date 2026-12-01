@@ -493,6 +493,14 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
         assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''), expected);
     }
 
+    await editFire(page, 10);
+    await form.locator('[name=target]').fill('2027-05');
+    await form.locator('[name=contribution]').fill('3.03');
+    await form.locator('[name=nominal]').fill('0');
+    await form.locator('[name=inflation]').fill('217678233500');
+    await submitScenario.click();
+    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''), '3,54₽');
+
     await form.locator('[name=target]').fill('9999-12');
     await form.locator('[name=contribution]').fill('0');
     await form.locator('[name=nominal]').fill('10');

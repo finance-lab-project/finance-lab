@@ -196,6 +196,17 @@ test('rounds a whole-year half-kopeck balance with a recurring annual factor up'
     assert.equal(outputs['[data-projected]'].textContent.replace(/\s/gu, ''), '0,51₽');
 });
 
+test('rounds a half-kopeck projection with a recurring monthly factor up', () => {
+    for (const [inflation, expected] of [
+        ['217678233500', '3,54₽'],
+        ['217678233500.' + '0'.repeat(68) + '1', '3,53₽'],
+    ]) {
+        const outputs = submitProjection({ capital: '0', goal: '10', start: '2027-03' },
+                { target: '2027-05', contribution: '3.03', nominal: '0', inflation });
+        assert.equal(outputs['[data-projected]'].textContent.replace(/\s/gu, ''), expected, inflation);
+    }
+});
+
 test('displays a projected balance above the safe integer limit without losing a ruble', () => {
     const outputs = submitProjection({
         capital: '9007199254740993', goal: '9007199254740994', start: '2027-03',

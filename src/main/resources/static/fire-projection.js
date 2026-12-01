@@ -129,7 +129,12 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const projectedBalance = flow.isZero() && months % 12 === 0
             ? principal.times(nominalBase.pow(months / 12)).div(inflationBase.pow(months / 12))
             : balance(horizon);
-    const projected = projectedBalance.toString();
+    // Restore half-kopeck ties within the arithmetic error of a recurring factor
+    // before currency formatting. Keep goal comparisons on the original balances.
+    const midpoint = projectedBalance.toDecimalPlaces(3, FireDecimal.ROUND_HALF_UP);
+    const wholeKopecks = midpoint.toDecimalPlaces(2, FireDecimal.ROUND_DOWN);
+    const projected = (midpoint.minus(wholeKopecks).abs().eq('0.005') && gap(projectedBalance, midpoint).isZero()
+            ? midpoint : projectedBalance).toString();
     const shortfall = growthShortfall(months, horizon.growth);
     const requiredAmount = shortfall.isPositive() ? shortfall.div(horizon.payments) : new FireDecimal(0);
     const requiredBelowKopeck = requiredAmount.isPositive() && requiredAmount.lt('0.01');
