@@ -1,6 +1,7 @@
 package org.financelab.budget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -34,6 +35,21 @@ class InvestmentOverviewTest {
     private List<InvestmentOverview.CurrencySummary> october(InvestmentLedger.Entry... entries) {
         for (var entry : entries) ledger.add("owner", 1, entry, null);
         return overview.forMonth("owner", null, YearMonth.of(2026, 10)).totals();
+    }
+
+    @Test
+    void aKnownNegativeValuationKeepsLifetimeProfitWhenDrawdownIsUnavailable() {
+        var totals = october(
+                new InvestmentLedger.Entry(0, "2026-10-01", InvestmentLedger.Type.TRANSFER_IN,
+                        "", "", "", "100", "RUB", ""),
+                new InvestmentLedger.Entry(0, "2026-10-02", InvestmentLedger.Type.COMMISSION,
+                        "", "", "", "150", "RUB", ""));
+        var performance = overview.forMonth("owner", 1L, YearMonth.of(2026, 10)).performance().get("RUB");
+
+        assertEquals("-50", totals.get(0).value());
+        assertEquals("100", performance.netInvested());
+        assertEquals("−150", performance.profit());
+        assertNull(performance.drawdown());
     }
 
     @Test

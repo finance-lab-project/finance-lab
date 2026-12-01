@@ -222,6 +222,14 @@ test('current drawdown and lifetime profit distinguish market loss from external
     assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
     assert.equal(await rub.locator('[data-performance-incomplete]').count(), 0);
 
+    await add('TRANSFER_IN', { date: '2026-11-27', amount: '250', currency: 'USD' });
+    await assertPerformance('100000', '+8000 RUB', '−10%');
+    const usd = page.locator('#ledger-overview [data-currency="USD"]');
+    assert.equal(await usd.locator('[data-investment-result]').innerText(), '0 USD');
+    assert.equal(await usd.locator('[data-drawdown]').innerText(), '0%');
+    assert.match(await page.locator('#ledger-overview').innerText(),
+        /Results are separate by currency and exclude FX gains and losses from conversion/);
+
     // Free up cash at the closing quote before withdrawing it.
     await add('SELL', { date: '2026-11-28', instrument: 'DRAWDEMO', units: '100', unitPrice: '108' });
     await add('TRANSFER_OUT', { date: '2026-11-28', amount: '8000' });
