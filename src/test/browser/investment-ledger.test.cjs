@@ -278,7 +278,9 @@ test('ledger movements remain separate from a future-only month-end snapshot', a
     assert.equal(await rub.locator('[data-net-cash]').innerText(), '40');
     assert.equal(await rub.locator('[data-payouts]').innerText(), '10');
     assert.equal(await rub.locator('[data-net-transfers]').innerText(), '30');
-    assert.equal(await movements.locator('dd').count(), 3);
+    const booked = movements.locator('[data-booked-rub]');
+    const totals = await booked.locator('dd').allTextContents();
+    assert.deepEqual(totals.map(value => value.replace(/\s/g, '')), ['40₽', '10₽', '30₽']);
     const overview = page.locator('#ledger-overview [data-currency="RUB"]');
     assert.equal(await overview.locator('[data-cash]').innerText(), 'Нет полной оценки');
     assert.equal(await overview.locator('[data-value]').innerText(), 'Нет полной оценки');
@@ -290,7 +292,7 @@ test('ledger movements remain separate from a future-only month-end snapshot', a
     await Promise.all([page.waitForNavigation(), picker.locator('button').click()]);
     try {
         await page.getByText('No balance has been recorded by the selected month.', { exact: true }).waitFor();
-        assert.equal(await movements.getByText('Net cash movement', { exact: true }).count(), 1);
+        assert.equal(await rub.getByText('Net cash movement', { exact: true }).count(), 1);
         assert.equal(await overview.locator('[data-cash]').innerText(), 'Incomplete valuation');
         assert.equal(await rub.locator('[data-net-cash]').innerText(), '40');
     } finally {
