@@ -24,6 +24,9 @@ class ExposureMappings {
         public String factorText() { return format(factors); }
     }
 
+    // A present empty value is a recorded conflict. An absent row has no evidence.
+    static final String UNRESOLVED = "";
+
     record DatedTicker(String ticker, LocalDate date) {}
 
     Map<DatedTicker, String> aliases(String owner) {
@@ -37,12 +40,21 @@ class ExposureMappings {
     }
 
     String recordAlias(String owner, DatedTicker ticker, String instrument) {
+        if (!MoexQuotes.isIsin(instrument)) throw new IllegalArgumentException();
+        return storeIdentity(owner, ticker, instrument);
+    }
+
+    String markAmbiguous(String owner, DatedTicker ticker) {
+        return storeIdentity(owner, ticker, UNRESOLVED);
+    }
+
+    private String storeIdentity(String owner, DatedTicker ticker, String instrument) {
         // Conflicting identities leave this ticker unclassified, including on subsequent offline reads.
         return jdbc.sql("""
                 INSERT INTO fire_dated_alias (owner, ticker, trade_date, instrument) VALUES (?, ?, ?, ?)
                 ON CONFLICT(owner, ticker, trade_date) DO UPDATE SET instrument =
                     CASE WHEN fire_dated_alias.instrument = excluded.instrument
-                         THEN excluded.instrument ELSE excluded.ticker END
+                         THEN excluded.instrument ELSE '' END
                 RETURNING instrument
                 """).params(owner, ticker.ticker(), ticker.date().toString(), instrument).query(String.class).single();
     }
@@ -71,18 +83,26 @@ class ExposureMappings {
                 || ((!mapping.classes().isEmpty() || !mapping.currencies().isEmpty()) && !savedType.equals("fund"))) {
             throw new IllegalArgumentException();
         }
+        String classes = mapping.classText();
+        String currencies = mapping.currencyText();
+        String factors = mapping.factorText();
+        if (!weights(classes, true).keySet().equals(mapping.classes().keySet())
+                || !currencyWeights(currencies).keySet().equals(mapping.currencies().keySet())
+                || !weights(factors, false).keySet().equals(mapping.factors().keySet())) {
+            throw new IllegalArgumentException();
+        }
         jdbc.sql("""
                 INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(owner, instrument, effective) DO UPDATE SET source=excluded.source, direct=excluded.direct,
                     classes=excluded.classes, factors=excluded.factors
                 """).params(owner, mapping.instrument(), mapping.effective().toString(), mapping.source().strip(),
-                        savedType, mapping.classText(), mapping.factorText()).update();
+                        savedType, classes, factors).update();
         jdbc.sql("""
                 INSERT INTO fire_exposure_currency (owner, instrument, effective, weights)
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(owner, instrument, effective) DO UPDATE SET weights = excluded.weights
-                """).params(owner, mapping.instrument(), mapping.effective().toString(), mapping.currencyText()).update();
+                """).params(owner, mapping.instrument(), mapping.effective().toString(), currencies).update();
     }
 
     static Map<String, BigDecimal> currencyWeights(String text) {

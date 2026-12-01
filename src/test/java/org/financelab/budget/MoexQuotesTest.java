@@ -143,6 +143,7 @@ class MoexQuotesTest {
             assertEquals(List.of(new ExposureMappings.DatedTicker("TESTB", quoteDate)), seen);
             assertEquals(new BigDecimal("95.125"), confirmed.price());
             assertNull(provider.latest("XX0000000025", quoteDate, key -> "XX0000000017"));
+            assertNull(provider.latest("XX0000000025", quoteDate, key -> key.ticker()));
 
             assertAll("valuation refresh regressions",
                     () -> {

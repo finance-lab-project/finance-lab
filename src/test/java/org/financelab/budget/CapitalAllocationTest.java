@@ -177,6 +177,13 @@ class CapitalAllocationTest {
         var conflicting = live.at(owner, accounts, seven);
         assertThat(holding(conflicting, "DEMOF").mapping()).isNull();
         assertThat(exposures.aliases("owner-b")).isEmpty();
+        var other = addAccount("Ambiguous trade");
+        mvc.perform(post("/investments/2026-11/accounts/" + other.id() + "/ledger").principal(() -> owner)
+                .param("date", "2026-11-25").param("type", "BUY").param("instrument", "DEMO")
+                .param("units", "1").param("unitPrice", "1").param("currency", "RUB"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(exposures.aliases(owner)).containsEntry(
+                new ExposureMappings.DatedTicker("DEMO", LocalDate.parse("2026-11-25")), ExposureMappings.UNRESOLVED);
         mvc.perform(disclosure(owner, "DEMOF", "2026-12-01", "Ambiguous disclosure")
                 .param("classes", "equity=100").param("factors", "Energy=100"))
                 .andExpect(status().is(422));

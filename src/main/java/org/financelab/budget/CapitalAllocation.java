@@ -43,10 +43,11 @@ class CapitalAllocation {
         String key = ticker.ticker();
         if (MoexQuotes.isIsin(key)) return key;
         String saved = savedAliases.get(ticker);
-        if (key.equals(saved)) return key;
+        if (ExposureMappings.UNRESOLVED.equals(saved) || key.equals(saved)) return ExposureMappings.UNRESOLVED;
         String observed = markets.stableInstrumentId(key, ticker.date());
-        if (observed == null) return saved == null ? key : saved;
-        if (observed.equals(saved) || (saved == null && observed.equals(key))) return observed;
+        if (observed == null) return saved;
+        if (observed.equals(key)) return mappings.markAmbiguous(owner, ticker);
+        if (observed.equals(saved)) return saved;
         return mappings.recordAlias(owner, ticker, observed);
     }
 
@@ -72,10 +73,15 @@ class CapitalAllocation {
         });
         var savedAliases = mappings.aliases(owner);
         var instrumentIds = new LinkedHashMap<ExposureMappings.DatedTicker, String>();
-        Function<ExposureMappings.DatedTicker, String> identify = ticker -> instrumentIds.computeIfAbsent(ticker,
-                key -> resolveInstrument(owner, key, savedAliases));
-        Function<InvestmentLedger.Entry, String> holdingId = entry -> identify.apply(new ExposureMappings.DatedTicker(
-                MoexQuotes.holdingKey(entry.instrument()), LocalDate.parse(entry.date())));
+        Function<ExposureMappings.DatedTicker, String> identify = ticker -> {
+            if (!instrumentIds.containsKey(ticker)) instrumentIds.put(ticker, resolveInstrument(owner, ticker, savedAliases));
+            return instrumentIds.get(ticker);
+        };
+        Function<InvestmentLedger.Entry, String> holdingId = entry -> {
+            String key = MoexQuotes.holdingKey(entry.instrument());
+            String id = identify.apply(new ExposureMappings.DatedTicker(key, LocalDate.parse(entry.date())));
+            return MoexQuotes.isIsin(id) ? id : key;
+        };
         var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
         mappings.at(owner, date).forEach((instrument, mapping) -> {
             String id = identify.apply(new ExposureMappings.DatedTicker(MoexQuotes.holdingKey(instrument), mapping.effective()));

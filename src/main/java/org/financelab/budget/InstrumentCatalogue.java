@@ -35,7 +35,9 @@ class InstrumentCatalogue {
     }
 
     static String syntheticInstrumentId(String identifier) {
+        if (MoexQuotes.isIsin(identifier)) return identifier;
         var matches = DEMO.stream().filter(instrument -> instrument.ticker().equals(identifier)).toList();
+        if (matches.isEmpty()) return null;
         return matches.size() == 1 ? matches.getFirst().isin() : identifier;
     }
 

@@ -84,9 +84,8 @@ class MoexQuotes {
 
     // Null means the directory could not establish an identity. Multiple matches keep the raw ticker.
     @Nullable String stableInstrumentId(String instrument, LocalDate tradeDate) {
-        if (!IDENTIFIER.matcher(instrument).matches() || isIsin(instrument)) {
-            return instrument;
-        }
+        if (isIsin(instrument)) return instrument;
+        if (!IDENTIFIER.matcher(instrument).matches()) return null;
         // This directory describes today's listings. It cannot identify a historical trade after ticker reuse.
         if (!tradeDate.equals(LocalDate.now(java.time.ZoneId.of("Europe/Moscow")))) return null;
         try {
@@ -186,7 +185,7 @@ class MoexQuotes {
                         String datedIsin = datedIdentity.apply(new ExposureMappings.DatedTicker(secid, tradeDate));
                         if (!instrument.equals(datedIsin)) {
                             // The listing's start date bounds the use of today's directory for SECID-only closes.
-                            if (isIsin(datedIsin) || listingStart == null || tradeDate.isBefore(listingStart)) continue;
+                            if (datedIsin != null || listingStart == null || tradeDate.isBefore(listingStart)) continue;
                             if (uniqueListing == null) uniqueListing = uniquelyListedAs(secid, instrument);
                             if (!uniqueListing) continue;
                         }

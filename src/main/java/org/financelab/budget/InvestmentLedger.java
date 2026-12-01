@@ -272,9 +272,9 @@ class InvestmentLedger {
     private void saveIdentity(String owner, Entry entry, String identity) {
         if (identity == null) return;
         String ticker = MoexQuotes.holdingKey(entry.instrument());
-        if (MoexQuotes.isIsin(identity) || ticker.equals(identity)) {
-            mappings.recordAlias(owner, new ExposureMappings.DatedTicker(ticker, LocalDate.parse(entry.date())), identity);
-        }
+        var dated = new ExposureMappings.DatedTicker(ticker, LocalDate.parse(entry.date()));
+        if (MoexQuotes.isIsin(identity)) mappings.recordAlias(owner, dated, identity);
+        else if (ticker.equals(identity)) mappings.markAmbiguous(owner, dated);
     }
 
     private void saveInstrumentType(long id, String instrumentType) {
