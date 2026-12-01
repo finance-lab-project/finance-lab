@@ -1,10 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { projectFire } = require('../../main/resources/static/fire-projection.js');
+const Decimal = require('../../main/resources/static/vendor/decimal-light-2.5.1.min.js');
 const input = { start: '2026-11', target: '2027-11', capital: 100, goal: 220, contribution: 10, nominal: 0, inflation: 0 };
 
 test('real end-month flows and a calendar goal date', () => {
-    const expected = { projected: '220', required: 10, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false };
+    const expected = { projected: '220', required: '10', requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false };
     assert.deepEqual(projectFire(input), expected);
     assert.deepEqual(projectFire({ ...input, nominal: 8, inflation: 8 }), expected);
 });
@@ -18,14 +19,14 @@ test('positive real growth compounds end-of-month contributions', () => {
 
 test('an exact annual growth boundary reaches the goal in the twelfth month', () => {
     assert.deepEqual(projectFire({ ...input, goal: 150, nominal: 50, contribution: 0 }), {
-        projected: '150', required: 0, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false
+        projected: '150', required: '0', requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false
     });
 });
 
 test('distinguishes exact one-month growth from a return just below the threshold', () => {
     const scenario = { ...input, start: '2027-03', target: '2027-04', goal: 150, contribution: 0 };
     const exact = projectFire({ ...scenario, nominal: '12874.6337890625' });
-    assert.equal(exact.required, 0);
+    assert.equal(exact.required, '0');
     assert.equal(exact.reached, '2027-04');
     const below = projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) });
     assert.ok(below.required > 0 && below.required < 0.01);
@@ -36,14 +37,17 @@ test('end-of-month contributions reach an exact whole-year goal in the twelfth m
     const scenario = { ...input, capital: 0, goal: 527345, contribution: 2048, nominal: 12874.6337890625 };
     const { projected, ...result } = projectFire(scenario);
     assert.ok(Math.abs(Number(projected) - 527345) < 1e-9);
-    assert.deepEqual(result, { required: 2048, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false });
+    assert.ok(new Decimal(result.required).minus(2048).abs().lt('1e-60'));
+    assert.equal(result.requiredBelowKopeck, false);
+    assert.equal(result.reached, '2027-11');
+    assert.equal(result.beyondCalendar, false);
     assert.equal(projectFire({ ...scenario, goal: 527345.01 }).reached, '2027-12');
 });
 
 test('distinguishes an exact growth-only target from a genuine sub-kopeck monthly contribution', () => {
     const scenario = { ...input, goal: 113, nominal: 13, contribution: 0 };
     const exact = projectFire(scenario);
-    assert.equal(exact.required, 0);
+    assert.equal(exact.required, '0');
     assert.equal(exact.reached, '2027-11');
     assert.ok(Math.abs(exact.projected - 113) < 1e-12);
     const nearby = projectFire({ ...scenario, goal: 113.01 });
@@ -71,7 +75,7 @@ test('a distant target with no starting capital or contributions remains unreach
         ...input, start: '2027-03', target: '9999-12', capital: 0, contribution: 0, nominal: 10
     });
     assert.equal(projected, '0');
-    assert.ok(Number.isFinite(required) && required > 0);
+    assert.ok(new Decimal(required).isPositive());
     assert.equal(reached, null);
     assert.equal(beyondCalendar, false);
 });
@@ -96,7 +100,7 @@ test('a positive gain just above equilibrium reaches the goal in December 2326',
 test('a return just below 50 percent misses the March goal and requires a positive contribution', () => {
     const scenario = { ...input, start: '2027-03', target: '2028-03', goal: 150, contribution: 0 };
     const exact = projectFire({ ...scenario, nominal: 50 });
-    assert.equal(exact.required, 0);
+    assert.equal(exact.required, '0');
     assert.equal(exact.reached, '2028-03');
     for (const nominal of [49.99999999999999, '49.9999999999999999', '49.' + '9'.repeat(68)]) {
         const below = projectFire({ ...scenario, nominal });
@@ -108,7 +112,7 @@ test('a return just below 50 percent misses the March goal and requires a positi
 test('distinguishes exact two-month growth from a return just below the threshold', () => {
     const scenario = { ...input, start: '2027-03', target: '2027-05', goal: 225, contribution: 0 };
     const exact = projectFire({ ...scenario, nominal: '12874.6337890625' });
-    assert.equal(exact.required, 0);
+    assert.equal(exact.required, '0');
     assert.equal(exact.reached, '2027-05');
     const below = projectFire({ ...scenario, nominal: '12874.6337890624' + '9'.repeat(63) });
     assert.deepEqual([below.required > 0 && below.required < 0.01, below.reached], [true, '2027-06']);
@@ -190,5 +194,14 @@ test('distinguishes a required contribution just below one kopeck from exactly o
     for (const [nominal, expected] of [['0', '0,01₽'], ['1e-30', '<0,01₽']]) {
         const outputs = submitProjection(dataset, { target: '2035-07', contribution: '0.01', nominal, inflation: '0' });
         assert.equal(outputs['[data-required]'].textContent.replace(/\s/gu, ''), expected, nominal);
+    }
+});
+
+test('displays the exact required one-month contribution above the safe integer limit', () => {
+    for (const [goal, expected] of [['9007199254740993', '9007199254740993,00₽'],
+            ['9007199254740993.01', '9007199254740993,01₽']]) {
+        const outputs = submitProjection({ capital: '0', goal, start: '2027-03' },
+                { target: '2027-04', contribution: '0', nominal: '0', inflation: '0' });
+        assert.equal(outputs['[data-required]'].textContent.replace(/\s/gu, ''), expected);
     }
 });

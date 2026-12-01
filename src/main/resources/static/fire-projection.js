@@ -118,8 +118,8 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const shortfall = growthShortfall(months, horizon.growth);
     const requiredAmount = shortfall.isPositive() ? shortfall.div(horizon.payments) : new FireDecimal(0);
     const requiredBelowKopeck = requiredAmount.isPositive() && requiredAmount.lt('0.01');
-    const required = requiredAmount.isPositive() ? Math.max(Number.MIN_VALUE, requiredAmount.toNumber()) : 0;
-    if (!Number.isFinite(Number(projected)) || !Number.isFinite(required)) return null;
+    const required = requiredAmount.toString();
+    if (!Number.isFinite(Number(projected)) || !Number.isFinite(Number(required))) return null;
 
     let reached = null;
     let beyondCalendar = false;
