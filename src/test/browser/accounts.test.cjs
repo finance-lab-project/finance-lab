@@ -514,4 +514,13 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     await submitScenario.click();
     await assertScenarioAmounts(9007199254740993n, 1);
     assert.equal(await reached.innerText(), 'Цель недостижима при этих условиях');
+
+    await form.evaluate(element => {
+        element.dataset.capital = '3.03';
+        element.dataset.goal = '1';
+    });
+    await form.locator('[name=target]').fill('2028-03');
+    await form.locator('[name=inflation]').fill('500');
+    await submitScenario.click();
+    assert.equal((await form.locator('[data-projected]').textContent()).replace(/\s/gu, ''), '0,51₽');
 });

@@ -190,6 +190,12 @@ test('rounds an exact half-kopeck projection up in the localized result', () => 
     }
 });
 
+test('rounds a whole-year half-kopeck balance with a recurring annual factor up', () => {
+    const outputs = submitProjection({ capital: '3.03', goal: '1', start: '2027-03' },
+            { target: '2028-03', contribution: '0', nominal: '0', inflation: '500' });
+    assert.equal(outputs['[data-projected]'].textContent.replace(/\s/gu, ''), '0,51₽');
+});
+
 test('displays a projected balance above the safe integer limit without losing a ruble', () => {
     const outputs = submitProjection({
         capital: '9007199254740993', goal: '9007199254740994', start: '2027-03',

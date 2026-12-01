@@ -124,7 +124,12 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     }
 
     const horizon = terms(months);
-    const projected = balance(horizon).toString();
+    // In a whole-year projection without payments, multiply the principal before
+    // dividing so a recurring annual ratio cannot truncate an exact currency midpoint.
+    const projectedBalance = flow.isZero() && months % 12 === 0
+            ? principal.times(nominalBase.pow(months / 12)).div(inflationBase.pow(months / 12))
+            : balance(horizon);
+    const projected = projectedBalance.toString();
     const shortfall = growthShortfall(months, horizon.growth);
     const requiredAmount = shortfall.isPositive() ? shortfall.div(horizon.payments) : new FireDecimal(0);
     const requiredBelowKopeck = requiredAmount.isPositive() && requiredAmount.lt('0.01');
