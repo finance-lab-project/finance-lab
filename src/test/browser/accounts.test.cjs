@@ -463,6 +463,17 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
         assert.equal(await reached.innerText(), expected, nominal);
     }
 
+    await editFire(page, 101);
+    await form.locator('[name=target]').fill('2035-07');
+    await form.locator('[name=contribution]').fill('0.01');
+    await form.locator('[name=inflation]').fill('0');
+    const oneKopeck = currency.format(0.01).replace(/\s/gu, '');
+    for (const [nominal, expected] of [['0', oneKopeck], ['1e-30', '<' + oneKopeck]]) {
+        await form.locator('[name=nominal]').fill(nominal);
+        await form.locator('button[type=submit]').click();
+        assert.equal((await form.locator('[data-required]').textContent()).replace(/\s/gu, ''), expected, nominal);
+    }
+
     await page.goto(investments);
     const account = page.locator('.investment-account').filter({ hasText: 'Projection balance' });
     await account.locator('[name="closingValue"]').fill('0');

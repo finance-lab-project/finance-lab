@@ -116,7 +116,9 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const horizon = terms(months);
     const projected = balance(horizon).toString();
     const shortfall = growthShortfall(months, horizon.growth);
-    const required = shortfall.isPositive() ? Math.max(Number.MIN_VALUE, shortfall.div(horizon.payments).toNumber()) : 0;
+    const requiredAmount = shortfall.isPositive() ? shortfall.div(horizon.payments) : new FireDecimal(0);
+    const requiredBelowKopeck = requiredAmount.isPositive() && requiredAmount.lt('0.01');
+    const required = requiredAmount.isPositive() ? Math.max(Number.MIN_VALUE, requiredAmount.toNumber()) : 0;
     if (!Number.isFinite(Number(projected)) || !Number.isFinite(required)) return null;
 
     let reached = null;
@@ -159,7 +161,7 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
             beyondCalendar = true;
         }
     }
-    return { projected, required, reached, beyondCalendar };
+    return { projected, required, requiredBelowKopeck, reached, beyondCalendar };
 }
 
 function bindProjection(form) {
@@ -181,7 +183,7 @@ function bindProjection(form) {
         if (scenario === null) return;
         // Intl formats the decimal string without narrowing it to a Number.
         form.querySelector('[data-projected]').textContent = formatter.format(scenario.projected);
-        form.querySelector('[data-required]').textContent = scenario.required > 0 && scenario.required < 0.01
+        form.querySelector('[data-required]').textContent = scenario.requiredBelowKopeck
                 ? '< ' + formatter.format(0.01) : formatter.format(scenario.required);
         form.querySelector('[data-reached]').textContent = scenario.reached
                 ?? (scenario.beyondCalendar ? data.beyond : data.unreachable);

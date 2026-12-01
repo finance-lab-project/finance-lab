@@ -4,7 +4,7 @@ const { projectFire } = require('../../main/resources/static/fire-projection.js'
 const input = { start: '2026-11', target: '2027-11', capital: 100, goal: 220, contribution: 10, nominal: 0, inflation: 0 };
 
 test('real end-month flows and a calendar goal date', () => {
-    const expected = { projected: '220', required: 10, reached: '2027-11', beyondCalendar: false };
+    const expected = { projected: '220', required: 10, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false };
     assert.deepEqual(projectFire(input), expected);
     assert.deepEqual(projectFire({ ...input, nominal: 8, inflation: 8 }), expected);
 });
@@ -18,7 +18,7 @@ test('positive real growth compounds end-of-month contributions', () => {
 
 test('an exact annual growth boundary reaches the goal in the twelfth month', () => {
     assert.deepEqual(projectFire({ ...input, goal: 150, nominal: 50, contribution: 0 }), {
-        projected: '150', required: 0, reached: '2027-11', beyondCalendar: false
+        projected: '150', required: 0, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false
     });
 });
 
@@ -36,7 +36,7 @@ test('end-of-month contributions reach an exact whole-year goal in the twelfth m
     const scenario = { ...input, capital: 0, goal: 527345, contribution: 2048, nominal: 12874.6337890625 };
     const { projected, ...result } = projectFire(scenario);
     assert.ok(Math.abs(Number(projected) - 527345) < 1e-9);
-    assert.deepEqual(result, { required: 2048, reached: '2027-11', beyondCalendar: false });
+    assert.deepEqual(result, { required: 2048, requiredBelowKopeck: false, reached: '2027-11', beyondCalendar: false });
     assert.equal(projectFire({ ...scenario, goal: 527345.01 }).reached, '2027-12');
 });
 
@@ -153,7 +153,7 @@ test('rates below the supported magnitude are rejected before comparing balances
     assert.equal(projectFire({ ...scenario, inflation: '1e-400' }), null);
 });
 
-test('displays a projected balance above the safe integer limit without losing a ruble', () => {
+function submitProjection(dataset, values) {
     const { readFileSync } = require('node:fs');
     const { runInNewContext } = require('node:vm');
     const script = readFileSync(require.resolve('../../main/resources/static/fire-projection.js'), 'utf8');
@@ -161,9 +161,8 @@ test('displays a projected balance above the safe integer limit without losing a
             .map(name => [`[data-${name}]`, {}]));
     let submit;
     const form = {
-        dataset: { capital: '9007199254740993', goal: '9007199254740994', start: '2027-03',
-            unreachable: 'Цель недостижима при этих условиях' },
-        elements: Object.fromEntries(Object.entries({ target: '2027-04', contribution: '0', nominal: '0', inflation: '0' })
+        dataset,
+        elements: Object.fromEntries(Object.entries(values)
                 .map(([name, value]) => [name, { value }])),
         querySelector: selector => outputs[selector],
         addEventListener: (type, listener) => { if (type === 'submit') submit = listener; }
@@ -173,7 +172,23 @@ test('displays a projected balance above the safe integer limit without losing a
         document: { documentElement: { lang: 'ru' }, querySelectorAll: () => [form] }
     });
     submit({ preventDefault() {} });
+    return outputs;
+}
+
+test('displays a projected balance above the safe integer limit without losing a ruble', () => {
+    const outputs = submitProjection({
+        capital: '9007199254740993', goal: '9007199254740994', start: '2027-03',
+        unreachable: 'Цель недостижима при этих условиях'
+    }, { target: '2027-04', contribution: '0', nominal: '0', inflation: '0' });
     assert.equal(outputs['[data-projected]'].textContent.replace(/\s/gu, ''), '9007199254740993,00₽');
     assert.equal(outputs['[data-required]'].textContent.replace(/\s/gu, ''), '1,00₽');
     assert.equal(outputs['[data-reached]'].textContent, 'Цель недостижима при этих условиях');
+});
+
+test('distinguishes a required contribution just below one kopeck from exactly one kopeck', () => {
+    const dataset = { capital: '100', goal: '101', start: '2027-03' };
+    for (const [nominal, expected] of [['0', '0,01₽'], ['1e-30', '<0,01₽']]) {
+        const outputs = submitProjection(dataset, { target: '2035-07', contribution: '0.01', nominal, inflation: '0' });
+        assert.equal(outputs['[data-required]'].textContent.replace(/\s/gu, ''), expected, nominal);
+    }
 });
