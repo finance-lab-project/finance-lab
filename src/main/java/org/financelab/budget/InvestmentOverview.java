@@ -213,7 +213,9 @@ class InvestmentOverview {
                 previous = value;
                 return;
             }
-            if (value == null || value.signum() < 0) {
+            // With a positive prior close, validate the valuation before the current day's flow below.
+            boolean hasPositiveBase = firstObservation != null && previous.signum() > 0;
+            if (value == null || (value.signum() < 0 && !hasPositiveBase)) {
                 incomplete = true;
                 previous = value;
                 firstObservation = peakDate = null;
@@ -228,8 +230,8 @@ class InvestmentOverview {
                 }
             } else if (previous.signum() != 0 || flow.signum() > 0) {
                 // Same-day external flows are applied at the close, except when funding an empty portfolio.
-                var base = previous.signum() > 0 ? previous : flow;
-                var beforeFlow = previous.signum() > 0 ? value.subtract(flow) : value;
+                var base = hasPositiveBase ? previous : flow;
+                var beforeFlow = hasPositiveBase ? value.subtract(flow) : value;
                 if (previous.signum() < 0 || beforeFlow.signum() < 0) {
                     incomplete = true;
                     firstObservation = peakDate = value.signum() > 0 ? day : null;

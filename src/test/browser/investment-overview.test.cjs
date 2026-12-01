@@ -291,6 +291,30 @@ test('external flows across zero preserve the original drawdown window', async t
     await assertPerformance('50');
 });
 
+test('a market decline remains visible when a same-day withdrawal makes the balance negative', async t => {
+    const page = await demoPage(t);
+    await signInNewOwner(page);
+    await page.goto('/investments/2026-11');
+    await createAccount(page);
+    const ledgerUrl = page.url();
+    await switchLanguage(page, 'en');
+
+    await addTransaction(page, 'TRANSFER_IN', { date: '2026-11-24', amount: '100000' });
+    await addTransaction(page, 'BUY', {
+        date: '2026-11-26', instrument: 'DRAWDEMO', units: '1000', unitPrice: '100',
+    });
+    await addTransaction(page, 'TRANSFER_OUT', { date: '2026-11-27', amount: '110000' });
+
+    await page.goto(ledgerUrl);
+    const rub = page.locator('#ledger-overview [data-currency="RUB"]');
+    assert.equal(await rub.locator('[data-net-invested]').innerText(), '-10000');
+    assert.equal(await rub.locator('[data-drawdown]').innerText(), '−10%');
+    assert.equal(await rub.locator('[data-investment-result]').innerText(), '+8000 RUB');
+    assert.equal(await rub.locator('[data-peak-date]').getAttribute('datetime'), '2026-11-26');
+    assert.equal(await rub.locator('[data-first-observation]').getAttribute('datetime'), '2026-11-24');
+    assert.equal(await rub.locator('[data-performance-incomplete]').count(), 0);
+});
+
 test('a stale quote breaks the overview drawdown window until a fresh quote arrives', async t => {
     const page = await demoPage(t);
     await signInNewOwner(page);
