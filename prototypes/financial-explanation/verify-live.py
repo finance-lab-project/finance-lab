@@ -1,6 +1,7 @@
-"""Run the synthetic direct and MCP cases using the repository's subscription preflight."""
+"""Run the synthetic direct and MCP cases with a signed-in ChatGPT subscription."""
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -8,8 +9,6 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "ops" / "agents"))
-import subscription
 
 SCENARIOS = ("complete", "missing-observation")
 PATHS = ("direct", "mcp")
@@ -21,8 +20,12 @@ def run_case(scenario, path):
     node = shutil.which("node")
     if not node:
         raise RuntimeError("Node.js is required for the synthetic fixture")
-    env = subscription.environment()
-    args = [subscription.binary(), "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
+    codex = shutil.which("codex")
+    if not codex:
+        raise RuntimeError("The signed-in Codex CLI is required for live verification")
+    env = {key: os.environ[key] for key in os.environ
+           if key not in {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"}}
+    args = [codex, "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
             "--skip-git-repo-check", "--sandbox", "read-only", "--disable", "apps",
             "--disable", "shell_tool", "--disable", "unified_exec", "-c", 'web_search="disabled"',
             "-c", 'model_provider="openai"', "-c", 'forced_login_method="chatgpt"', "--json"]
@@ -38,7 +41,6 @@ def run_case(scenario, path):
                  "-c", "mcp_servers.fixture.required=true"]
         prompt = (f"Read scenario {scenario} once with the fixture server's read_opening_balance tool. "
                   f"Use only the returned figures. {QUESTION}")
-    subscription.preflight()
     with tempfile.TemporaryDirectory() as work:
         output = Path(work, "answer.txt")
         result = subprocess.run(args + ["-o", str(output), "-"], cwd=work, env=env, input=prompt,
@@ -78,5 +80,5 @@ if __name__ == "__main__":
         for scenario in ([options.scenario] if options.scenario else SCENARIOS):
             for path in ([options.path] if options.path else PATHS):
                 print(json.dumps(run_case(scenario, path), ensure_ascii=False), flush=True)
-    except (subscription.Waiting, RuntimeError, OSError, subprocess.SubprocessError) as error:
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

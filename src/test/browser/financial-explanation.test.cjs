@@ -1,6 +1,19 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { resolve } = require('node:path');
 const { test } = require('node:test');
 const { compare, readViaMcp, withMcpSession } = require('../../../prototypes/financial-explanation/compare.cjs');
+
+test('live verifier shows help with no account environment', () => {
+    const verifier = resolve(__dirname, '../../../prototypes/financial-explanation/verify-live.py');
+    const help = execFileSync('python3', [verifier, '--help'], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH },
+        timeout: 5000
+    });
+    assert.match(help, /--scenario \{complete,missing-observation\}/);
+    assert.match(help, /--path \{direct,mcp\}/);
+});
 
 for (const scenario of ['complete', 'missing-observation']) {
     test(`direct and MCP explanations use the same synthetic figures for ${scenario}`, async () => {

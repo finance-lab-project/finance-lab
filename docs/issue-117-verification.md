@@ -1,6 +1,6 @@
 # Synthetic opening-balance explanation
 
-Run the comparison from the repository root with Node.js.
+Run the comparison from the repository root with Node.js. The acceptance tests also use Python 3 to check the live verifier's help without a signed-in account.
 
 ```sh
 node prototypes/financial-explanation/compare.cjs complete
@@ -41,11 +41,11 @@ Both complete answers cited the fixture and used 100,000 − (−50,000) and 100
 
 ### Run the live comparison
 
-On a Mac with the signed-in CLI and Node.js, run the following from the checkout for PR #152.
+On a Mac with Python 3, Node.js and the Codex CLI signed in with ChatGPT, run the following from the checkout for PR #152.
 
 ```sh
 set -o pipefail
 python3 prototypes/financial-explanation/verify-live.py | tee issue-117-live.jsonl
 ```
 
-Each case checks the included subscription allowance before starting a separate temporary conversation. The direct prompt receives the fixture reader's figures. The MCP prompt receives the scenario name and obtains the figures through the local read-only tool. Each completed case prints one JSON record containing the answer, completed turns, tool calls and CLI-reported token usage. Compare the answers with the two expected outcomes above. The CLI does not expose a per-request price or an underlying model request count. To repeat just one case, pass, for example, `--scenario missing-observation --path mcp`.
+Each case starts a separate temporary conversation with the CLI configured to require ChatGPT login. The verifier clears API key and endpoint overrides from the CLI environment. The direct prompt receives the fixture reader's figures. The MCP prompt receives the scenario name and obtains the figures through the local read-only tool. Each completed case prints one JSON record containing the answer, completed turns, tool calls and CLI-reported token usage. Compare the answers with the two expected outcomes above. The CLI does not expose a per-request price or an underlying model request count. To repeat just one case, pass, for example, `--scenario missing-observation --path mcp`.
