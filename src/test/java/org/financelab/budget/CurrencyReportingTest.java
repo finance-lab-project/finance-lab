@@ -52,6 +52,10 @@ class CurrencyReportingTest {
                         .param("units", date.endsWith("27") ? "2" : "1").param("unitPrice", "1000"))
                         .andExpect(status().isFound());
             }
+            // A second synthetic bond has no payment schedule in this month.
+            mvc.perform(post(ledger).principal(() -> "owner-a").param("date", "2026-11-27")
+                    .param("type", "BUY").param("currency", "RUB").param("instrument", "XX0000000041")
+                    .param("units", "3").param("unitPrice", "500")).andExpect(status().isFound());
             var terms = new LinkedMultiValueMap<String, String>();
             Map.of("instrument", bond, "paymentDate", "2026-12-03", "recordDate", "2026-11-30",
                     "perUnit", "30", "currency", "RUB", "dayCount", "Actual/365 Fixed").forEach(terms::set);
@@ -61,7 +65,8 @@ class CurrencyReportingTest {
             mvc.perform(post(path).principal(() -> "owner-a").params(terms)).andExpect(status().isFound());
             var report = page(mvc, path);
             assertThat(report.select("[data-expected]").eachText()).containsExactly("Ожидаемая выплата: 60 RUB");
-            assertThat(report.text()).contains("2026-12-03", "2026-11-30", "Actual/365 Fixed");
+            assertThat(report.text()).contains("2026-12-03", "2026-11-30", "Actual/365 Fixed",
+                    "Для облигаций без графика сумма купонов неизвестна");
             assertThat(app.getBean(InvestmentLedger.class).income("owner-a", month, month)).isEmpty();
             mvc.perform(get(path).principal(() -> "owner-b")).andExpect(status().isNotFound());
             mvc.perform(post(path).principal(() -> "owner-b").params(terms)).andExpect(status().isNotFound());
