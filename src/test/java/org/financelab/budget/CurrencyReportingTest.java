@@ -274,20 +274,101 @@ class CurrencyReportingTest {
     }
 
     @Test
+    void openingLegacyTickerSnapshotReconcilesTheDisplayWithoutReplacingTheManualReceipt() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            var month = YearMonth.of(2026, 11);
+            store.addAccount("owner-a", "Archived mixed symbols");
+            long id = store.read("owner-a", month).getLast().id();
+            String path = "/investments/2026-11/accounts/" + id + "/ledger";
+            String isin = "XX0000000033";
+            for (var trade : List.of(List.of("23", "BUY", "DEMOF", "1"), List.of("24", "SELL", isin, "1"),
+                    List.of("25", "BUY", isin, "0.5"), List.of("26", "BUY", "DEMOF", "0.5"))) {
+                mvc.perform(post(path).principal(() -> "owner-a").param("date", "2026-11-" + trade.get(0))
+                        .param("type", trade.get(1)).param("instrument", trade.get(2)).param("units", trade.get(3))
+                        .param("unitPrice", "40").param("currency", "RUB")).andExpect(status().isFound());
+            }
+            var entries = app.getBean(InvestmentLedger.class).read("owner-a", id);
+            var archive = app.getBean(MarketValuations.class).asOf(entries, LocalDate.parse("2026-11-28"));
+            var json = app.getBean(tools.jackson.databind.json.JsonMapper.class);
+            var original = json.writeValueAsString(archive);
+            assertThat(archive).hasSize(2);
+            assertThat(original).contains("-20");
+            String stamp = "2026-11-28T11:00:00Z";
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO investment_stock_refresh(account_id, succeeded_at, positions, failed) VALUES (?,?,?,1)
+                    """).params(id, stamp, original).update();
+            var panel = page(mvc, path).expectFirst("#market-valuations");
+            assertThat(panel.attr("data-succeeded-at")).isEqualTo(stamp);
+            assertThat(panel.attr("data-failed")).isEqualTo("true");
+            var positions = json.readValue(panel.attr("data-quotes"), MarketValuations.Position[].class);
+            assertThat(positions).singleElement().satisfies(p -> {
+                assertThat(p.instrument()).isEqualTo(isin);
+                assertThat(p.units()).isEqualTo("1");
+                assertThat(p.value()).isEqualTo("40");
+            });
+            assertThat(app.getBean(StockRefreshes.class).saved(id))
+                    .isEqualTo(new StockRefreshes.Saved(stamp, original, true));
+        }
+    }
+
+    @Test
+    void legacyQuoteCannotSurviveAmbiguityOrBeOverwrittenByAPartialRefreshAfterARename() {
+        try (var app = start()) {
+            var store = app.getBean(InvestmentStore.class);
+            store.addAccount("owner-a", "Legacy price");
+            long id = store.read("owner-a", YearMonth.of(2026, 11)).getLast().id();
+            var date = LocalDate.parse("2026-11-27");
+            var entries = List.of("ARCHIVED", "XX0000000017").stream().map(symbol ->
+                    new InvestmentLedger.Entry(0, date.toString(), InvestmentLedger.Type.BUY,
+                            symbol, "1", "40", "", "RUB", "")).toList();
+            var markets = app.getBean(MarketValuations.class);
+            var old = markets.positions(entries, date, symbol ->
+                    new MarketValuations.Quote(symbol, date, "OLD", "RUB", new BigDecimal("40"), null, null));
+            var json = app.getBean(tools.jackson.databind.json.JsonMapper.class);
+            var snapshot = json.writeValueAsString(old);
+            String stamp = "2026-11-28T11:00:00Z";
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO investment_stock_refresh(account_id,succeeded_at,positions,failed) VALUES (?,?,?,1)
+                    """).params(id, stamp, snapshot).update();
+            var stocks = app.getBean(StockRefreshes.class);
+            var key = new ExposureMappings.DatedTicker("ARCHIVED", date);
+            var mappings = app.getBean(ExposureMappings.class);
+            mappings.recordAlias("owner-a", key, "XX0000000041");
+            assertThatThrownBy(() -> stocks.refresh(id, entries,
+                    Clock.fixed(Instant.parse("2026-11-29T11:00:00Z"), ZoneOffset.UTC)))
+                    .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+            assertThat(stocks.saved(id)).isEqualTo(new StockRefreshes.Saved(stamp, snapshot, true));
+
+            mappings.markAmbiguous("owner-a", key);
+            var display = stocks.forDisplay("owner-a", id, entries);
+            assertThat(display.succeededAt()).isEqualTo(stamp);
+            var rows = json.readValue(display.positions(), MarketValuations.Position[].class);
+            assertThat(rows).filteredOn(row -> row.instrument().equals("ARCHIVED"))
+                    .singleElement().satisfies(row -> assertThat(row.value()).isNull());
+            assertThat(rows).filteredOn(row -> row.instrument().equals("XX0000000017"))
+                    .singleElement().satisfies(row -> assertThat(row.value()).isEqualTo("40"));
+            assertThat(stocks.saved(id).positions()).isEqualTo(snapshot);
+        }
+    }
+
+    @Test
     void stockSourceKeepsItsPartialSnapshotWhenAPreviouslyDatedQuoteDisappears() throws Exception {
         var first = Clock.fixed(Instant.parse("2026-11-28T20:59:00Z"), ZoneOffset.UTC);
         var next = Clock.fixed(Instant.parse("2026-11-29T20:59:00Z"), ZoneOffset.UTC);
         var tradeDate = LocalDate.parse("2026-11-27");
         var provider = new MoexQuotes() {
             @Override
-            MarketValuations.Quote latest(String instrument, LocalDate date) {
-                if (instrument.equals("NOQUOTE") || (instrument.equals("DROPS") && date.isAfter(tradeDate.plusDays(1)))) {
+            MarketValuations.Quote latest(String instrument, LocalDate date,
+                    java.util.function.Function<ExposureMappings.DatedTicker, String> identify) {
+                if (instrument.equals("NOQUOTE") || (instrument.equals("XX0000000025") && date.isAfter(tradeDate.plusDays(1)))) {
                     return null;
                 }
                 return new MarketValuations.Quote(instrument, tradeDate, "TEST", "RUB", new BigDecimal("120"), null, null);
             }
         };
-        var trades = List.of("QUOTED", "DROPS", "NOQUOTE").stream().map(instrument ->
+        var trades = List.of("XX0000000017", "XX0000000025", "NOQUOTE").stream().map(instrument ->
                 new InvestmentLedger.Entry(0, "2026-11-27", InvestmentLedger.Type.BUY,
                         instrument, "2", "100", "", "RUB", "")).toList();
         long account;
@@ -300,7 +381,7 @@ class CurrencyReportingTest {
             assertThat(stocks.saved(account).succeededAt()).isNull();
             success = stocks.refresh(account, trades, first);
             assertThat(success.succeededAt()).isEqualTo(first.instant().toString());
-            assertThat(success.positions()).contains("2026-11-27", "TEST", "240", "QUOTED", "DROPS", "NOQUOTE");
+            assertThat(success.positions()).contains("2026-11-27", "TEST", "240", "XX0000000017", "XX0000000025", "NOQUOTE");
         }
         try (var app = start(provider)) {
             var stocks = app.getBean(StockRefreshes.class);
@@ -318,7 +399,7 @@ class CurrencyReportingTest {
 
             var recovered = stocks.refresh(account, List.of(trades.getFirst(), trades.getLast()), next);
             assertThat(recovered.succeededAt()).isEqualTo(next.instant().toString());
-            assertThat(recovered.positions()).contains("QUOTED", "NOQUOTE").doesNotContain("DROPS");
+            assertThat(recovered.positions()).contains("XX0000000017", "NOQUOTE").doesNotContain("XX0000000025");
             assertThat(stocks.saved(account)).isEqualTo(recovered);
         }
     }

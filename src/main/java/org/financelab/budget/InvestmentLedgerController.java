@@ -32,18 +32,16 @@ import org.springframework.web.server.ResponseStatusException;
 class InvestmentLedgerController {
     private final InvestmentLedger ledger;
     private final InstrumentCatalogue catalogue;
-    private final MarketValuations valuations;
     private final ExchangeRates rates;
     private final CurrencyBalances currencies;
     private final StockRefreshes stockRefreshes;
     private final InvestmentOverview overview;
 
-    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue, MarketValuations valuations,
+    InvestmentLedgerController(InvestmentLedger ledger, InstrumentCatalogue catalogue,
                                ExchangeRates rates, CurrencyBalances currencies, StockRefreshes stockRefreshes,
                                InvestmentOverview overview) {
         this.ledger = ledger;
         this.catalogue = catalogue;
-        this.valuations = valuations;
         this.rates = rates;
         this.currencies = currencies;
         this.stockRefreshes = stockRefreshes;
@@ -66,7 +64,7 @@ class InvestmentLedgerController {
         String owner = PilotIdentity.ownerId(principal);
         ledger.accountName(owner, accountId).orElseThrow(InvestmentLedgerController::notFound);
         response.setHeader("Cache-Control", "no-store");
-        return valuations.current(ledger.read(owner, accountId));
+        return stockRefreshes.current(owner, ledger.read(owner, accountId), Clock.systemUTC());
     }
 
     @PostMapping(value = "/valuations", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -215,7 +213,7 @@ class InvestmentLedgerController {
         model.addAttribute("periodTitle", BudgetPeriod.title(month));
         model.addAttribute("valuationDate", currencies.valuationDate(month));
         model.addAttribute("ledgerPath", path);
-        model.addAttribute("stockRefresh", stockRefreshes.saved(accountId));
+        model.addAttribute("stockRefresh", stockRefreshes.forDisplay(owner, accountId, entries));
         model.addAttribute("types", Type.values());
         model.addAttribute("entries", entries);
         var imports = ledger.importedTrades(owner, accountId);
