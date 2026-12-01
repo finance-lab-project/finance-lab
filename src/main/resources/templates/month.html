@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${title} · Finance Lab|">Месяц · Finance Lab</title>
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
     <link rel="stylesheet" th:href="@{/budget.css}">
     <script th:replace="~{period-picker :: script}"></script>
     <script defer th:src="@{/money.js}"></script>
@@ -15,7 +16,7 @@
 <header class="app-bar">
     <span class="brand">Finance Lab</span>
     <form th:replace="~{language :: picker(@{/months/{p}(p=${period},edit=${editing ? true : null})})}"></form>
-    <form th:action="@{/logout}" method="post"><button class="text-button" th:text="#{ui.sign-out}">Выйти</button></form>
+    <div th:replace="~{account-actions :: controls(false)}"></div>
 </header>
 <div class="layout">
     <aside>
