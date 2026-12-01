@@ -106,21 +106,19 @@ class CapitalAllocationTest {
                 .param("classes", "equity=75\nbond=25").param("currencies", "USD=60\nEUR=25")
                 .param("factors", "Energy=60")).andExpect(status().is3xxRedirection());
         var mapped = allocation.at(owner, accounts, seven);
-        assertThat(mapped.holdings().stream().filter(h -> !h.cash())).singleElement().satisfies(holding -> {
-            assertThat(holding.identifier()).isEqualTo(isin);
-            assertThat(holding.rubles()).isEqualByComparingTo("40");
-            assertThat(holding.mapping().instrument()).isEqualTo(isin);
-            assertThat(holding.mapping().effective()).isEqualTo(LocalDate.parse("2026-12-01"));
-        });
-        // A later report can still link the original trades and disclosure during an ISS outage.
+        var fund = holding(mapped, isin);
+        assertThat(fund.rubles()).isEqualByComparingTo("40");
+        assertThat(fund.mapping().instrument()).isEqualTo(isin);
+        assertThat(fund.mapping().effective()).isEqualTo(LocalDate.parse("2026-12-01"));
+
+        // Reopen with no provider response after viewing the report, without refreshing the ledger.
         when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(null);
-        var reopened = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
-        var offline = reopened.at(owner, accounts, seven);
-        assertThat(offline.holdings()).filteredOn(h -> !h.cash()).singleElement().satisfies(holding -> {
-            assertThat(holding.identifier()).isEqualTo(isin);
-            assertThat(holding.mapping().source()).isEqualTo("Synthetic fund disclosure");
-            assertThat(holding.value()).isNull();
-        });
+        var offline = live.at(owner, accounts, seven);
+        assertTotals(offline, "100", "100");
+        assertThat(holding(offline, isin).mapping().source()).isEqualTo("Synthetic fund disclosure");
+        var aged = live.at(owner, accounts, seven.plusDays(1));
+        assertTotals(aged, "100", "60");
+        assertThat(holding(aged, isin).tradeDate()).isEqualTo("2026-11-27");
         assertBreakdown(mapped.ownership(), Map.of("cash", "60", "fund", "40"));
         assertBreakdown(mapped.lookThrough(), Map.of("cash", "60", "equity", "30", "bond", "10"));
         assertBreakdown(mapped.currencies(), Map.of("RUB", "60", "USD", "24", "EUR", "10", "unknown", "6"));
@@ -190,10 +188,7 @@ class CapitalAllocationTest {
                 .andExpect(status().is(422));
         assertThat(exposures.at(owner, seven)).doesNotContainKey("DEMOF");
         // Even a disclosure written by an older version must not attach to this shared ticker.
-        app.getBean(JdbcClient.class).sql("""
-                INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
-                VALUES (?, 'DEMOF', '2026-12-01', 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
-                """).param(owner).update();
+        legacyDisclosure("DEMOF", LocalDate.parse("2026-12-01"));
         when(moex.latest(eq("DEMOF"), eq(seven), any())).thenReturn(quote("XX0000000025", seven, "RUB", 4000));
         stubClose(isin, seven, seven, "RUB", 40);
         var ambiguous = live.at(owner, accounts, seven);
@@ -276,7 +271,7 @@ class CapitalAllocationTest {
         refresh(id, nextClock);
         org.mockito.Mockito.doThrow(unavailable)
                 .when(moex).latest(eq(isin), any(LocalDate.class), any());
-        assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
+        assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("105");
         assertThat(live.at(owner, accounts, nextDay).covered()).isEqualByComparingTo("110");
     }
 
@@ -292,20 +287,15 @@ class CapitalAllocationTest {
         trade(account.id(), newer.toString(), Type.SELL, "REUSED", "1", "40", "fund");
         exposures.recordAlias(owner, new ExposureMappings.DatedTicker("REUSED", older), isin);
         exposures.recordAlias(owner, new ExposureMappings.DatedTicker("REUSED", newer), replacement);
-        app.getBean(JdbcClient.class).sql("""
-                INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
-                VALUES (?, 'REUSED', ?, 'Legacy', 'fund', 'equity=100', '')
-                """).params(owner, older.toString()).update();
+        legacyDisclosure("REUSED", older);
         stubClose(isin, seven, close, "RUB", 70);
         stubClose(replacement, seven, close, "RUB", 40);
-        var report = live.at(owner, accounts, seven);
-        assertThat(holding(report, isin).mapping()).isNull();
-        assertThat(holding(report, replacement).mapping()).isNull();
-
         refresh(account.id(), Clock.fixed(seven.atStartOfDay().toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
         assertThat(refreshes.retainedQuotes(account.id(), seven)).hasSize(2);
         org.mockito.Mockito.reset(moex);
-        report = live.at(owner, accounts, seven);
+        var report = live.at(owner, accounts, seven);
+        assertThat(holding(report, isin).mapping()).isNull();
+        assertThat(holding(report, replacement).mapping()).isNull();
         assertThat(holding(report, isin).rubles()).isEqualByComparingTo("70");
         assertThat(holding(report, replacement).rubles()).isEqualByComparingTo("-40");
         assertThat(report.covered()).isEqualByComparingTo("30");
@@ -397,6 +387,13 @@ class CapitalAllocationTest {
         assertTotals(closed, "0", "0");
         assertThat(closed.unpriced()).isZero();
         verify(moex, never()).latest(eq(isin), eq(sellDate), any());
+    }
+
+    private void legacyDisclosure(String ticker, LocalDate date) {
+        app.getBean(JdbcClient.class).sql("""
+                INSERT INTO fire_exposure_mapping (owner, instrument, effective, source, direct, classes, factors)
+                VALUES (?, ?, ?, 'Legacy ticker disclosure', 'fund', 'equity=100', 'Energy=100')
+                """).params(owner, ticker, date.toString()).update();
     }
 
     private StockRefreshes.Saved refresh(long account, Clock clock) {

@@ -43,17 +43,19 @@ class StockRefreshes {
                 .query((rs, i) -> json.readValue(rs.getString(1), MarketValuations.Quote.class)).list();
     }
 
+    void retain(long account, MarketValuations.Quote quote) {
+        jdbc.sql("""
+                INSERT INTO investment_verified_quote(account_id, instrument, trade_date, evidence) VALUES (?, ?, ?, ?)
+                ON CONFLICT(account_id, instrument, trade_date) DO UPDATE SET evidence = excluded.evidence
+                """).params(account, quote.instrument(), quote.tradeDate().toString(), json.writeValueAsString(quote)).update();
+    }
+
     private void retainVerified(long account, List<InvestmentLedger.Entry> entries, LocalDate date) {
         String owner = jdbc.sql("SELECT owner FROM investment_account WHERE id = ?").param(account).query(String.class).single();
         var identify = markets.identities(owner, mappings);
         markets.identifiedPositions(entries, date, identify, id -> {
             var quote = markets.verifiedQuote(id, date, identify);
-            if (quote != null) {
-                jdbc.sql("""
-                        INSERT INTO investment_verified_quote(account_id, instrument, trade_date, evidence) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(account_id, instrument, trade_date) DO UPDATE SET evidence = excluded.evidence
-                        """).params(account, id, quote.tradeDate().toString(), json.writeValueAsString(quote)).update();
-            }
+            if (quote != null) retain(account, quote);
             return quote;
         });
     }

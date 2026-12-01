@@ -5,8 +5,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -43,6 +45,9 @@ class CapitalAllocation {
         var entries = new ArrayList<InvestmentLedger.Entry>();
         var incomplete = new ArrayList<String>();
         var retained = new LinkedHashMap<String, MarketValuations.Quote>();
+        var identify = markets.identities(owner, mappings);
+        var accountsByInstrument = new LinkedHashMap<String, Set<Long>>();
+        var savedTypes = new LinkedHashMap<String, String>();
         for (var account : selected) {
             var history = ledger.overviewHistory(owner, account.id(), date);
             if (history.latestOpening() != null && history.unknownOpeningComposition()) {
@@ -55,6 +60,14 @@ class CapitalAllocation {
                 }
             }
             entries.addAll(history.entries());
+            for (var entry : history.entries()) {
+                if (!entry.type().trade()) continue;
+                var id = markets.holdingId(entry, identify);
+                accountsByInstrument.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(account.id());
+                if (!entry.instrumentType().equals("unknown")) {
+                    savedTypes.merge(id, entry.instrumentType(), (first, next) -> first.equals(next) ? first : "unknown");
+                }
+            }
             for (var quote : stockRefreshes.retainedQuotes(account.id(), date)) {
                 retained.merge(quote.instrument(), quote,
                         (first, next) -> next.tradeDate().isAfter(first.tradeDate()) ? next : first);
@@ -67,18 +80,11 @@ class CapitalAllocation {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
                     null, "cash", true, null, true));
         });
-        var identify = markets.identities(owner, mappings);
         var metadata = mappings.at(owner, date);
-        var savedTypes = new LinkedHashMap<String, String>();
-        for (var entry : entries) {
-            if (entry.type().trade() && !entry.instrumentType().equals("unknown")) {
-                savedTypes.merge(markets.holdingId(entry, identify), entry.instrumentType(),
-                        (first, next) -> first.equals(next) ? first : "unknown");
-            }
-        }
         for (var position : markets.identifiedPositions(entries, date, identify, id -> {
             var saved = retained.get(id);
             var live = markets.verifiedQuote(id, date, identify);
+            if (live != null) accountsByInstrument.get(id).forEach(account -> stockRefreshes.retain(account, live));
             return saved != null && (live == null || saved.tradeDate().isAfter(live.tradeDate())) ? saved : live;
         })) {
             var mapping = MoexQuotes.isIsin(position.instrument()) ? metadata.get(position.instrument()) : null;
