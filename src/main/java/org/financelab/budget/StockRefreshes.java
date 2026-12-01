@@ -3,7 +3,6 @@ package org.financelab.budget;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -44,20 +43,27 @@ class StockRefreshes {
                 .query((rs, i) -> json.readValue(rs.getString(1), MarketValuations.Quote.class)).list();
     }
 
+    private void retainVerified(long account, List<InvestmentLedger.Entry> entries, LocalDate date) {
+        String owner = jdbc.sql("SELECT owner FROM investment_account WHERE id = ?").param(account).query(String.class).single();
+        var identify = markets.identities(owner, mappings);
+        markets.identifiedPositions(entries, date, identify, id -> {
+            var quote = markets.verifiedQuote(id, date, identify);
+            if (quote != null) {
+                jdbc.sql("""
+                        INSERT INTO investment_verified_quote(account_id, instrument, trade_date, evidence) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(account_id, instrument, trade_date) DO UPDATE SET evidence = excluded.evidence
+                        """).params(account, id, quote.tradeDate().toString(), json.writeValueAsString(quote)).update();
+            }
+            return quote;
+        });
+    }
+
     @Transactional(noRollbackFor = ResponseStatusException.class)
     Saved refresh(long account, List<InvestmentLedger.Entry> entries, Clock clock) {
         try {
             var date = LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow")));
+            retainVerified(account, entries, date);
             var positions = markets.asOf(entries, date);
-            String owner = jdbc.sql("SELECT owner FROM investment_account WHERE id = ?").param(account).query(String.class).single();
-            var identify = markets.identities(owner, mappings);
-            var quotes = new ArrayList<MarketValuations.Quote>();
-            var identified = markets.identifiedPositions(entries, date, identify, id -> {
-                var quote = markets.verifiedQuote(id, date, identify);
-                if (quote != null) quotes.add(quote);
-                return quote;
-            });
-            if (positions.isEmpty() && !quotes.isEmpty()) positions = identified;
             if (positions.isEmpty()) {
                 jdbc.sql("UPDATE investment_stock_refresh SET failed = 0 WHERE account_id = ?").param(account).update();
                 return new Saved(null, "[]", false);
@@ -80,12 +86,6 @@ class StockRefreshes {
                     )
                     """).params(account, result.succeededAt(), result.positions()).update();
             if (written == 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
-            for (var quote : quotes) {
-                jdbc.sql("""
-                        INSERT INTO investment_verified_quote(account_id, instrument, trade_date, evidence) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(account_id, instrument, trade_date) DO UPDATE SET evidence = excluded.evidence
-                        """).params(account, quote.instrument(), quote.tradeDate().toString(), json.writeValueAsString(quote)).update();
-            }
             return result;
         } catch (ResponseStatusException unavailable) {
             jdbc.sql("""

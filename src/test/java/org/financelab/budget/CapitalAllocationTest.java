@@ -224,18 +224,21 @@ class CapitalAllocationTest {
         var clock = Clock.fixed(refreshTime, ZoneOffset.UTC);
         var unavailable = new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         transfer(id, tradeDate.toString(), Type.TRANSFER_IN, "140");
-        trade(id, tradeDate.toString(), Type.BUY, isin, "2", "40", "fund");
-        when(moex.latest(isin, seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
-        refresh(id, clock);
+        trade(id, tradeDate.toString(), Type.BUY, "DEMOF", "2", "40", "fund");
+        when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(isin);
+        when(moex.latest("DEMOF", seven)).thenReturn(quote(isin, closeDate, "RUB", 40));
+        var saved = refresh(id, clock);
         // The ledger can display a legacy price whose underlying security has not been verified.
         assertThat(refreshes.retainedQuotes(id, seven)).isEmpty();
         stubClose(isin, seven, closeDate, "RUB", 40);
-        var saved = refresh(id, clock);
+        when(moex.latest("DEMOF", seven)).thenReturn(null);
+        assertThatThrownBy(() -> refresh(id, clock)).isInstanceOf(ResponseStatusException.class);
         assertThat(saved.succeededAt()).isEqualTo(refreshTime.toString());
         assertThat(saved.positions()).contains("\"value\":\"80\"");
 
         trade(id, "2026-11-26", Type.SELL, isin, "1", "40", "fund");
         transfer(id, "2026-11-26", Type.TRANSFER_OUT, "40");
+        when(moex.stableInstrumentId("DEMOF", tradeDate)).thenReturn(null);
         when(moex.latest(isin, seven)).thenThrow(unavailable);
         when(moex.latest(eq(isin), any(LocalDate.class), any()))
                 .thenThrow(unavailable);
@@ -266,7 +269,11 @@ class CapitalAllocationTest {
         var newer = quote(isin, nextDay, "RUB", 50);
         when(moex.latest(isin, nextDay)).thenReturn(newer);
         doReturn(newer).when(moex).latest(eq(isin), eq(nextDay), any());
-        refresh(id, Clock.offset(clock, java.time.Duration.ofDays(1)));
+        var nextClock = Clock.offset(clock, java.time.Duration.ofDays(1));
+        assertThatThrownBy(() -> refresh(id, nextClock)).isInstanceOf(ResponseStatusException.class);
+        assertThat(refreshes.retainedQuotes(id, nextDay)).containsExactly(newer);
+        when(moex.latest("DEMOF", nextDay)).thenReturn(newer);
+        refresh(id, nextClock);
         org.mockito.Mockito.doThrow(unavailable)
                 .when(moex).latest(eq(isin), any(LocalDate.class), any());
         assertThat(live.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
