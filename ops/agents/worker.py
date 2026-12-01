@@ -266,6 +266,15 @@ def reconcile_completion(receipt):
         return
     if live["state"] != "closed":
         return
+    if "pull" in pending:
+        pr = api(endpoint(f"pulls/{pending['pull']}"))
+        if (live["state_reason"] != "completed" or pr["head"]["sha"] != pending["sha"]
+                or pr["base"]["ref"] != BASE or pr["head"]["ref"] != f"sprint/issue-{number}"
+                or pr["state"] == "closed" and not pr["merged"]):
+            receipt.unlink()
+            return
+        if not pr["merged"]:
+            return
     def persist():
         save(path, state)
     transition(state, "done", pending["evidence"], "Completed on main.", persist, state.get("pr_url"), number)
@@ -353,6 +362,10 @@ def advance(issue, state, persist, report):
                 if pr.get("mergeable_state") == "behind":
                     update_branch(pr)
                     return
+                # The issue may disappear from intake before the merge call returns.
+                save(ROOT / f"completion-{number}.json",
+                     {"number": number, "spec": state["spec"], "pull": pr["number"], "sha": sha,
+                      "evidence": f"PR #{pr['number']} merged the independently reviewed revision {sha}."})
                 if not pr.get("auto_merge"):
                     gh("pr", "merge", str(pr["number"]), "-R", REPO, "--squash", "--auto", "--match-head-commit", sha)
                 return

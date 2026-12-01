@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import subprocess
@@ -83,3 +84,39 @@ class OwnerNotificationTests(unittest.TestCase):
         self.poll()
         self.poll()
         self.assertEqual(2, self.send.call_count)
+
+    def test_merged_pr_disappears_from_intake_and_notifies_once(self):
+        from test_worker import pr_case
+
+        pr = pr_case()
+        sha = pr["head"]["sha"]
+        review = {"decision": "approve", "summary": "Synthetic acceptance passed", "sha": sha}
+        digest = hashlib.sha256((self.issue["title"] + self.issue["body"]).encode()).hexdigest()
+        recorded = {"commit_id": sha, "state": "APPROVED", "user": {"login": worker.REVIEWER},
+                    "body": review["summary"]}
+        self.report("review", "Ready", "Review")
+        self.poll()
+        state = json.loads(self.path.read_text())
+        state.update(spec=digest, review=review, pr_url=pr["html_url"])
+        worker.save(self.path, state)
+        with patch.object(worker, "ROOT", self.root), patch.object(worker, "ci", return_value=("passed", "")), \
+                patch.object(worker, "api", side_effect=[[pr], {"behind_by": 0}]), \
+                patch.object(worker, "gh", return_value=json.dumps([[recorded]])) as gh:
+            worker.advance(self.issue, state, lambda: worker.save(self.path, state), Mock())
+            self.assertIn("--auto", gh.call_args.args)
+
+        live = dict(self.issue, state="closed", state_reason="completed")
+        merged = dict(pr, state="closed", merged=True, base={"ref": "main"},
+                      head=dict(pr["head"], ref="sprint/issue-700"))
+        with patch.object(worker, "ROOT", self.root), patch.object(worker, "scheduled_issues", return_value=[]), \
+                patch.object(worker, "api", side_effect=[{"login": worker.OWNER}, live, merged]), \
+                patch.object(board_status, "publish_board"), patch.object(board_status, "publish_comment"):
+            worker.tick()
+            self.poll()
+            worker.tick()
+            self.poll()
+        self.assertEqual(2, self.send.call_count)
+        title, body = self.send.call_args.args
+        self.assertIn("Completed", title)
+        self.assertIn(sha, body)
+        self.assertIn(pr["html_url"], body)
