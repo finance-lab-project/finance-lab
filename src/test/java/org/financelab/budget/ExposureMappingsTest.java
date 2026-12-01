@@ -59,17 +59,39 @@ class ExposureMappingsTest {
     }
 
     @Test
+    void rejectsInvalidDimensionsBeforeOverwritingADisclosure() {
+        var initial = new ExposureMappings.Mapping(fund, first, "Factsheet",
+                Map.of("bond", BigDecimal.TEN), Map.of("USD", BigDecimal.TEN), Map.of("Energy", BigDecimal.TEN));
+        mappings.save("first", initial, "fund");
+
+        assertThatIllegalArgumentException().isThrownBy(() -> mappings.save("first",
+                new ExposureMappings.Mapping(fund, first, "Invalid classes",
+                        Map.of("bond", BigDecimal.ONE.negate()), initial.currencies(), initial.factors()), "fund"));
+        assertThatIllegalArgumentException().isThrownBy(() -> mappings.save("first",
+                new ExposureMappings.Mapping(fund, first, "Invalid currencies", initial.classes(),
+                        Map.of("USD", BigDecimal.valueOf(80), "EUR", BigDecimal.valueOf(21)), initial.factors()), "fund"));
+        assertThatIllegalArgumentException().isThrownBy(() -> mappings.save("first",
+                new ExposureMappings.Mapping(fund, first, "Invalid factors", initial.classes(),
+                        initial.currencies(), Map.of("Energy", BigDecimal.valueOf(101))), "fund"));
+
+        assertThat(mappings.at("first", first)).containsExactlyEntriesOf(Map.of(fund, initial));
+    }
+
+    @Test
     void conflictingTickerIdentityStaysUnresolvedForExactlyOneOwnerAndDate() {
         var ticker = new ExposureMappings.DatedTicker("DEMOF", first);
         var later = new ExposureMappings.DatedTicker("DEMOF", first.plusDays(1));
         String other = "XX0000000025";
         assertThat(mappings.recordAlias("first", ticker, fund)).isEqualTo(fund);
+        assertThat(mappings.recordAlias("first", ticker, fund)).isEqualTo(fund);
+        assertThatIllegalArgumentException().isThrownBy(() -> mappings.recordAlias("first", ticker, "DEMO"));
+        assertThat(mappings.aliases("first")).containsEntry(ticker, fund);
         mappings.recordAlias("first", later, other);
         assertThat(mappings.aliases("second")).isEmpty();
         assertThat(mappings.recordAlias("first", ticker, other)).isEqualTo("DEMOF");
         var reopened = new ExposureMappings(JdbcClient.create(database()));
-        assertThat(reopened.recordAlias("first", ticker, fund)).isEqualTo("DEMOF");
         assertThat(reopened.aliases("first")).containsExactlyInAnyOrderEntriesOf(Map.of(ticker, "DEMOF", later, other));
+        assertThat(reopened.recordAlias("first", ticker, fund)).isEqualTo("DEMOF");
         assertThat(reopened.recordAlias("second", ticker, fund)).isEqualTo(fund);
     }
 }
