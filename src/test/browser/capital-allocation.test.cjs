@@ -65,12 +65,18 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
         assert.equal(await report.locator('#valued').innerText(), valued + '\u00a0₽');
         assert.equal(await report.locator('#covered').innerText(), covered + '\u00a0₽');
     }
-    async function breakdown(label, expected) {
+    const direct = { Деньги: 60, Фонды: 40 };
+    const underlying = { Деньги: 60, Акции: 30, Облигации: 10 };
+    const unmapped = { Деньги: 60, 'Не классифицировано': 40 };
+
+    async function breakdown(label, amounts, covered = 100) {
         const rows = await section(2, label).locator('dl > div').evaluateAll(elements =>
             Object.fromEntries(elements.map(row => [
                 row.querySelector('dt').textContent,
                 [...row.querySelectorAll('dd span')].map(span => span.textContent),
             ])));
+        const expected = Object.fromEntries(Object.entries(amounts).map(([name, amount]) =>
+            [name, [amount + '\u00a0₽', (100 * amount / covered).toFixed(2) + '%']]));
         assert.deepEqual(rows, expected);
     }
 
@@ -86,9 +92,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
 
     await show('2026-12-04');
     await totals(100, 100);
-    await breakdown('Во что вложены деньги', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Не классифицировано': ['40\u00a0₽', '40.00%'],
-    });
+    await breakdown('Во что вложены деньги', unmapped);
 
     await fund.locator('summary').click();
     const mapping = fund.locator('form');
@@ -99,25 +103,14 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await Promise.all([page.waitForNavigation(), mapping.locator('button[type=submit]').click()]);
     assert.equal(new URL(page.url()).pathname, '/fire/allocation');
     assert.match(await fund.innerText(), /2026-12-01 · Synthetic fund disclosure/);
-    await breakdown('Чем я владею', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
-    });
-    await breakdown('Во что вложены деньги', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Акции': ['30\u00a0₽', '30.00%'],
-        'Облигации': ['10\u00a0₽', '10.00%'],
-    });
-    await breakdown('Валюты базовых активов', {
-        RUB: ['70\u00a0₽', '70.00%'], USD: ['30\u00a0₽', '30.00%'],
-    });
-    await breakdown('Экономическая экспозиция', {
-        Energy: ['20\u00a0₽', '20.00%'], 'Не классифицировано': ['80\u00a0₽', '80.00%'],
-    });
+    await breakdown('Чем я владею', direct);
+    await breakdown('Во что вложены деньги', underlying);
+    await breakdown('Валюты базовых активов', { RUB: 70, USD: 30 });
+    await breakdown('Экономическая экспозиция', { Energy: 20, 'Не классифицировано': 80 });
 
     await show('2026-11-30');
     await totals(100, 100);
-    await breakdown('Во что вложены деньги', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Не классифицировано': ['40\u00a0₽', '40.00%'],
-    });
+    await breakdown('Во что вложены деньги', unmapped);
     await show('2026-12-04');
     await fund.locator('summary').click();
     await mapping.locator('[name="classes"]').fill('equity=75\nbond=26');
@@ -128,10 +121,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     assert.equal(invalid.status(), 422);
     await mapping.getByRole('alert').waitFor();
     await show('2026-12-04');
-    await breakdown('Во что вложены деньги', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Акции': ['30\u00a0₽', '30.00%'],
-        'Облигации': ['10\u00a0₽', '10.00%'],
-    });
+    await breakdown('Во что вложены деньги', underlying);
 
     await page.goto('/investments/2026-10');
     const monthlyAccount = page.locator('.investment-account').filter({ hasText: accountName });
@@ -176,12 +166,10 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
             assert.equal(await report.getByText('За пределами окна оценки риска: 1.', { exact: true }).count(),
                 covered === 60 ? 1 : 0);
             if (covered === 60) {
-                await breakdown('Чем я владею', { 'Деньги': ['60\u00a0₽', '100.00%'] });
-                await breakdown('Во что вложены деньги', { 'Деньги': ['60\u00a0₽', '100.00%'] });
+                await breakdown('Чем я владею', { Деньги: 60 }, 60);
+                await breakdown('Во что вложены деньги', { Деньги: 60 }, 60);
             } else {
-                await breakdown('Чем я владею', {
-                    'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
-                });
+                await breakdown('Чем я владею', direct);
             }
             await page.goto(ledgerUrl);
             await panel.getByRole('status').filter({ hasText: 'Не удалось обновить котировки' }).waitFor();
@@ -216,9 +204,7 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await totals(100, 100);
     assert.equal(await fund.count(), 1);
     assert.equal(await report.getByRole('heading', { level: 3, name: 'DEMOF', exact: true }).count(), 0);
-    await breakdown('Чем я владею', {
-        'Деньги': ['60\u00a0₽', '60.00%'], 'Фонды': ['40\u00a0₽', '40.00%'],
-    });
+    await breakdown('Чем я владею', direct);
 
     await page.goto(ledgerUrl);
     await add('BUY', { date: '2026-11-21', instrument: 'REUSED', units: '1', unitPrice: '40' });

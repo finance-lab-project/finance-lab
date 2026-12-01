@@ -17,7 +17,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -228,25 +227,13 @@ class MoexQuotesTest {
         server.start();
         try {
             var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
-            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
-            var ledger = mock(InvestmentLedger.class);
             var deposit = new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.TRANSFER_IN,
                     "", "", "", "260", "RUB", "");
             var fund = new InvestmentLedger.Entry(0, "2026-11-01", InvestmentLedger.Type.BUY,
                     requested, "2", "100", "", "RUB", "", "fund");
-            var rates = mock(ExchangeRates.class);
-            var mappings = mock(ExposureMappings.class);
-            when(mappings.aliases("owner")).thenReturn(Map.of());
-            var allocation = new CapitalAllocation(ledger, valuations, rates, mappings, mock(StockRefreshes.class));
-            var accounts = List.of(new FireStore.Account(1L, "Test", true, null, null, null));
-
             for (int age : List.of(7, 8)) {
                 var date = closeDate.plusDays(age);
-                when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
-                        new InvestmentLedger.OverviewHistory(List.of(deposit, fund), null, false));
-                when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
-
-                var report = allocation.at("owner", accounts, date);
+                var report = riskReport(provider, date, List.of(deposit, fund));
                 var position = report.holdings().getLast();
                 assertEquals(requested, position.identifier());
                 assertEquals(reused ? 1 : 0, report.unpriced());
@@ -304,16 +291,7 @@ class MoexQuotesTest {
             var selected = provider.latest(isin, date, key -> null);
             assertEquals("SECOND", selected.board());
             assertEquals(new BigDecimal("20"), selected.price());
-            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
-            var ledger = mock(InvestmentLedger.class);
-            when(ledger.overviewHistory("owner", 1L, date)).thenReturn(
-                    new InvestmentLedger.OverviewHistory(List.of(trade(isin)), null, false));
-            var rates = mock(ExchangeRates.class);
-            when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
-            var allocation = new CapitalAllocation(ledger, valuations, rates,
-                    mock(ExposureMappings.class), mock(StockRefreshes.class));
-
-            var report = allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
+            var report = riskReport(provider, date, List.of(trade(isin)));
             var position = report.holdings().getLast();
             assertEquals(isin, position.identifier());
             assertEquals("2026-11-05", position.tradeDate());
@@ -322,6 +300,16 @@ class MoexQuotesTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private static CapitalAllocation.Report riskReport(MoexQuotes provider, LocalDate date, List<InvestmentLedger.Entry> entries) {
+        var ledger = mock(InvestmentLedger.class);
+        when(ledger.overviewHistory("owner", 1L, date)).thenReturn(new InvestmentLedger.OverviewHistory(entries, null, false));
+        var rates = mock(ExchangeRates.class);
+        when(rates.applicable("RUB", date)).thenReturn(new ExchangeRates.Rate(BigDecimal.ONE, date, "RUB"));
+        var markets = new MarketValuations(false, new StandardEnvironment(), provider);
+        var allocation = new CapitalAllocation(ledger, markets, rates, mock(ExposureMappings.class), mock(StockRefreshes.class));
+        return allocation.at("owner", List.of(new FireStore.Account(1L, "Test", true, null, null, null)), date);
     }
 
     private static InvestmentLedger.Entry trade(String instrument) {
