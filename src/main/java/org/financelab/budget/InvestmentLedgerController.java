@@ -171,6 +171,7 @@ class InvestmentLedgerController {
         model.addAttribute("ledgerPath", path);
         model.addAttribute("stockRefresh", stockRefreshes.saved(accountId));
         model.addAttribute("types", Type.values());
+        model.addAttribute("instrumentTypes", List.of("unknown", "equity", "bond", "fund", "cash", "other"));
         model.addAttribute("entries", entries);
         var historical = new LinkedHashMap<Long, InvestmentLedger.Historical>();
         var totals = new LinkedHashMap<String, BigDecimal>();
@@ -225,11 +226,16 @@ class InvestmentLedgerController {
                 || (type.transfer() && !instrument.isEmpty())) {
             throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-instrument"));
         }
+        String instrumentType = field(fields, "instrumentType");
+        if (!type.trade() || instrumentType.isEmpty()) instrumentType = "unknown";
+        if (!instrumentType.equals("unknown") && !ExposureMappings.CLASSES.contains(instrumentType)) {
+            throw new IllegalArgumentException(InterfaceLanguage.text("ledger.invalid-instrument"));
+        }
         return new Entry(id, date, type, instrument,
                 decimal(fields, "units", "ledger.units", type.trade(), type.trade()),
                 decimal(fields, "unitPrice", "ledger.unit-price", type.trade(), type.trade()),
                 monetary(fields, "amount", "ledger.amount", !type.trade(), !type.trade(), currency), currency,
-                monetary(fields, "fee", "ledger.fee-short", false, true, currency));
+                monetary(fields, "fee", "ledger.fee-short", false, true, currency), instrumentType);
     }
 
     private static LocalDate parseDate(String date, String error) {

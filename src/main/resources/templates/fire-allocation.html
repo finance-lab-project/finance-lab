@@ -40,7 +40,9 @@
                 </div>
             </dl>
         </section>
+        <p th:text="#{allocation.example}"></p>
         <h2 th:text="#{allocation.positions}"></h2>
+        <p th:if="${report.holdings().?[direct() == 'unknown'].size() > 0}" th:text="#{allocation.type-help}"></p>
         <section th:each="holding : ${report.holdings()}" th:with="mapping=${holding.mapping()},failed=${holding.identifier() == invalid}">
             <h3 th:text="${holding.identifier()}"></h3>
             <p><span th:text="${#messages.msg('allocation.class.' + holding.direct())}"></span>
@@ -58,11 +60,8 @@
                     <p th:if="${failed}" class="error" role="alert" th:text="#{allocation.invalid}"></p>
                     <label class="setting-field"><span th:text="#{allocation.effective}"></span><input type="date" name="effective" th:value="${failed ? draft.effective() : date}" th:max="${date}" required></label>
                     <label class="setting-field"><span th:text="#{allocation.source}"></span><input type="text" name="source" maxlength="300" th:value="${failed ? draft.source() : mapping?.source()}" required></label>
-                    <input th:if="${holding.fixedClass()}" type="hidden" name="direct" th:value="${holding.direct()}">
-                    <label class="setting-field"><span th:text="#{allocation.direct}"></span><select name="direct" th:disabled="${holding.fixedClass()}">
-                        <option th:each="type : ${types}" th:value="${type}" th:selected="${type == (failed ? draft.direct() : holding.direct())}" th:text="${#messages.msg('allocation.class.' + type)}"></option>
-                    </select></label>
-                    <label class="setting-field"><span th:text="#{allocation.class-input}"></span><textarea name="classes" rows="3" maxlength="8000" th:text="${failed ? draft.classes() : mapping?.classText()}"></textarea></label>
+                    <label th:if="${holding.direct() == 'fund'}" class="setting-field"><span th:text="#{allocation.class-input}"></span><textarea name="classes" rows="3" maxlength="8000" th:text="${failed ? draft.classes() : mapping?.classText()}"></textarea></label>
+                    <label th:if="${holding.direct() == 'fund'}" class="setting-field"><span th:text="#{allocation.currency-input}"></span><textarea name="currencies" rows="3" maxlength="8000" th:text="${failed ? draft.currencies() : mapping?.currencyText()}"></textarea></label>
                     <label class="setting-field"><span th:text="#{allocation.factor-input}"></span><textarea name="factors" rows="3" maxlength="8000" th:text="${failed ? draft.factors() : mapping?.factorText()}"></textarea></label>
                     <button type="submit" th:text="#{allocation.save}"></button>
                 </form>

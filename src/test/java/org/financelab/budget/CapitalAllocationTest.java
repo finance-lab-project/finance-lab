@@ -1,21 +1,32 @@
 package org.financelab.budget;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import org.financelab.budget.InvestmentLedger.Entry;
 import org.financelab.budget.InvestmentLedger.Type;
 import org.jsoup.Jsoup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -40,7 +51,10 @@ class CapitalAllocationTest {
             store.saveAccounts(owner, List.of(id));
             var accounts = store.accounts(owner);
             ledger.add(owner, id, new Entry(0, "2026-11-25", Type.TRANSFER_IN, "", "", "", "100", "RUB", "0"), null);
-            ledger.add(owner, id, new Entry(0, "2026-11-25", Type.BUY, isin, "1", "40", "", "RUB", "0"), null);
+            mvc.perform(post("/investments/2026-11/accounts/" + id + "/ledger").principal(() -> owner)
+                    .param("date", "2026-11-25").param("type", "BUY").param("instrument", isin)
+                    .param("units", "1").param("unitPrice", "40").param("currency", "RUB")
+                    .param("instrumentType", "fund")).andExpect(status().is3xxRedirection());
             LocalDate seven = LocalDate.parse("2026-12-04");
             var initial = allocation.at(owner, accounts, seven);
             assertThat(initial.covered()).isEqualByComparingTo("100");
@@ -51,16 +65,27 @@ class CapitalAllocationTest {
             assertThat(beforeQuote.valued()).isEqualByComparingTo("60");
             assertThat(beforeQuote.unpriced()).isOne();
 
+            var moex = mock(MoexQuotes.class);
+            var live = new CapitalAllocation(ledger, new MarketValuations(false, new MockEnvironment(), moex),
+                    app.getBean(ExchangeRates.class), app.getBean(ExposureMappings.class));
+            var unquoted = live.at(owner, accounts, seven);
+            verify(moex).latest(isin, seven);
+            assertThat(unquoted.holdings().stream().filter(h -> h.identifier().equals(isin)).findFirst().orElseThrow())
+                    .satisfies(holding -> {
+                        assertThat(holding.direct()).isEqualTo("fund");
+                        assertThat(holding.value()).isNull();
+                    });
+
             String route = "/fire/allocation";
             mvc.perform(post(route).principal(() -> owner).param("instrument", isin).param("date", seven.toString())
-                    .param("effective", "2026-12-01").param("direct", "fund").param("source", "Synthetic fund disclosure")
-                    .param("classes", "equity=75\nbond=25").param("factors", "Energy=60")).andExpect(status().is3xxRedirection());
+                    .param("effective", "2026-12-01").param("source", "Synthetic fund disclosure")
+                    .param("classes", "equity=75\nbond=25").param("currencies", "USD=60\nEUR=25")
+                    .param("factors", "Energy=60")).andExpect(status().is3xxRedirection());
             var mapped = allocation.at(owner, accounts, seven);
-            assertThat(mapped.lookThrough().get("cash")).isEqualByComparingTo("60");
-            assertThat(mapped.lookThrough().get("equity")).isEqualByComparingTo("30");
-            assertThat(mapped.lookThrough().get("bond")).isEqualByComparingTo("10");
-            assertThat(mapped.factors().get("Energy")).isEqualByComparingTo("24");
-            assertThat(mapped.currencies().get("RUB")).isEqualByComparingTo("100");
+            assertBreakdown(mapped.ownership(), Map.of("cash", "60", "fund", "40"));
+            assertBreakdown(mapped.lookThrough(), Map.of("cash", "60", "equity", "30", "bond", "10"));
+            assertBreakdown(mapped.currencies(), Map.of("RUB", "60", "USD", "24", "EUR", "10", "unknown", "6"));
+            assertBreakdown(mapped.factors(), Map.of("Energy", "24", "unknown", "76"));
             assertThat(allocation.at(owner, accounts, LocalDate.parse("2026-11-30")).lookThrough().get("unknown"))
                     .isEqualByComparingTo("40");
             assertThat(app.getBean(ExposureMappings.class).at("owner-b", seven)).isEmpty();
@@ -70,19 +95,37 @@ class CapitalAllocationTest {
             assertThat(page.text()).contains("Synthetic fund disclosure", "Energy");
             assertThat(page.select("form textarea[name=classes]").text()).contains("equity=75");
             mvc.perform(post(route).principal(() -> owner).param("instrument", isin).param("date", seven.toString())
-                    .param("effective", "2026-12-01").param("direct", "fund").param("source", "Invalid")
+                    .param("effective", "2026-12-01").param("source", "Invalid")
                     .param("classes", "equity=75\nbond=26").param("factors", "")).andExpect(status().is(422));
             assertThat(allocation.at(owner, accounts, seven).lookThrough().get("equity")).isEqualByComparingTo("30");
             mvc.perform(post(route).principal(() -> "owner-b").param("instrument", isin).param("date", seven.toString())
-                    .param("effective", "2026-12-01").param("direct", "fund").param("source", "Other owner")
+                    .param("effective", "2026-12-01").param("source", "Other owner")
                     .param("classes", "").param("factors", "")).andExpect(status().isNotFound());
             mvc.perform(post(route).principal(() -> owner).param("instrument", isin).param("date", seven.toString())
-                    .param("effective", "2026-12-01").param("direct", "bond").param("source", "Wrong class")
-                    .param("classes", "").param("factors", "")).andExpect(status().is(422));
+                    .param("effective", "2026-12-03").param("source", "Later disclosure")
+                    .param("classes", "equity=50").param("currencies", "USD=25").param("factors", "Energy=50"))
+                    .andExpect(status().is3xxRedirection());
+            var earlier = allocation.at(owner, accounts, seven.minusDays(2));
+            assertThat(earlier.currencies().get("USD")).isEqualByComparingTo("24");
+            var later = allocation.at(owner, accounts, seven.minusDays(1));
+            assertBreakdown(later.ownership(), Map.of("cash", "60", "fund", "40"));
+            assertBreakdown(later.lookThrough(), Map.of("cash", "60", "equity", "20", "unknown", "20"));
+            assertBreakdown(later.currencies(), Map.of("RUB", "60", "USD", "10", "unknown", "30"));
+            assertBreakdown(later.factors(), Map.of("Energy", "20", "unknown", "80"));
+            var refreshes = app.getBean(StockRefreshes.class);
+            var refreshTime = Instant.parse("2026-12-04T20:59:30Z");
+            refreshes.refresh(id, ledger.read(owner, id), Clock.fixed(refreshTime, ZoneOffset.UTC));
+            assertThat(allocation.at(owner, accounts, seven).covered()).isEqualByComparingTo("100");
             var eight = allocation.at(owner, accounts, seven.plusDays(1));
             assertThat(eight.valued()).isEqualByComparingTo("100");
             assertThat(eight.covered()).isEqualByComparingTo("60");
             assertThat(eight.excluded()).isOne();
+            assertThat(eight.holdings().stream().filter(h -> h.identifier().equals(isin)).findFirst().orElseThrow())
+                    .satisfies(holding -> {
+                        assertThat(holding.tradeDate()).isEqualTo("2026-11-27");
+                        assertThat(holding.rubles()).isEqualByComparingTo("40");
+                    });
+            assertThat(refreshes.saved(id).succeededAt()).isEqualTo(refreshTime.toString());
 
             // A legacy monthly balance may include assets acquired before recorded trades.
             app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),
@@ -90,13 +133,42 @@ class CapitalAllocationTest {
             var partial = allocation.at(owner, accounts, seven);
             assertThat(partial.incompleteAccounts()).containsExactly("Test portfolio");
             assertThat(partial.holdings()).isEmpty();
+
+            app.getBean(InvestmentStore.class).addAccount(owner, "FX portfolio");
+            var fxAccount = store.accounts(owner).stream().filter(a -> a.name().equals("FX portfolio"))
+                    .findFirst().orElseThrow();
+            var fxAccounts = List.of(fxAccount);
+            String foreign = "FOREIGN";
+            var foreignTrade = LocalDate.parse("2026-11-25");
+            ledger.add(owner, fxAccount.id(),
+                    new Entry(0, foreignTrade.toString(), Type.TRANSFER_IN, "", "", "", "1", "RUB", "0"), null);
+            ledger.add(owner, fxAccount.id(),
+                    new Entry(0, foreignTrade.toString(), Type.BUY, foreign, "1", "1", "", "RUB", "0", "equity"), null);
+            when(moex.latest(eq(foreign), any(LocalDate.class))).thenReturn(
+                    new MarketValuations.Quote(foreign, foreignTrade, "TEST", "USD", BigDecimal.ONE, null, null));
+            var missingFx = live.at(owner, fxAccounts, LocalDate.parse("2026-11-26"));
+            assertThat(missingFx.unpriced()).isOne();
+            assertThat(missingFx.holdings().getFirst().value()).isEqualByComparingTo("1");
+            assertThat(missingFx.holdings().getFirst().rubles()).isNull();
+            assertThat(live.at(owner, fxAccounts, LocalDate.parse("2026-11-27")).covered())
+                    .isEqualByComparingTo("90");
+            assertThat(live.at(owner, fxAccounts, LocalDate.parse("2026-12-01")).covered())
+                    .isEqualByComparingTo("95");
         }
+    }
+
+    private static void assertBreakdown(Map<String, BigDecimal> actual, Map<String, String> expected) {
+        assertThat(actual.keySet()).containsExactlyInAnyOrderElementsOf(expected.keySet());
+        expected.forEach((bucket, value) -> assertThat(actual.get(bucket)).isEqualByComparingTo(value));
+        assertThat(actual.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("100");
     }
 
     @Test
     void rejectsNegativeAndDuplicateWeightsAndOmitsZeroDenominator() {
         assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.weights("equity=-1", true));
         assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.weights("A=10\nA=5", false));
+        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.currencyWeights("USD=80\nEUR=21"));
+        assertThatIllegalArgumentException().isThrownBy(() -> ExposureMappings.currencyWeights("USD=-1"));
         assertThat(CapitalAllocation.summarize(List.of(), List.of()).percent(java.math.BigDecimal.ZERO)).isNull();
     }
 }

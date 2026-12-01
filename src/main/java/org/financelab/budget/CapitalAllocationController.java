@@ -3,7 +3,6 @@ package org.financelab.budget;
 import jakarta.servlet.http.HttpServletResponse;
 import java.security.Principal;
 import java.time.LocalDate;
-import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -42,33 +41,34 @@ class CapitalAllocationController {
         model.addAttribute("today", period.todayInMoscow());
         var report = allocation.at(owner, selected, date);
         model.addAttribute("report", report);
-        model.addAttribute("types", List.of("unknown", "equity", "bond", "fund", "cash", "other"));
         return report;
     }
 
     @PostMapping
     String save(Principal principal, @RequestParam LocalDate date, @RequestParam LocalDate effective,
-                @RequestParam String instrument, @RequestParam String direct, @RequestParam String source,
-                @RequestParam String classes, @RequestParam String factors, Model model, HttpServletResponse response) {
+                @RequestParam String instrument, @RequestParam String source,
+                @RequestParam(defaultValue = "") String classes, @RequestParam(defaultValue = "") String currencies,
+                @RequestParam String factors, Model model, HttpServletResponse response) {
         String key = MoexQuotes.holdingKey(instrument.strip());
         String owner = PilotIdentity.ownerId(principal);
         var report = report(owner, date, model);
         var holding = report.holdings().stream().filter(h -> !h.cash() && h.identifier().equals(key))
                 .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         try {
-            if (effective.isAfter(date) || effective.getYear() < 1 || (holding.fixedClass() && !holding.direct().equals(direct))) {
+            if (effective.isAfter(date) || effective.getYear() < 1) {
                 throw new IllegalArgumentException();
             }
             mappings.save(owner, new ExposureMappings.Mapping(key, effective, source,
-                    direct, ExposureMappings.weights(classes, true), ExposureMappings.weights(factors, false)));
+                    ExposureMappings.weights(classes, true), ExposureMappings.currencyWeights(currencies),
+                    ExposureMappings.weights(factors, false)), holding.direct());
         } catch (IllegalArgumentException invalid) {
             response.setStatus(HttpStatus.UNPROCESSABLE_CONTENT.value());
             model.addAttribute("invalid", key);
-            model.addAttribute("draft", new Draft(effective, direct, source, classes, factors));
+            model.addAttribute("draft", new Draft(effective, source, classes, currencies, factors));
             return "fire-allocation";
         }
         return "redirect:/fire/allocation?date=" + date;
     }
 
-    record Draft(LocalDate effective, String direct, String source, String classes, String factors) {}
+    record Draft(LocalDate effective, String source, String classes, String currencies, String factors) {}
 }

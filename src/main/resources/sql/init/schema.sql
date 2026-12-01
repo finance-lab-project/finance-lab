@@ -330,3 +330,15 @@ CREATE TABLE IF NOT EXISTS fire_exposure_mapping (
     source TEXT NOT NULL, direct TEXT NOT NULL, classes TEXT NOT NULL, factors TEXT NOT NULL,
     PRIMARY KEY (owner, instrument, effective)
 );
+
+CREATE TABLE IF NOT EXISTS investment_transaction_instrument_type (
+    transaction_id INTEGER PRIMARY KEY REFERENCES investment_transaction(id) ON DELETE CASCADE,
+    instrument_type TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS fire_exposure_currency (
+    owner TEXT NOT NULL, instrument TEXT NOT NULL, effective TEXT NOT NULL, weights TEXT NOT NULL,
+    PRIMARY KEY (owner, instrument, effective),
+    FOREIGN KEY (owner, instrument, effective) REFERENCES fire_exposure_mapping(owner, instrument, effective)
+        ON DELETE CASCADE
+) STRICT;

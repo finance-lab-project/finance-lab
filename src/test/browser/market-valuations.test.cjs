@@ -214,11 +214,19 @@ test('a periodic refresh failure before Moscow midnight keeps its status while t
 
 test('manual mode preserves the dated quote and last successful button refresh across Moscow midnight', async t => {
     let requests = 0;
-    const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight, route =>
-        ++requests <= 2 ? route.fulfill({ headers: { 'X-Quote-Refreshed-At': beforeMoscowMidnight },
-            json: [retainedQuote] }) : route.fulfill({ status: 503 }));
+    const { page, panel } = await openValuationPanel(t, beforeMoscowMidnight, route => {
+        requests++;
+        if (requests === 3) return route.fulfill({ status: 503 });
+        if (requests === 4) {
+            return route.fulfill({ headers: { 'X-Quote-Refreshed-At': '2026-12-04T21:00:01Z' },
+                json: [{ ...retainedQuote, ageDays: 8, stale: true }] });
+        }
+        return route.fulfill({ headers: { 'X-Quote-Refreshed-At': beforeMoscowMidnight },
+            json: [retainedQuote] });
+    });
     const row = panel.locator('[data-positions] li');
     const lastRefresh = panel.locator('[data-manual-refresh] time');
+    assert.equal(await panel.locator('[data-interval]').inputValue(), '0');
     const refresh = panel.getByRole('button', { name: 'Обновить котировки' });
     await row.waitFor();
     assert.equal(await lastRefresh.innerText(), '—');
@@ -242,6 +250,10 @@ test('manual mode preserves the dated quote and last successful button refresh a
     assert.equal(await lastRefresh.getAttribute('datetime'), successfulTime);
     assert.equal(await lastRefresh.innerText(), displayedTime);
     assert.equal(await successfulSource.innerText(), 'MOEX ISS · Дата торгов: 2026-11-27');
+    assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
+    await refresh.click();
+    await row.filter({ hasText: /Дата торгов: 2026-11-27 · Возраст \(дней\): 8/ }).waitFor();
+    assert.equal(await lastRefresh.getAttribute('datetime'), '2026-12-04T21:00:01Z');
     assert.doesNotMatch(await row.innerText(), /Котировка устарела/);
 });
 

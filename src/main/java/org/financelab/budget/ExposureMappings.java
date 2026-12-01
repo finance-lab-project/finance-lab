@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 class ExposureMappings {
@@ -16,31 +17,35 @@ class ExposureMappings {
 
     ExposureMappings(JdbcClient jdbc) { this.jdbc = jdbc; }
 
-    record Mapping(String instrument, LocalDate effective, String source, String direct,
-                   Map<String, BigDecimal> classes, Map<String, BigDecimal> factors) {
+    record Mapping(String instrument, LocalDate effective, String source,
+                   Map<String, BigDecimal> classes, Map<String, BigDecimal> currencies, Map<String, BigDecimal> factors) {
         public String classText() { return format(classes); }
+        public String currencyText() { return format(currencies); }
         public String factorText() { return format(factors); }
     }
 
     Map<String, Mapping> at(String owner, LocalDate date) {
         var result = new LinkedHashMap<String, Mapping>();
         jdbc.sql("""
-                SELECT m.* FROM fire_exposure_mapping m
+                SELECT m.*, coalesce(c.weights, '') AS currency_weights FROM fire_exposure_mapping m
                 JOIN (SELECT instrument, max(effective) AS effective FROM fire_exposure_mapping
                       WHERE owner = ? AND effective <= ? GROUP BY instrument) latest USING (instrument, effective)
+                LEFT JOIN fire_exposure_currency c ON c.owner = m.owner
+                    AND c.instrument = m.instrument AND c.effective = m.effective
                 WHERE m.owner = ?
                 """).params(owner, date.toString(), owner).query((rs, row) -> new Mapping(
                         rs.getString("instrument"), LocalDate.parse(rs.getString("effective")), rs.getString("source"),
-                        rs.getString("direct"), weights(rs.getString("classes"), true), weights(rs.getString("factors"), false)))
+                        weights(rs.getString("classes"), true), currencyWeights(rs.getString("currency_weights")),
+                        weights(rs.getString("factors"), false)))
                 .list().forEach(mapping -> result.put(mapping.instrument(), mapping));
         return result;
     }
 
-    void save(String owner, Mapping mapping) {
+    @Transactional
+    void save(String owner, Mapping mapping, String savedType) {
         if (mapping.instrument().isBlank() || mapping.instrument().length() > 120
                 || mapping.source().isBlank() || mapping.source().length() > 300
-                || !(CLASSES.contains(mapping.direct()) || mapping.direct().equals("unknown"))
-                || (!mapping.classes().isEmpty() && !mapping.direct().equals("fund"))) {
+                || ((!mapping.classes().isEmpty() || !mapping.currencies().isEmpty()) && !savedType.equals("fund"))) {
             throw new IllegalArgumentException();
         }
         jdbc.sql("""
@@ -49,7 +54,20 @@ class ExposureMappings {
                 ON CONFLICT(owner, instrument, effective) DO UPDATE SET source=excluded.source, direct=excluded.direct,
                     classes=excluded.classes, factors=excluded.factors
                 """).params(owner, mapping.instrument(), mapping.effective().toString(), mapping.source().strip(),
-                        mapping.direct(), mapping.classText(), mapping.factorText()).update();
+                        savedType, mapping.classText(), mapping.factorText()).update();
+        jdbc.sql("""
+                INSERT INTO fire_exposure_currency (owner, instrument, effective, weights)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(owner, instrument, effective) DO UPDATE SET weights = excluded.weights
+                """).params(owner, mapping.instrument(), mapping.effective().toString(), mapping.currencyText()).update();
+    }
+
+    static Map<String, BigDecimal> currencyWeights(String text) {
+        var values = weights(text, false);
+        if (values.keySet().stream().anyMatch(code -> !code.matches("[A-Z]{3}"))) {
+            throw new IllegalArgumentException();
+        }
+        return values;
     }
 
     static Map<String, BigDecimal> weights(String text, boolean assetClasses) {

@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 class CapitalAllocation {
     record Holding(String identifier, String currency, BigDecimal value, BigDecimal rubles, String tradeDate,
-                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash, boolean fixedClass) {}
+                   String direct, boolean eligible, ExposureMappings.Mapping mapping, boolean cash) {}
 
     record Report(List<Holding> holdings, List<String> incompleteAccounts, BigDecimal valued, BigDecimal covered,
                   int unpriced, int excluded, Map<String, BigDecimal> ownership, Map<String, BigDecimal> currencies,
@@ -26,15 +26,13 @@ class CapitalAllocation {
     private final MarketValuations markets;
     private final ExchangeRates rates;
     private final ExposureMappings mappings;
-    private final InstrumentCatalogue catalogue;
 
     CapitalAllocation(InvestmentLedger ledger, MarketValuations markets, ExchangeRates rates,
-                      ExposureMappings mappings, InstrumentCatalogue catalogue) {
+                      ExposureMappings mappings) {
         this.ledger = ledger;
         this.markets = markets;
         this.rates = rates;
         this.mappings = mappings;
-        this.catalogue = catalogue;
     }
 
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
@@ -56,18 +54,23 @@ class CapitalAllocation {
         var holdings = new ArrayList<Holding>();
         cash.forEach((currency, amount) -> {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
-                    null, "cash", true, null, true, true));
+                    null, "cash", true, null, true));
         });
         var metadata = mappings.at(owner, date);
+        var savedTypes = new LinkedHashMap<String, String>();
+        for (var entry : entries) {
+            if (entry.type().trade() && !entry.instrumentType().equals("unknown")) {
+                savedTypes.merge(MoexQuotes.holdingKey(entry.instrument()), entry.instrumentType(),
+                        (first, next) -> first.equals(next) ? first : "unknown");
+            }
+        }
         for (var position : markets.asOf(entries, date, true)) {
             var mapping = metadata.get(position.instrument());
-            String direct = position.nominal() != null ? "bond" : catalogue.assetClass(position.instrument());
-            boolean fixedClass = !direct.equals("unknown");
-            if (!fixedClass && mapping != null) direct = mapping.direct();
+            String direct = savedTypes.getOrDefault(position.instrument(), "unknown");
             var value = position.value() == null ? null : new BigDecimal(position.value());
             holdings.add(new Holding(position.instrument(), position.currency(), value,
                     convert(position.currency(), value, date), position.tradeDate(), direct,
-                    !position.stale(), mapping, false, fixedClass));
+                    !position.stale(), mapping, false));
         }
         return summarize(holdings, incomplete);
     }
@@ -92,12 +95,13 @@ class CapitalAllocation {
             if (!holding.eligible()) { excluded++; continue; }
             covered = covered.add(value);
             ownership.merge(holding.direct(), value, BigDecimal::add);
-            currencies.merge(holding.currency(), value, BigDecimal::add);
             var mapping = holding.mapping();
             if (holding.direct().equals("fund")) {
                 distribute(lookThrough, value, mapping == null ? Map.of() : mapping.classes());
+                distribute(currencies, value, mapping == null ? Map.of() : mapping.currencies());
             } else {
                 lookThrough.merge(holding.direct(), value, BigDecimal::add);
+                currencies.merge(holding.currency(), value, BigDecimal::add);
             }
             distribute(factors, value, mapping == null ? Map.of() : mapping.factors());
         }
