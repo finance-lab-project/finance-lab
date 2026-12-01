@@ -38,11 +38,12 @@ function calculateProjection({ capital, goal, start, target, contribution, nomin
     const significantDigits = Math.max(...[capital, goal, contribution, nominal, inflation]
             .map(value => new BaseDecimal(value).precision()));
     // Adding a small percentage to 100 also needs room for its leading fractional zeros.
-    // Bound exponent-based padding to the order of magnitude of the smallest browser number.
+    // Reject rates that require more exponent-based padding than the calculator supports.
     const ratePadding = Math.max(...[nominal, inflation].map(value => {
         const decimal = new BaseDecimal(value);
-        return Math.min(324, Math.max(0, decimal.decimalPlaces() - decimal.precision() + 1));
+        return Math.max(0, decimal.decimalPlaces() - decimal.precision() + 1);
     }));
+    if (ratePadding > 324) return null;
     const precision = Math.max(80, significantDigits + ratePadding + 32);
     const FireDecimal = BaseDecimal.clone({ precision });
     const arithmeticTolerance = new FireDecimal('1e-' + (precision - 10));

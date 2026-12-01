@@ -358,10 +358,14 @@ test('calculates a dated scenario from the signed-in owner’s selected account'
     const pageErrors = [];
     const recordPageError = error => pageErrors.push(error.message);
     page.on('pageerror', recordPageError);
-    await form.locator('[name=nominal]').fill('1e-9999999999999999');
-    await form.locator('button[type=submit]').click();
-    await form.locator('[data-error]').waitFor({ state: 'visible' });
-    assert.equal(await form.locator('[data-results]').isVisible(), false);
+    for (const nominal of ['1e-9999999999999999', '-1e-400']) {
+        await form.locator('[name=nominal]').fill(nominal);
+        await form.locator('button[type=submit]').click();
+        const error = form.locator('[data-error]');
+        await error.waitFor({ state: 'visible' });
+        assert.match(await error.innerText(), /1e−324%/u);
+        assert.equal(await form.locator('[data-results]').isVisible(), false);
+    }
     assert.deepEqual(pageErrors, []);
     page.off('pageerror', recordPageError);
 

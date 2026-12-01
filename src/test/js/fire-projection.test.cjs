@@ -145,3 +145,10 @@ test('near-zero returns distinguish the first month reaching a contribution-fund
         assert.equal(projectFire({ ...scenario, nominal }).reached, reached, nominal);
     }
 });
+
+test('rates below the supported magnitude are rejected before comparing balances', () => {
+    const scenario = { ...input, start: '2027-03', target: '2027-05', goal: 120 };
+    assert.equal(projectFire({ ...scenario, nominal: '-1e-324' }).reached, '2027-06');
+    assert.equal(projectFire({ ...scenario, nominal: '-1e-400' }), null);
+    assert.equal(projectFire({ ...scenario, inflation: '1e-400' }), null);
+});
