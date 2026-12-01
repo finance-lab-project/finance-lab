@@ -188,6 +188,11 @@ input[aria-invalid="true"] { border-color: var(--error); }
     min-height: 44px;
 }
 
+.imported-trade-row {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .reading-page { max-width: 52rem; }
 .reading-page section { margin-block: 2rem; }
 .reading-page section > :is(p, a) { margin-block: .6rem; }
