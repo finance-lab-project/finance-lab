@@ -342,3 +342,9 @@ CREATE TABLE IF NOT EXISTS fire_exposure_currency (
     FOREIGN KEY (owner, instrument, effective) REFERENCES fire_exposure_mapping(owner, instrument, effective)
         ON DELETE CASCADE
 ) STRICT;
+
+-- Confirmed ticker aliases keep a saved disclosure attached when the directory is offline.
+CREATE TABLE IF NOT EXISTS fire_instrument_alias (
+    owner TEXT NOT NULL, ticker TEXT NOT NULL, instrument TEXT NOT NULL,
+    PRIMARY KEY (owner, ticker)
+) STRICT;

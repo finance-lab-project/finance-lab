@@ -49,9 +49,10 @@ class CapitalAllocationController {
                 @RequestParam String instrument, @RequestParam String source,
                 @RequestParam(defaultValue = "") String classes, @RequestParam(defaultValue = "") String currencies,
                 @RequestParam String factors, Model model, HttpServletResponse response) {
-        String key = allocation.stableInstrumentId(instrument.strip());
         String owner = PilotIdentity.ownerId(principal);
         var report = report(owner, date, model);
+        String submitted = MoexQuotes.holdingKey(instrument.strip());
+        String key = mappings.aliases(owner).getOrDefault(submitted, submitted);
         var holding = report.holdings().stream().filter(h -> !h.cash() && h.identifier().equals(key))
                 .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         try {

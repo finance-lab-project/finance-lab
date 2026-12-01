@@ -36,8 +36,13 @@ class CapitalAllocation {
         this.mappings = mappings;
     }
 
-    String stableInstrumentId(String instrument) {
-        return markets.stableInstrumentId(instrument);
+    private String resolveInstrument(String owner, String key, Map<String, String> savedAliases) {
+        String saved = savedAliases.get(key);
+        if (key.equals(saved)) return key;
+        String observed = markets.stableInstrumentId(key);
+        if (observed == null) return saved == null ? key : saved;
+        if (observed.equals(saved) || (saved == null && observed.equals(key))) return observed;
+        return mappings.recordAlias(owner, key, observed);
     }
 
     Report at(String owner, List<FireStore.Account> selected, LocalDate date) {
@@ -61,9 +66,10 @@ class CapitalAllocation {
             if (amount.signum() != 0) holdings.add(new Holding(currency, currency, amount, convert(currency, amount, date),
                     null, "cash", true, null, true));
         });
+        var savedAliases = mappings.aliases(owner);
         var instrumentIds = new LinkedHashMap<String, String>();
         Function<String, String> holdingId = instrument ->
-                instrumentIds.computeIfAbsent(MoexQuotes.holdingKey(instrument), this::stableInstrumentId);
+                instrumentIds.computeIfAbsent(MoexQuotes.holdingKey(instrument), key -> resolveInstrument(owner, key, savedAliases));
         var metadata = new LinkedHashMap<String, ExposureMappings.Mapping>();
         mappings.at(owner, date).forEach((instrument, mapping) -> {
             String id = holdingId.apply(instrument);

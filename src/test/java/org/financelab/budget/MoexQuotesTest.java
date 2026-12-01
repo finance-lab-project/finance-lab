@@ -79,7 +79,8 @@ class MoexQuotesTest {
                 });
         server.createContext("/iss/securities.json", exchange -> replyCounted(calls, exchange, """
                 {"securities":{"columns":["secid","isin"],"data":[
-                ["OTHER","XX0000000033"],["TESTB","XX0000000025"]]}}
+                ["OTHER","XX0000000033"],["TESTB","XX0000000025"],
+                ["SHARED","XX0000000017"],["SHARED","XX0000000025"]]}}
                 """));
         server.createContext("/iss/securities/TESTB.json", exchange -> replyCounted(calls, exchange, """
                 {"boards":{"columns":["secid","boardid","market","engine","is_primary","history_till"],
@@ -157,7 +158,8 @@ class MoexQuotesTest {
 
             assertEquals("XX0000000025", valuations.stableInstrumentId("testb"));
             assertEquals("XX0000000025", valuations.stableInstrumentId("xx0000000025"));
-            assertEquals("TEST", valuations.stableInstrumentId("test"));
+            assertNull(valuations.stableInstrumentId("test"));
+            assertEquals("SHARED", valuations.stableInstrumentId("shared"));
 
             environment.setActiveProfiles("demo");
             int callsBeforeDemo = calls.get();

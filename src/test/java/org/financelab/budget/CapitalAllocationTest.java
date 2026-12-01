@@ -93,6 +93,16 @@ class CapitalAllocationTest {
                 assertThat(holding.mapping().instrument()).isEqualTo(isin);
                 assertThat(holding.mapping().effective()).isEqualTo(LocalDate.parse("2026-12-01"));
             });
+            // A later report can still link the original trades and disclosure during an ISS outage.
+            when(moex.stableInstrumentId("DEMOF")).thenReturn(null);
+            var reopened = new CapitalAllocation(ledger, new MarketValuations(false, new MockEnvironment(), moex),
+                    app.getBean(ExchangeRates.class), app.getBean(ExposureMappings.class));
+            var offline = reopened.at(owner, accounts, seven);
+            assertThat(offline.holdings()).filteredOn(h -> !h.cash()).singleElement().satisfies(holding -> {
+                assertThat(holding.identifier()).isEqualTo(isin);
+                assertThat(holding.mapping().source()).isEqualTo("Synthetic fund disclosure");
+                assertThat(holding.value()).isNull();
+            });
             assertBreakdown(mapped.ownership(), Map.of("cash", "60", "fund", "40"));
             assertBreakdown(mapped.lookThrough(), Map.of("cash", "60", "equity", "30", "bond", "10"));
             assertBreakdown(mapped.currencies(), Map.of("RUB", "60", "USD", "24", "EUR", "10", "unknown", "6"));
@@ -137,6 +147,13 @@ class CapitalAllocationTest {
                         assertThat(holding.rubles()).isEqualByComparingTo("40");
                     });
             assertThat(refreshes.saved(id).succeededAt()).isEqualTo(refreshTime.toString());
+
+            // A ticker that identifies two different securities must not inherit either disclosure.
+            when(moex.stableInstrumentId("DEMOF")).thenReturn("XX0000000025");
+            var conflicting = live.at(owner, accounts, seven);
+            assertThat(conflicting.holdings()).filteredOn(h -> "DEMOF".equals(h.identifier()))
+                    .singleElement().satisfies(holding -> assertThat(holding.mapping()).isNull());
+            assertThat(app.getBean(ExposureMappings.class).aliases("owner-b")).isEmpty();
 
             // A legacy monthly balance may include assets acquired before recorded trades.
             app.getBean(InvestmentStore.class).saveMonth(owner, id, java.time.YearMonth.of(2026, 10),

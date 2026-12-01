@@ -24,6 +24,24 @@ class ExposureMappings {
         public String factorText() { return format(factors); }
     }
 
+    Map<String, String> aliases(String owner) {
+        var result = new LinkedHashMap<String, String>();
+        jdbc.sql("SELECT ticker, instrument FROM fire_instrument_alias WHERE owner = ?").param(owner)
+                .query(rs -> { result.put(rs.getString("ticker"), rs.getString("instrument")); });
+        return result;
+    }
+
+    String recordAlias(String owner, String ticker, String instrument) {
+        // Conflicting identities leave this ticker unclassified, including on subsequent offline reads.
+        return jdbc.sql("""
+                INSERT INTO fire_instrument_alias (owner, ticker, instrument) VALUES (?, ?, ?)
+                ON CONFLICT(owner, ticker) DO UPDATE SET instrument =
+                    CASE WHEN fire_instrument_alias.instrument = excluded.instrument
+                         THEN excluded.instrument ELSE excluded.ticker END
+                RETURNING instrument
+                """).params(owner, ticker, instrument).query(String.class).single();
+    }
+
     Map<String, Mapping> at(String owner, LocalDate date) {
         var result = new LinkedHashMap<String, Mapping>();
         jdbc.sql("""

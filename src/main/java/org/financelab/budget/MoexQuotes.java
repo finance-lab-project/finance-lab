@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -70,7 +71,8 @@ class MoexQuotes {
         return IDENTIFIER.matcher(instrument).matches() ? instrument.toUpperCase(Locale.ROOT) : instrument;
     }
 
-    String stableInstrumentId(String instrument) {
+    // Null means the directory could not establish an identity. Multiple matches keep the raw ticker.
+    @Nullable String stableInstrumentId(String instrument) {
         if (!IDENTIFIER.matcher(instrument).matches() || instrument.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
             return instrument;
         }
@@ -78,15 +80,17 @@ class MoexQuotes {
             var ids = rows("securities.json?iss.only=securities&q=" + instrument, "securities").stream()
                     .filter(match -> instrument.equals(field(match, "secid")))
                     .map(match -> field(match, "isin")).distinct().toList();
+            if (ids.isEmpty()) return null;
             if (ids.size() == 1 && ids.getFirst().matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
                 return ids.getFirst();
             }
+            return instrument;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException unavailable) {
-            // Keep the ledger identifier when the exchange cannot confirm an alias.
+            // The allocation report can still use a previously confirmed identity.
         }
-        return instrument;
+        return null;
     }
 
     private NavigableMap<LocalDate, MarketValuations.Quote> lookup(String instrument, LocalDate from, LocalDate date)

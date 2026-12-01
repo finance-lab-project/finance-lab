@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
@@ -83,7 +84,7 @@ class MarketValuations {
         return asOf(entries, date, allowUnavailableQuotes, MoexQuotes::holdingKey);
     }
 
-    String stableInstrumentId(String instrument) {
+    @Nullable String stableInstrumentId(String instrument) {
         String key = MoexQuotes.holdingKey(instrument);
         return synthetic ? InstrumentCatalogue.syntheticInstrumentId(key) : moex.stableInstrumentId(key);
     }
