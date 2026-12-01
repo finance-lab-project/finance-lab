@@ -121,6 +121,23 @@ class InvestmentOverviewTest {
     }
 
     @Test
+    void aDatedZeroOpeningSuppliesAKnownPerformanceBaseline() {
+        ledger.saveOpening("owner", 1, new InvestmentLedger.Opening(LocalDate.of(2026, 11, 23), 0));
+        ledger.add("owner", 1, new InvestmentLedger.Entry(0, "2026-11-24", InvestmentLedger.Type.TRANSFER_IN,
+                "", "", "", "100000", "RUB", ""), null);
+        ledger.add("owner", 1, new InvestmentLedger.Entry(0, "2026-11-26", InvestmentLedger.Type.BUY,
+                "DRAWDEMO", "1000", "100", "", "RUB", ""), null);
+        var month = YearMonth.of(2026, 11);
+        var performance = overview.forMonth("owner", 1L, month).performance().get("RUB");
+        assertEquals("100000", performance.netInvested());
+        assertEquals("+8000", performance.profit());
+        assertEquals("−10", performance.drawdown());
+        assertEquals(LocalDate.of(2026, 11, 26), performance.peakDate());
+        assertFalse(performance.incomplete());
+        assertEquals(performance, overview.forMonth("owner", null, month).performance().get("RUB"));
+    }
+
+    @Test
     void datedOpeningExcludesEarlierTransactionsAndKeepsUnknownHoldingsOutOfTotals() {
         ledger.saveOpening("owner", 1, new InvestmentLedger.Opening(LocalDate.of(2026, 10, 15), 10000));
         var totals = october(

@@ -61,7 +61,7 @@ class InvestmentOverview {
         var currencies = new TreeSet<>(closing.value.keySet());
         currencies.addAll(opening.value.keySet());
         if (history.latestOpening() != null) currencies.add("RUB");
-        var performance = performance(entries, currencies, history.latestOpening(), unknownOpening, date);
+        var performance = performance(entries, currencies, unknownOpening, date);
         var totals = currencies.stream().map(currency -> {
             var in = inflows.getOrDefault(currency, ZERO);
             var out = outflows.getOrDefault(currency, ZERO);
@@ -84,10 +84,10 @@ class InvestmentOverview {
                        boolean incomplete, LocalDate lastCrossCurrencyTrade) {}
 
     private Map<String, Performance> performance(List<InvestmentLedger.Entry> entries, Set<String> currencies,
-                                                  LocalDate opening, boolean unknownOpening, LocalDate date) {
+                                                  boolean unknownOpening, LocalDate date) {
         var tracks = new TreeMap<String, PerformanceTrack>();
         var crossCurrencyTrades = new TreeMap<String, LocalDate>();
-        currencies.forEach(currency -> tracks.put(currency, new PerformanceTrack(opening != null || unknownOpening)));
+        currencies.forEach(currency -> tracks.put(currency, new PerformanceTrack(unknownOpening)));
         if (!unknownOpening && !entries.isEmpty()) {
             var days = new TreeSet<LocalDate>();
             var flows = new TreeMap<LocalDate, Map<String, BigDecimal>>();
@@ -137,7 +137,7 @@ class InvestmentOverview {
         }
         var result = new TreeMap<String, Performance>();
         tracks.forEach((currency, track) -> result.put(currency,
-                track.result(opening == null && !unknownOpening, crossCurrencyTrades.get(currency))));
+                track.result(!unknownOpening, crossCurrencyTrades.get(currency))));
         return result;
     }
 
