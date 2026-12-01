@@ -40,24 +40,24 @@ class StockRefreshes {
                 .optional().orElse(new Saved(null, "[]", false));
     }
 
+    @Transactional(readOnly = true)
     Saved forDisplay(String owner, long account, List<InvestmentLedger.Entry> entries) {
         var receipt = saved(account);
         if (receipt.succeededAt() == null) return receipt;
+        boolean identifiedReceipt = jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM investment_identified_refresh WHERE account_id = ? AND succeeded_at = ?)
+                """).params(account, receipt.succeededAt()).query(Boolean.class).single();
+        if (identifiedReceipt) return receipt;
+
         var old = Arrays.asList(json.readValue(receipt.positions(), MarketValuations.Position[].class));
-        if (old.stream().allMatch(p -> MoexQuotes.isIsin(p.instrument()))) return receipt;
         var date = Instant.parse(receipt.succeededAt()).atZone(ZoneId.of("Europe/Moscow")).toLocalDate();
-        var identify = markets.savedIdentities(owner, mappings);
-        boolean hasLegacyAlias = entries.stream()
-                .filter(e -> e.type().trade() && !LocalDate.parse(e.date()).isAfter(date))
-                .anyMatch(e -> {
-                    String symbol = MoexQuotes.holdingKey(e.instrument());
-                    return !MoexQuotes.isIsin(symbol) && MoexQuotes.isIsin(markets.holdingId(e, identify))
-                            && old.stream().anyMatch(p -> p.instrument().equals(symbol));
-                });
+        boolean tickerTrade = entries.stream().anyMatch(e -> e.type().trade()
+                && !LocalDate.parse(e.date()).isAfter(date) && !MoexQuotes.isIsin(MoexQuotes.holdingKey(e.instrument())));
         boolean rawQuote = old.stream().anyMatch(p -> !MoexQuotes.isIsin(p.instrument()) && p.tradeDate() != null);
-        if (!hasLegacyAlias && !rawQuote) return receipt;
+        if (!tickerTrade && !rawQuote) return receipt;
         // Later edits can invalidate a reconstruction. Only ISIN-keyed cached prices can be shown as verified.
         if (!quantities(old).equals(quantities(markets.positions(entries, date, id -> null)))) {
+            if (!rawQuote) return receipt;
             var historical = old.stream().map(p -> MoexQuotes.isIsin(p.instrument()) ? p
                     : MarketValuations.withoutQuote(p.instrument(), p.units())).toList();
             return new Saved(receipt.succeededAt(), json.writeValueAsString(historical), receipt.failed());
@@ -70,7 +70,7 @@ class StockRefreshes {
                         p.board(), p.currency(), new BigDecimal(p.price()), decimal(p.nominal()), decimal(p.accrued())));
             }
         }
-        var positions = markets.identifiedPositions(entries, date, identify, quotes::get);
+        var positions = markets.identifiedPositions(entries, date, markets.savedIdentities(owner, mappings), quotes::get);
         return new Saved(receipt.succeededAt(), json.writeValueAsString(positions), receipt.failed());
     }
 
@@ -137,6 +137,10 @@ class StockRefreshes {
                     )
                     """).params(account, result.succeededAt(), result.positions()).update();
             if (written == 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            jdbc.sql("""
+                    INSERT INTO investment_identified_refresh(account_id, succeeded_at) VALUES (?, ?)
+                    ON CONFLICT(account_id) DO UPDATE SET succeeded_at = excluded.succeeded_at
+                    """).params(account, result.succeededAt()).update();
             return result;
         } catch (ResponseStatusException unavailable) {
             jdbc.sql("""

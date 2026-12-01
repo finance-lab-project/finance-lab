@@ -333,6 +333,50 @@ class CurrencyReportingTest {
     }
 
     @Test
+    void legacySnapshotShowsOffsettingAmbiguousTradesWithoutChangingTheReceipt() throws Exception {
+        try (var app = start()) {
+            var mvc = MockMvcBuilders.webAppContextSetup(app).build();
+            var store = app.getBean(InvestmentStore.class);
+            var month = YearMonth.of(2026, 11);
+            store.addAccount("owner-a", "Legacy with offsetting ambiguous executions");
+            long id = store.read("owner-a", month).getLast().id();
+            String path = "/investments/2026-11/accounts/" + id + "/ledger";
+            for (var trade : List.of(List.of("23", "BUY", "XX0000000033"),
+                    List.of("25", "BUY", "DEMO"), List.of("26", "SELL", "DEMO"))) {
+                mvc.perform(post(path).principal(() -> "owner-a").param("date", "2026-11-" + trade.get(0))
+                    .param("type", trade.get(1)).param("instrument", trade.get(2)).param("units", "1")
+                    .param("unitPrice", "40").param("currency", "RUB")).andExpect(status().isFound());
+            }
+            var entries = app.getBean(InvestmentLedger.class).read("owner-a", id);
+            var archive = app.getBean(MarketValuations.class).asOf(entries, LocalDate.parse("2026-11-28"));
+            var json = app.getBean(tools.jackson.databind.json.JsonMapper.class);
+            var original = json.writeValueAsString(archive);
+            assertThat(archive).hasSize(1);
+            String stamp = "2026-11-28T12:00:00Z";
+            app.getBean(JdbcClient.class).sql("""
+                    INSERT INTO investment_stock_refresh(account_id,succeeded_at,positions,failed) VALUES (?,?,?,0)
+                    """).params(id, stamp, original).update();
+            var stocks = app.getBean(StockRefreshes.class);
+            var fresh = stocks.current("owner-a", entries, Clock.fixed(Instant.parse(stamp), ZoneOffset.UTC));
+            assertThat(fresh).hasSize(3);
+            var panel = page(mvc, path).expectFirst("#market-valuations");
+            var retained = json.readValue(panel.attr("data-quotes"), MarketValuations.Position[].class);
+            assertThat(retained).containsExactlyElementsOf(fresh);
+            assertThat(fresh).filteredOn(p -> p.instrument().equals("DEMO"))
+                    .extracting(MarketValuations.Position::units).containsExactlyInAnyOrder("1", "-1");
+            assertThat(fresh).filteredOn(p -> p.instrument().equals("DEMO"))
+                    .allMatch(p -> p.price() == null && p.value() == null);
+            assertThat(stocks.saved(id)).isEqualTo(new StockRefreshes.Saved(stamp, original, false));
+
+            // A successful new snapshot remains historical even if offsetting trades are backdated later.
+            var clock = Clock.fixed(Instant.parse("2026-11-29T12:00:00Z"), ZoneOffset.UTC);
+            var onlyIsin = entries.stream().filter(e -> e.instrument().equals("XX0000000033")).toList();
+            var identified = stocks.refresh(id, onlyIsin, clock);
+            assertThat(stocks.forDisplay("owner-a", id, entries)).isEqualTo(identified);
+        }
+    }
+
+    @Test
     void openingLegacyTickerSnapshotReconcilesTheDisplayWithoutReplacingTheManualReceipt() throws Exception {
         try (var app = start()) {
             var mvc = MockMvcBuilders.webAppContextSetup(app).build();
