@@ -1,0 +1,69 @@
+{
+  "kind": "expert source/arithmetic inspection; not browser or participant test",
+  "cases": [
+    {
+      "plan": 24000,
+      "spent": 6000,
+      "carry": 0,
+      "remainder": 18000,
+      "available": 18000,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": 6000,
+      "carry": 2000,
+      "remainder": 18000,
+      "available": 20000,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": 6000,
+      "carry": -2000,
+      "remainder": 18000,
+      "available": 16000,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": 6000,
+      "carry": null,
+      "remainder": 18000,
+      "available": null,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": 25000,
+      "carry": -2000,
+      "remainder": -1000,
+      "available": -3000,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": 0,
+      "carry": -2000,
+      "remainder": 24000,
+      "available": 22000,
+      "result": "pass"
+    },
+    {
+      "plan": 24000,
+      "spent": null,
+      "carry": -2000,
+      "remainder": null,
+      "available": null,
+      "result": "pass"
+    },
+    {
+      "plan": 18000,
+      "spent": 16500,
+      "carry": null,
+      "remainder": 1500,
+      "available": null,
+      "result": "pass"
+    }
+  ]
+}
