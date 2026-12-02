@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="#{fx.page-title}">Курсы валют · Finance Lab</title>
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <link rel="stylesheet" th:href="@{/workspace.css}">
 </head>
-<body>
+<body class="desk-app">
 <header class="app-bar">
     <span class="brand">Finance Lab</span>
     <form th:replace="~{language :: picker(@{/exchange-rates})}"></form>
