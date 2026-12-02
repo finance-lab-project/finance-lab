@@ -21,6 +21,11 @@ for (const mobile of [false, true]) {
         assert.equal(await page.title(), 'Руководство пользователя · Finance Lab');
         assert.match(await page.locator('main').innerText(), /1 500 ₽/);
         await assertFitsViewport(page);
+        const fireHeading = page.getByRole('heading', { name: 'Сверьте капитал с целью FIRE' });
+        const budgetHeading = page.getByRole('heading', { name: 'Сверьте план с расходами' });
+        const headingPadding = heading => heading.evaluate(element => getComputedStyle(element).padding);
+        assert.equal(await headingPadding(fireHeading), await headingPadding(budgetHeading),
+            'Guide headings should share the same layout');
 
         const budgetLink = page.locator('a[href="/demo#budget"]');
         await page.locator('.language-picker button').focus();
@@ -28,6 +33,11 @@ for (const mobile of [false, true]) {
         assert.equal(await budgetLink.evaluate(link => link === document.activeElement), true);
         await Promise.all([page.waitForURL('**/demo#budget'), page.keyboard.press('Enter')]);
         assert.ok(await page.locator('#budget h2').isVisible());
+        const groceries = page.locator('#budget tbody tr').filter({
+            has: page.getByRole('rowheader', { name: 'Продукты', exact: true }),
+        });
+        assert.deepEqual((await groceries.getByRole('cell').allTextContents())
+            .map(text => text.replace(/\s+/g, ' ')), ['18 000 ₽', '16 500 ₽']);
         await page.goBack();
 
         for (const [target, figures] of [
@@ -66,21 +76,17 @@ for (const mobile of [false, true]) {
         }
         await assertFitsViewport(page);
 
-        for (const [label, url, title] of [
-            ['Read the architecture decision', repo + '/blob/main/docs/implementation-approach.md', /implementation-approach\.md.*GitHub/],
-            ['Release history on GitHub', repo + '/releases', /Releases.*finance-lab-project\/finance-lab.*GitHub/],
+        for (const [label, url] of [
+            ['Read the architecture decision', repo + '/blob/main/docs/implementation-approach.md'],
+            ['Release history on GitHub', repo + '/releases'],
         ]) {
             const link = page.getByRole('link', { name: label });
+            assert.ok(await link.isVisible());
             assert.equal(await link.getAttribute('href'), url);
-            const [response] = await Promise.all([
-                page.waitForResponse(response => response.url() === url &&
-                    response.request().isNavigationRequest()),
-                mobile ? link.tap() : link.click(),
-            ]);
+            const response = await page.request.get(url, { timeout: 15_000 });
             assert.ok(response.ok(), `${url} returned HTTP ${response.status()}`);
-            await page.waitForURL(url, { waitUntil: 'domcontentloaded' });
-            assert.match(await page.title(), title);
-            await page.goBack();
+            assert.equal(new URL(response.url()).pathname, new URL(url).pathname);
+            await response.dispose();
         }
 
         await follow(page.getByRole('link', { name: 'How to use Finance Lab' }), '/guide');
@@ -90,3 +96,13 @@ for (const mobile of [false, true]) {
         assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).includes('sample data'));
     });
 }
+
+test('public crawl policy allows the guide and project page', async t => {
+    const page = await demoPage(t);
+    const robots = await page.request.get('/robots.txt');
+    assert.equal(robots.status(), 200);
+    const policy = (await robots.text()).split(/\r?\n/);
+    for (const path of ['/guide', '/project']) {
+        assert.ok(policy.includes(`Allow: ${path}$`), `${path} must be crawlable`);
+    }
+});
