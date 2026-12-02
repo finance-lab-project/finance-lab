@@ -11,6 +11,11 @@ on:
     paths:
       - '.github/workflows/redesign-preview.yml'
       - 'ops/ci/redesign-preview/**'
+      - 'src/main/resources/templates/guest-demo.html'
+      - 'src/main/resources/static/*.css'
+      - 'src/main/resources/static/favicon.svg'
+      - 'src/main/resources/messages*.properties'
+      - 'src/main/java/org/financelab/budget/GuestDemoController.java'
 
 permissions:
   contents: read
@@ -20,8 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # A harness PR exercises its base revision, independently of harness edits.
-      PREVIEW_REVISION: ${{ inputs.revision || github.event.pull_request.base.sha }}
+      PREVIEW_REVISION: ${{ inputs.revision || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
