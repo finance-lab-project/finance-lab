@@ -3,68 +3,128 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Откройте демо Finance Lab и посмотрите бюджет, инвестиции и прогресс FIRE на примере с демонстрационными данными." th:content="#{guest-demo.meta-description}">
+    <meta name="description" th:content="#{guest-demo.meta-description}">
     <title th:text="#{guest.demo-title}">Демо · Finance Lab</title>
-    <link rel="stylesheet" th:href="@{/budget.css}">
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+    <link rel="stylesheet" th:href="@{/workspace.css}">
 </head>
-<body>
-<header class="app-bar">
-    <a class="brand" th:href="@{/}">Finance Lab</a>
-    <a class="button secondary" th:href="@{/login}" th:text="#{guest.owner-login}">Вход для владельца</a>
-    <form th:replace="~{language :: picker(@{/demo})}"></form>
+<body class="desk-demo">
+<header class="desk-header">
+    <a class="desk-brand" th:href="@{/}"><img th:src="@{/favicon.svg}" alt="" width="32" height="32">Finance Lab</a>
+    <div class="desk-tools">
+        <details class="desk-language">
+            <summary><span aria-hidden="true">◎</span> <span th:text="${#strings.toUpperCase(#locale.language)}">RU</span></summary>
+            <form th:replace="~{language :: picker(@{/demo})}"></form>
+        </details>
+        <a class="desk-login" th:href="@{/login}" th:text="#{guest.owner-login}">Вход для владельца</a>
+    </div>
 </header>
-<main class="guest-page">
-    <h1 th:text="#{guest.demo-heading}">Демо Finance Lab</h1>
-    <p class="notice" th:text="#{guest.read-only}">Вымышленные данные · только просмотр</p>
-    <nav class="guest-links" aria-label="Разделы демо" th:attr="aria-label=#{guest.sections}">
-        <a class="button secondary" href="#budget" th:text="#{ui.budget}">Бюджет</a>
-        <a class="button secondary" href="#investments-demo" th:text="#{ui.investments}">Инвестиции</a>
-        <a class="button secondary" href="#fire">FIRE</a>
-    </nav>
-    <section id="budget" aria-labelledby="guest-budget-heading">
-        <h2 id="guest-budget-heading" th:text="#{guest.budget-period}">Бюджет · Март 2027</h2>
-        <dl class="summary">
-            <div><dt th:text="#{ui.income}">Доход</dt><dd th:text="${@rubles.display(income)}"></dd></div>
-            <div><dt th:text="#{ui.spending}">Расходы</dt><dd th:text="${@rubles.display(spending)}"></dd></div>
-            <div><dt th:text="#{guest.contributions}">Взносы в инвестиции</dt><dd th:text="${@rubles.display(contributions)}"></dd></div>
-        </dl>
-        <table aria-labelledby="guest-budget-heading">
-            <thead><tr><th scope="col" th:text="#{ui.category}">Категория</th><th scope="col" th:text="#{guest.plan}">План</th><th scope="col" th:text="#{guest.actual}">Факт</th></tr></thead>
-            <tbody>
-            <tr th:each="category : ${categories}">
-                <th scope="row" th:text="${#messages.msg(category.nameKey())}"></th>
-                <td data-label="План" th:attr="data-label=#{guest.plan}" th:text="${@rubles.display(category.planned())}"></td>
-                <td data-label="Факт" th:attr="data-label=#{guest.actual}" th:text="${@rubles.display(category.spent())}"></td>
-            </tr>
-            </tbody>
-        </table>
-    </section>
-    <section id="investments-demo" aria-labelledby="guest-investments-heading">
-        <h2 id="guest-investments-heading" th:text="#{guest.investment-period}">Инвестиции · Март 2027</h2>
-        <dl class="summary">
-            <div><dt th:text="#{ui.portfolio-value}">Стоимость портфеля</dt><dd th:text="${@rubles.display(capital)}"></dd></div>
-            <div><dt th:text="#{ui.credited-income}">Зачисленный доход</dt><dd th:text="${@rubles.display(investmentIncome)}"></dd></div>
-        </dl>
-        <table aria-labelledby="guest-investments-heading">
-            <thead><tr><th scope="col" th:text="#{guest.account}">Счёт</th><th scope="col" th:text="#{guest.balance}">Остаток</th><th scope="col" th:text="#{ui.income}">Доход</th></tr></thead>
-            <tbody>
-            <tr th:each="account : ${accounts}">
-                <th scope="row" th:text="${#messages.msg(account.nameKey())}"></th>
-                <td data-label="Остаток" th:attr="data-label=#{guest.balance}" th:text="${@rubles.display(account.balance())}"></td>
-                <td data-label="Доход" th:attr="data-label=#{ui.income}" th:text="${@rubles.display(account.income())}"></td>
-            </tr>
-            </tbody>
-        </table>
-    </section>
-    <section id="fire" aria-labelledby="guest-fire-heading">
-        <h2 id="guest-fire-heading" th:text="#{guest.fire-target}">FIRE · Цель по капиталу</h2>
-        <dl class="summary">
-            <div><dt th:text="#{guest.capital}">Капитал</dt><dd th:text="${@rubles.display(capital)}"></dd></div>
-            <div><dt th:text="#{ui.target}">Цель</dt><dd th:text="${@rubles.display(capitalGoal)}"></dd></div>
-            <div><dt th:text="#{ui.achieved}">Достигнуто</dt><dd th:text="|${progress}%|"></dd></div>
-            <div><dt th:text="#{ui.remaining-to-save}">Осталось накопить</dt><dd th:text="${@rubles.display(remaining)}"></dd></div>
-        </dl>
-    </section>
+<main class="desk-frame">
+    <h1 class="desk-sr" th:text="#{guest.demo-heading}">Демо Finance Lab</h1>
+    <aside class="desk-side">
+        <p class="desk-caption" th:text="#{desk.workspace}">Рабочее место</p>
+        <nav class="desk-nav" th:aria-label="#{guest.sections}">
+            <a href="#budget"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18m-6 5h3"/></svg><span th:text="#{ui.budget}">Бюджет</span></a>
+            <a href="#investments-demo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M6 15v-4m6 4V5m6 10V8"/></svg><span th:text="#{ui.investments}">Инвестиции</span></a>
+            <a href="#fire"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>FIRE</a>
+        </nav>
+        <p class="desk-demo-note" th:text="#{guest.read-only}">Вымышленные данные · только просмотр</p>
+    </aside>
+    <div class="desk-content">
+        <section id="budget" class="desk-view" tabindex="-1" aria-labelledby="guest-budget-heading">
+            <header class="desk-title"><h2 id="guest-budget-heading" th:aria-label="#{guest.budget-period}" th:text="#{ui.budget}">Бюджет</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <div class="desk-hero">
+                <div class="desk-headline">
+                    <p th:text="#{ui.monthly-spending}">Расходы за месяц</p>
+                    <strong th:text="${@rubles.display(spending)}"></strong>
+                </div>
+                <div class="desk-figure" th:with="free=${income - spending - contributions}">
+                    <h3 th:text="#{desk.income-allocation}">Распределение дохода</h3>
+                    <div class="desk-stack" aria-hidden="true">
+                        <b class="tone-spend" th:style="|flex-grow: ${spending}|"></b>
+                        <b class="tone-invest" th:style="|flex-grow: ${contributions}|"></b>
+                        <b class="tone-free" th:style="|flex-grow: ${free}|"></b>
+                    </div>
+                    <ul class="desk-legend">
+                        <li><i class="tone-spend"></i><span th:text="#{ui.spending}">Расходы</span></li>
+                        <li><i class="tone-invest"></i><span th:text="#{ui.investments}">Инвестиции</span></li>
+                        <li><i class="tone-free"></i><span th:text="#{desk.unallocated}">Свободно</span></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="desk-detail">
+                <article class="desk-panel">
+                    <h3 th:text="#{desk.categories}">Расходы по категориям</h3>
+                    <table aria-labelledby="guest-budget-heading">
+                        <thead><tr><th scope="col" th:text="#{ui.category}">Категория</th><th scope="col" th:text="#{guest.plan}">План</th><th scope="col" th:text="#{guest.actual}">Факт</th></tr></thead>
+                        <tbody><tr th:each="category : ${categories}">
+                            <th scope="row"><span th:text="${#messages.msg(category.nameKey())}"></span><progress aria-hidden="true" th:max="${category.planned()}" th:value="${category.spent()}"></progress></th>
+                            <td th:text="${@rubles.display(category.planned())}"></td>
+                            <td th:text="${@rubles.display(category.spent())}"></td>
+                        </tr></tbody>
+                    </table>
+                </article>
+                <article class="desk-panel desk-account">
+                    <h3 th:text="#{desk.month-summary}">Сводка месяца</h3>
+                    <dl>
+                        <div><dt th:text="#{ui.income}">Доход</dt><dd th:text="${@rubles.display(income)}"></dd></div>
+                        <div><dt th:text="#{guest.contributions}">Взносы в инвестиции</dt><dd th:text="${@rubles.display(contributions)}"></dd></div>
+                        <div class="desk-total"><dt th:text="#{desk.unallocated}">Свободно</dt><dd th:text="${@rubles.display(income - spending - contributions)}"></dd></div>
+                    </dl>
+                </article>
+            </div>
+        </section>
+        <section id="investments-demo" class="desk-view" tabindex="-1" aria-labelledby="guest-investments-heading">
+            <header class="desk-title"><h2 id="guest-investments-heading" th:aria-label="#{guest.investment-period}" th:text="#{ui.investments}">Инвестиции</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <div class="desk-hero">
+                <div class="desk-headline"><p th:text="#{ui.portfolio-value}">Стоимость портфеля</p><strong th:text="${@rubles.display(capital)}"></strong></div>
+                <div class="desk-figure">
+                    <h3 th:text="#{desk.allocation}">Структура портфеля</h3>
+                    <div class="desk-stack" aria-hidden="true"><b th:each="account : ${accounts}" th:style="|flex-grow: ${account.balance()}|"></b></div>
+                    <ul class="desk-legend"><li th:each="account : ${accounts}"><i></i><span th:text="${#messages.msg(account.nameKey())}"></span></li></ul>
+                </div>
+            </div>
+            <div class="desk-detail">
+                <article class="desk-panel">
+                    <h3 th:text="#{desk.accounts}">Счета</h3>
+                    <table aria-labelledby="guest-investments-heading">
+                        <thead><tr><th scope="col" th:text="#{guest.account}">Счёт</th><th scope="col" th:text="#{guest.balance}">Остаток</th><th scope="col" th:text="#{ui.income}">Доход</th></tr></thead>
+                        <tbody><tr th:each="account : ${accounts}"><th scope="row" th:text="${#messages.msg(account.nameKey())}"></th><td th:text="${@rubles.display(account.balance())}"></td><td th:text="${@rubles.display(account.income())}"></td></tr></tbody>
+                    </table>
+                </article>
+                <article class="desk-panel desk-account"><h3 th:text="#{ui.credited-income}">Зачисленный доход</h3><p class="desk-large" th:text="${@rubles.display(investmentIncome)}"></p></article>
+            </div>
+        </section>
+        <section id="fire" class="desk-view" tabindex="-1" aria-labelledby="guest-fire-heading">
+            <header class="desk-title"><h2 id="guest-fire-heading" th:aria-label="#{guest.fire-target}">FIRE</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <div class="desk-hero">
+                <dl class="desk-headline"><dt th:text="#{ui.capital-progress}">Прогресс по капиталу</dt><dd th:text="|${progress}%|"></dd></dl>
+                <div class="desk-figure"><h3 th:text="#{ui.capital-target}">Цель по капиталу</h3>
+                    <progress class="desk-goal" aria-hidden="true" th:max="${capitalGoal}" th:value="${capital}"></progress>
+                    <div class="desk-scale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+                </div>
+            </div>
+            <div class="desk-detail">
+                <article class="desk-panel desk-account"><h3 th:text="#{guest.fire-target}">FIRE · Цель по капиталу</h3><dl>
+                    <div><dt th:text="#{guest.capital}">Капитал</dt><dd th:text="${@rubles.display(capital)}"></dd></div>
+                    <div><dt th:text="#{ui.target}">Цель</dt><dd th:text="${@rubles.display(capitalGoal)}"></dd></div>
+                </dl></article>
+                <article class="desk-panel desk-account"><h3 th:text="#{ui.remaining-to-save}">Осталось накопить</h3><p class="desk-large" th:text="${@rubles.display(remaining)}"></p></article>
+            </div>
+        </section>
+    </div>
 </main>
+<script>
+    function markCurrentSection() {
+        const links = document.querySelectorAll('.desk-nav a');
+        const current = Array.from(links).find(link => link.hash === location.hash) || links[0];
+        for (const link of links) {
+            if (link === current) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
+        }
+    }
+    addEventListener('hashchange', markCurrentSection);
+    markCurrentSection();
+</script>
 </body>
 </html>

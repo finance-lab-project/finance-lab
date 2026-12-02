@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const path = require('node:path');
 const { demoPage } = require('./fixture.cjs');
 
 for (const mobile of [false, true]) {
@@ -13,6 +14,15 @@ for (const mobile of [false, true]) {
             if (mobile) await link.tap(); else await link.click();
             assert.equal(new URL(page.url()).hash, '#' + section);
             assert.ok(await page.locator('#' + section + ' h2').isVisible());
+            assert.deepEqual(await page.locator('.desk-view:visible').evaluateAll(views =>
+                views.map(view => view.id)), [section]);
+            assert.equal(await link.getAttribute('aria-current'), 'location');
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            if (process.env.ACCEPTANCE_EVIDENCE) {
+                await page.evaluate(() => window.scrollTo(0, 0));
+                await page.screenshot({ path: path.join(process.env.ACCEPTANCE_EVIDENCE,
+                    'workspace-' + section + '-' + (mobile ? 'phone' : 'desktop') + '.png') });
+            }
         }
         assert.equal(await page.locator('main form').count(), 0);
         const login = page.getByRole('link', { name: 'Вход для владельца' });

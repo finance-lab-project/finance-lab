@@ -6,11 +6,12 @@
     <title>FIRE · Finance Lab</title>
     <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
     <link rel="stylesheet" th:href="@{/budget.css}">
+    <link rel="stylesheet" th:href="@{/workspace.css}">
     <script defer th:src="@{/vendor/decimal-light-2.5.1.min.js}"></script>
     <script defer th:src="@{/fire-projection.js}"></script>
     <script defer th:src="@{/money.js}"></script>
 </head>
-<body>
+<body class="desk-app">
 <header class="app-bar">
     <span class="brand">Finance Lab</span>
     <form th:replace="~{language :: picker(@{/fire})}"></form>
@@ -27,6 +28,10 @@
         <div class="fire-progress">
             <section aria-labelledby="capital-progress">
                 <h2 id="capital-progress" th:text="#{ui.capital-progress}">Прогресс по капиталу</h2>
+                <dl th:if="${percentage != null}" class="desk-focus">
+                    <div><dt th:text="#{ui.achieved}">Достигнуто</dt><dd id="capital-percentage" th:text="|${percentage}%|"></dd></div>
+                    <progress max="100" th:value="${percentage}" aria-hidden="true"></progress>
+                </dl>
                 <dl class="summary monthly-figures">
                     <div><dt th:text="#{ui.valuation-month}">Месяц оценки</dt>
                         <dd id="observation-month">
@@ -40,8 +45,6 @@
                         <dd id="fire-market-capital" th:text="${marketCapital == null ? #messages.msg('ui.incomplete-valuation') : @rubles.display(marketCapital)}"></dd></div>
                     <div><dt th:text="#{ui.capital-target}">Цель по капиталу</dt>
                         <dd id="capital-target" th:text="${capitalGoal == null ? #messages.msg('ui.no-target-set') : @rubles.display(capitalGoal)}"></dd></div>
-                    <div th:if="${percentage != null}"><dt th:text="#{ui.achieved}">Достигнуто</dt>
-                        <dd id="capital-percentage" th:text="|${percentage}%|"></dd></div>
                     <div th:if="${remaining != null}"><dt th:text="#{ui.remaining-to-save}">Осталось накопить</dt>
                         <dd id="capital-remaining" th:text="${@rubles.display(remaining)}"></dd></div>
                 </dl>

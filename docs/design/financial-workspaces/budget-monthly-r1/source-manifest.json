@@ -1,0 +1,37 @@
+{
+  "version": "FIN-78-r1",
+  "reference": "eb28a0c44d432afc747a83f6e9a088bd0e301f2f",
+  "browserEvidence": "pending Linux Actions",
+  "files": [
+    {
+      "file": "README.md",
+      "bytes": 7167,
+      "sha256": "6f5c76c7ced73466776ea267f8d91cc1c8ce6c90f5401d525475da2637fac8cb"
+    },
+    {
+      "file": "budget.html",
+      "bytes": 4621,
+      "sha256": "dcb72507e2866d24e46df041b4f7b33c5dc060c595acc1b6c45370ce1bd6924b"
+    },
+    {
+      "file": "checks.json",
+      "bytes": 1304,
+      "sha256": "19951d758b055ce78f8aa2fa7964401c20f7c25a6b9e29dc418b57852c8e5529"
+    },
+    {
+      "file": "desktop.svg",
+      "bytes": 5415,
+      "sha256": "8a179352c4b5dce9c8d301c6155227d7b94c5d34d16cb07ed708de3e38363033"
+    },
+    {
+      "file": "phone.svg",
+      "bytes": 4922,
+      "sha256": "08c36e8e1081b6675b06da6afa6c265253bbf1dca472e7da2999da5a788a96c4"
+    },
+    {
+      "file": "render.mjs",
+      "bytes": 9068,
+      "sha256": "baaf61adb4db1b71993912b4e33e66cb6a7f3ea520cbbbd9e5b740cd80b45c6c"
+    }
+  ]
+}
