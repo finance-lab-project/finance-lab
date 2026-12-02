@@ -423,7 +423,7 @@ class CurrencyReportingTest {
             store.addAccount("owner-a", "Legacy price");
             long id = store.read("owner-a", YearMonth.of(2026, 11)).getLast().id();
             var date = LocalDate.parse("2026-11-27");
-            var entries = List.of("ARCHIVED", "XX0000000017").stream().map(symbol ->
+            var entries = List.of("ARCHIVED", "UNVERIFIED", "XX0000000017").stream().map(symbol ->
                     new InvestmentLedger.Entry(0, date.toString(), InvestmentLedger.Type.BUY,
                             symbol, "1", "40", "", "RUB", "")).toList();
             var markets = app.getBean(MarketValuations.class);
@@ -461,6 +461,13 @@ class CurrencyReportingTest {
             assertThat(saved.failed()).isFalse();
             var savedRows = json.readValue(saved.positions(), MarketValuations.Position[].class);
             assertThat(savedRows).filteredOn(row -> row.instrument().equals("ARCHIVED"))
+                    .singleElement().satisfies(row -> {
+                        assertThat(row.units()).isEqualTo("1");
+                        assertThat(row.tradeDate()).isNull();
+                        assertThat(row.price()).isNull();
+                        assertThat(row.value()).isNull();
+                    });
+            assertThat(savedRows).filteredOn(row -> row.instrument().equals("UNVERIFIED"))
                     .singleElement().satisfies(row -> {
                         assertThat(row.units()).isEqualTo("1");
                         assertThat(row.tradeDate()).isNull();

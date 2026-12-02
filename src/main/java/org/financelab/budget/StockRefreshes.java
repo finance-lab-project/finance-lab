@@ -108,8 +108,8 @@ class StockRefreshes {
                 .anyMatch(e -> {
                     var ticker = new ExposureMappings.DatedTicker(
                             MoexQuotes.holdingKey(e.instrument()), LocalDate.parse(e.date()));
-                    return !ExposureMappings.UNRESOLVED.equals(identify.apply(ticker))
-                            && missing.contains(markets.holdingId(e, identify));
+                    var id = identify.apply(ticker);
+                    return MoexQuotes.isIsin(id) && missing.contains(id);
                 });
     }
 
