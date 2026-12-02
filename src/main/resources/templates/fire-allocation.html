@@ -11,6 +11,8 @@
     <form th:replace="~{language :: picker(@{/fire/allocation})}"></form>
     <div th:replace="~{account-actions :: controls(false)}"></div>
 </header>
+<div class="layout">
+    <aside><nav th:replace="~{product-navigation :: sections('fire', @{/})}"></nav></aside>
 <main id="capital-map">
     <a th:href="@{/fire}">FIRE</a>
     <h1 th:text="#{allocation.title}"></h1>
@@ -71,5 +73,7 @@
         </section>
     </div>
 </main>
+</div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>
