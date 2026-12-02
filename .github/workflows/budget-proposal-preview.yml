@@ -1,0 +1,50 @@
+name: Budget proposal r1 preview
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/budget-proposal-preview.yml'
+      - 'ops/ci/budget-proposal/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture-proposal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORKFLOW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          path: capture
+      - uses: actions/checkout@v7
+        with:
+          ref: 571b0a35b52f583f7b22f139be24adfde7a9c5a2
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Capture the exact standalone synthetic proposal offline
+        shell: bash
+        run: |
+          test "$(git -C source rev-parse HEAD)" = 571b0a35b52f583f7b22f139be24adfde7a9c5a2
+          npm install --prefix "$RUNNER_TEMP/proposal-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/proposal-tools/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          node capture/ops/ci/budget-proposal/capture.cjs "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP/proposal-r1"
+      - uses: actions/upload-artifact@v4
+        id: evidence
+        with:
+          name: budget-proposal-r1-571b0a35b52f583f7b22f139be24adfde7a9c5a2
+          path: ${{ runner.temp }}/proposal-r1/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link evidence
+        env:
+          ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: echo "FIN-79 standalone proposal · [PNG, offline HTML and manifest]($ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"
