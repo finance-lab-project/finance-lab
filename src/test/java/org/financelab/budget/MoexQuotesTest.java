@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -313,6 +314,23 @@ class MoexQuotesTest {
             assertEquals(LocalDate.parse("2026-11-05"), quote.tradeDate());
             assertEquals("SECOND", quote.board());
             assertEquals(new BigDecimal("20"), quote.price());
+
+            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
+            var valuationDate = date.plusDays(1);
+            Function<ExposureMappings.DatedTicker, String> identity = key -> {
+                if (!"TEST".equals(key.ticker())) return null;
+                return valuationDate.equals(key.date()) ? "XX0000000025" : isin;
+            };
+            var positions = valuations.identifiedPositions(List.of(trade(isin)), valuationDate, identity,
+                    id -> valuations.verifiedQuote(id, valuationDate, identity));
+
+            assertEquals(1, positions.size());
+            var position = positions.getFirst();
+            assertEquals(isin, position.instrument());
+            assertEquals("2", position.units());
+            assertEquals("2026-11-05", position.tradeDate());
+            assertEquals("40", position.value());
+            assertEquals("RUB", position.currency());
         } finally {
             server.stop(0);
         }
