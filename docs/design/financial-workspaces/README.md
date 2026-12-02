@@ -20,6 +20,8 @@ The FIN-38 audit captured the application before the redesign at commit [86b5599
 
 ## Editing and handoff
 
+Download the [native Figma file](source/finance-lab-workspaces.fig) and import it into Figma to reopen this exact revision with its editable layers and components.
+
 Figma contains six frames with editable text, charts, tables, and shared header and period components. The GitHub SVGs preserve text and vector shapes. The same [frame definitions](source/workspaces.mjs) build the Figma frames and the repository previews. Font metrics can vary between viewers.
 
 To regenerate the GitHub SVGs after changing the frame definitions, run `node source/render.cjs` from this folder. The renderer uses Node.js built-ins. The interactive prototype records the application at [b61a7cb](https://github.com/finance-lab-project/finance-lab/commit/b61a7cb327de8cd2466b56bcb920e503b191ccc9).
