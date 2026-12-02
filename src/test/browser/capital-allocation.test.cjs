@@ -247,4 +247,25 @@ test('FIRE allocation reconciles dated holdings and exposes missing risk coverag
     await breakdown('Чем я владею', { Деньги: 10 }, 10);
     await breakdown('Во что вложены деньги', { Деньги: 10 }, 10);
     assert.equal(await report.getByText('Неполная история операций по счетам: ' + dividendAccountName).count(), 1);
+
+    await page.goto('/investments/2026-11');
+    const closedAccountName = 'Closed equity position';
+    await accountForm.locator('[name="name"]').fill(closedAccountName);
+    await accountForm.locator('button[type=submit]').click();
+    await page.locator('.investment-account').filter({ hasText: closedAccountName })
+        .locator('[data-investment-ledger]').click();
+    const closedLedgerUrl = page.url();
+    const closedTrade = { instrument: isin, units: '1', unitPrice: '40' };
+    await add('BUY', closedTrade, 'equity', closedLedgerUrl);
+    await add('SELL', { ...closedTrade, date: '2026-11-26' }, 'equity', closedLedgerUrl);
+
+    await page.goto('/fire');
+    await selection.getByRole('checkbox', { name: dividendAccountName }).uncheck();
+    await selection.getByRole('checkbox', { name: accountName }).check();
+    await selection.getByRole('checkbox', { name: closedAccountName }).check();
+    await Promise.all([page.waitForNavigation(), selection.locator('button[type=submit]').click()]);
+    await show();
+    await totals(100, 100);
+    await breakdown('Чем я владею', direct);
+    await breakdown('Во что вложены деньги', underlying);
 });

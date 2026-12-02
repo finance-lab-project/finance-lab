@@ -67,14 +67,22 @@ class CapitalAllocation {
                 }
             }
             entries.addAll(history.entries());
+            var accountUnits = new LinkedHashMap<String, BigDecimal>();
+            var accountTypes = new LinkedHashMap<String, String>();
             for (var entry : history.entries()) {
                 if (!entry.type().trade()) continue;
                 var id = markets.holdingId(entry, identify);
                 accountsByInstrument.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(account.id());
+                accountUnits.merge(id, MarketValuations.signedUnits(entry), BigDecimal::add);
                 if (!entry.instrumentType().equals("unknown")) {
-                    savedTypes.merge(id, entry.instrumentType(), (first, next) -> first.equals(next) ? first : "unknown");
+                    accountTypes.merge(id, entry.instrumentType(), CapitalAllocation::unambiguousType);
                 }
             }
+            accountTypes.forEach((id, type) -> {
+                if (accountUnits.get(id).signum() != 0 || !MoexQuotes.isIsin(id)) {
+                    savedTypes.merge(id, type, CapitalAllocation::unambiguousType);
+                }
+            });
             for (var quote : stockRefreshes.retainedQuotes(account.id(), date)) {
                 retained.merge(quote.instrument(), quote,
                         (first, next) -> next.tradeDate().isAfter(first.tradeDate()) ? next : first);
@@ -102,6 +110,10 @@ class CapitalAllocation {
                     value != null && !position.stale(), mapping, false));
         }
         return summarize(holdings, incomplete);
+    }
+
+    private static String unambiguousType(String first, String next) {
+        return first.equals(next) ? first : "unknown";
     }
 
     private BigDecimal convert(String currency, BigDecimal value, LocalDate date) {

@@ -28,6 +28,7 @@ import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.GenericWebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,7 +75,8 @@ class CapitalAllocationTest {
         exposures = app.getBean(ExposureMappings.class);
         rates = app.getBean(ExchangeRates.class);
         liveMarkets = new MarketValuations(false, new MockEnvironment(), moex);
-        refreshes = new StockRefreshes(app.getBean(JdbcClient.class), liveMarkets, app.getBean(JsonMapper.class), exposures);
+        refreshes = new StockRefreshes(app.getBean(JdbcClient.class), liveMarkets, app.getBean(JsonMapper.class),
+                exposures, app.getBean(TransactionTemplate.class));
         live = new CapitalAllocation(ledger, liveMarkets, rates, exposures, app.getBean(StockRefreshes.class));
     }
 
