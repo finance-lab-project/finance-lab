@@ -30,7 +30,9 @@ function header(m) {
   return comp('Header / '+(m?'Phone':'Desktop'),w,h,[
     box('Header surface',0,0,w,h,palette.white),box('Divider',0,h-1,w,1,palette.line),
     logo(p,(h-lh)/2,lh),label('Finance Lab',p+lh+10,(h-(m?22:26))/2,m?107:180,m?17:21,palette.ink,{weight:'Semi Bold'}),
-    label('◎  RU',w-p-bw-(m?50:63),(h-19)/2,54,14,palette.green,{weight:'Semi Bold'}),
+    shell('Language switch',w-p-bw-(m?50:63),(h-44)/2,48,44,[
+      label('EN',0,13,48,14,palette.green,{weight:'Semi Bold',align:'CENTER'})
+    ],palette.paper,7,palette.line),
     shell('Owner sign-in',w-p-bw,(h-42)/2,bw,42,[label('Вход для владельца',2,12,bw-4,m?13:14,palette.green,{weight:'Semi Bold',align:'CENTER'})],palette.white,7,palette.line)]);
 }
 function period(m) {

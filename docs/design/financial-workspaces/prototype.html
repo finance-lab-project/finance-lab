@@ -245,7 +245,13 @@
     .desk-app .desk-focus dd { font-size: clamp(1.9rem,8vw,2.8rem); }
 }
 
-.preview-language{border:0;background:transparent;color:#164840;font:600 .875rem var(--desk-sans);min-height:44px;cursor:pointer;padding:.35rem .6rem}</style></head>
+.preview-language {
+    display: inline-grid; place-items: center; flex: 0 0 auto; box-sizing: border-box;
+    width: 48px; height: 44px; border: 1px solid var(--desk-border); border-radius: 7px;
+    background: #f5f7f4; color: #164840; font: 600 .875rem var(--desk-sans); cursor: pointer;
+}
+.preview-language:hover { background: #deecdf; }
+.preview-language:focus-visible { outline: 3px solid #137d70; outline-offset: 2px; }</style></head>
  <body class="desk-demo">
   <header class="desk-header">
    <a class="desk-brand" href="#budget"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzE2M2IzNyIvPgogIDxwYXRoIGQ9Ik04IDIzdi02bTggNlY5bTggMTRWMTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==" alt="" width="32" height="32">Finance Lab</a>
@@ -445,7 +451,7 @@
  <template id="alternate-locale"><header class="desk-header">
  <a class="desk-brand" href="#budget"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzE2M2IzNyIvPgogIDxwYXRoIGQ9Ik04IDIzdi02bTggNlY5bTggMTRWMTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==" alt="" width="32" height="32">Finance Lab</a>
  <div class="desk-tools">
-  <button type="button" class="preview-language" lang="ru" aria-label="Переключить на русский">РУ</button>  <a class="desk-login" href="http://127.0.0.1:18080/login">Owner sign-in</a>
+  <button type="button" class="preview-language" lang="ru" aria-label="Переключить на русский">RU</button>  <a class="desk-login" href="http://127.0.0.1:18080/login">Owner sign-in</a>
  </div>
 </header>
 <main class="desk-frame">
