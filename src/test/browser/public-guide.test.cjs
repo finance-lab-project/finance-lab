@@ -12,7 +12,7 @@ for (const mobile of [false, true]) {
         (mobile ? 'mobile' : 'desktop'), async t => {
         const page = await demoPage(t, mobile);
         const follow = (link, destination) => Promise.all([
-            page.waitForURL('**' + destination),
+            page.waitForURL(destination.startsWith('/') ? '**' + destination : destination),
             mobile ? link.tap() : link.click(),
         ]);
         assert.equal((await page.goto('/')).status(), 200);
@@ -57,23 +57,41 @@ for (const mobile of [false, true]) {
         await follow(page.getByRole('link', { name: 'О проекте Finance Lab' }), '/project');
         assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
         await assertFitsViewport(page);
+        await follow(page.getByRole('link', { name: 'Как пользоваться Finance Lab' }), '/guide');
         await page.locator('#interface-language').selectOption('en');
         await Promise.all([
-            page.waitForResponse(response => new URL(response.url()).pathname === '/project' && response.status() === 200),
+            page.waitForResponse(response => new URL(response.url()).pathname === '/guide' && response.status() === 200),
             page.locator('.language-picker button').click(),
         ]);
+        await page.getByRole('heading', { name: 'Compare spending with the plan' }).waitFor();
+        assert.equal(new URL(page.url()).pathname, '/guide');
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+        assert.equal(await page.title(), 'User guide · Finance Lab');
+        assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).includes('sample data'));
+        await assertFitsViewport(page);
+
+        for (const [label, target, heading, example] of [
+            ['View the demo budget', 'budget', 'Budget · March 2027', '16 500 ₽'],
+            ['View the demo accounts', 'investments-demo', 'Investments · March 2027', '1 200 000 ₽'],
+            ['View the demo goal', 'fire', 'FIRE · Capital target', '20%'],
+        ]) {
+            await follow(page.getByRole('link', { name: label, exact: true }), '/demo#' + target);
+            assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+            const section = page.locator('#' + target);
+            await section.getByRole('heading', { level: 2, name: heading, exact: true }).waitFor();
+            await section.getByText(example, { exact: true }).waitFor();
+            await page.goBack();
+        }
+
+        await follow(page.getByRole('link', { name: 'About Finance Lab' }), '/project');
         await page.getByRole('heading', { level: 1, name: 'About Finance Lab' }).waitFor();
         assert.equal(new URL(page.url()).pathname, '/project');
         assert.equal(await page.locator('html').getAttribute('lang'), 'en');
         assert.equal(await page.title(), 'Architecture and releases · Finance Lab');
         assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).length > 30);
         const repo = 'https://github.com/finance-lab-project/finance-lab';
-        for (const [label, href] of [
-            ['Public status page', 'https://finance-lab-project.com/status/'],
-            ['Build and test instructions in the repository', repo + '/blob/main/docs/budget-pilot-guide.md#run-the-local-fixture'],
-        ]) {
-            assert.equal(await page.getByRole('link', { name: label }).getAttribute('href'), href);
-        }
+        assert.equal(await page.getByRole('link', { name: 'Public status page' }).getAttribute('href'),
+            'https://finance-lab-project.com/status/');
         await assertFitsViewport(page);
 
         for (const [label, url] of [
@@ -89,11 +107,15 @@ for (const mobile of [false, true]) {
             await response.dispose();
         }
 
-        await follow(page.getByRole('link', { name: 'How to use Finance Lab' }), '/guide');
-        assert.equal(await page.title(), 'User guide · Finance Lab');
-        await assertFitsViewport(page);
-        assert.ok(await page.getByRole('heading', { name: 'Compare spending with the plan' }).isVisible());
-        assert.ok((await page.locator('meta[name="description"]').getAttribute('content')).includes('sample data'));
+        const instructionsUrl = repo + '/blob/main/docs/budget-pilot-guide.md#run-the-local-fixture';
+        const instructions = page.getByRole('link', { name: 'Build and test instructions in the repository' });
+        assert.equal(await instructions.getAttribute('href'), instructionsUrl);
+        await follow(instructions, instructionsUrl);
+        const renderedGuide = page.locator('article.markdown-body');
+        await renderedGuide.getByRole('heading', { level: 2, name: 'Run the local fixture', exact: true })
+            .waitFor({ timeout: 15_000 });
+        await renderedGuide.locator('[id="run-the-local-fixture"], [id="user-content-run-the-local-fixture"]')
+            .first().waitFor({ state: 'attached', timeout: 15_000 });
     });
 }
 
