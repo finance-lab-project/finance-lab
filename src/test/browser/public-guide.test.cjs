@@ -1,10 +1,30 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 const { demoPage } = require('./fixture.cjs');
 
 async function assertFitsViewport(page) {
     assert.ok(await page.evaluate(() =>
         document.documentElement.scrollWidth <= window.innerWidth), 'Public page overflows the viewport');
+}
+
+// External GitHub pages can briefly rate-limit a hosted runner. Every destination must still return 200.
+async function githubResponse(load) {
+    for (let attempt = 0; ; attempt++) {
+        const response = await load(attempt);
+        const status = response.status();
+        if (![429, 502, 503, 504].includes(status) || attempt === 2) {
+            assert.equal(status, 200, response.url() + ' returned HTTP ' + status);
+            return response;
+        }
+        const retryAfter = response.headers()['retry-after'];
+        const seconds = retryAfter && (/^\d+$/.test(retryAfter)
+            ? Number(retryAfter) : (Date.parse(retryAfter) - Date.now()) / 1000);
+        const wait = Math.max(5 * (attempt + 1), Number(seconds) || 0);
+        assert.ok(wait <= 90, 'GitHub requested a later retry for ' + response.url());
+        if (response.dispose) await response.dispose();
+        await delay(wait * 1000);
+    }
 }
 
 for (const mobile of [false, true]) {
@@ -101,8 +121,7 @@ for (const mobile of [false, true]) {
             const link = page.getByRole('link', { name: label });
             assert.ok(await link.isVisible());
             assert.equal(await link.getAttribute('href'), url);
-            const response = await page.request.get(url, { timeout: 15_000 });
-            assert.ok(response.ok(), `${url} returned HTTP ${response.status()}`);
+            const response = await githubResponse(() => page.request.get(url, { timeout: 20_000 }));
             assert.equal(new URL(response.url()).pathname, new URL(url).pathname);
             await response.dispose();
         }
@@ -110,12 +129,23 @@ for (const mobile of [false, true]) {
         const instructionsUrl = repo + '/blob/main/docs/budget-pilot-guide.md#run-the-local-fixture';
         const instructions = page.getByRole('link', { name: 'Build and test instructions in the repository' });
         assert.equal(await instructions.getAttribute('href'), instructionsUrl);
-        await follow(instructions, instructionsUrl);
-        const renderedGuide = page.locator('article.markdown-body');
-        await renderedGuide.getByRole('heading', { level: 2, name: 'Run the local fixture', exact: true })
-            .waitFor({ timeout: 15_000 });
-        await renderedGuide.locator('[id="run-the-local-fixture"], [id="user-content-run-the-local-fixture"]')
-            .first().waitFor({ state: 'attached', timeout: 15_000 });
+        const documentUrl = instructionsUrl.split('#')[0];
+        const response = await githubResponse(async attempt => {
+            if (attempt) return page.reload({ waitUntil: 'domcontentloaded' });
+            const [document] = await Promise.all([
+                page.waitForResponse(r => r.url() === documentUrl && r.request().isNavigationRequest()),
+                mobile ? instructions.tap() : instructions.click(),
+            ]);
+            return document;
+        });
+        assert.equal(page.url(), instructionsUrl);
+        const heading = await page.evaluate(html => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const anchor = doc.getElementById('user-content-run-the-local-fixture')
+                || doc.getElementById('run-the-local-fixture');
+            return (anchor?.closest('h2') || anchor?.parentElement?.querySelector('h2'))?.textContent.trim();
+        }, await response.text());
+        assert.equal(heading, 'Run the local fixture');
     });
 }
 

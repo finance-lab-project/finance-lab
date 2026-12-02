@@ -78,19 +78,15 @@ function runnerEnvironment() {
     return { platform: os.platform(), distribution: field('ID'), version: field('VERSION_ID'), arch: os.arch() };
 }
 
-function matchesBaselineChrome(candidate) {
-    return candidate.chrome === baseline.chrome;
-}
-
 function assertComparable(candidate) {
+    assert.equal(candidate.chrome, baseline.chrome, 'Incompatible Chrome version for baseline comparison');
     assert.equal(candidate.lighthouse, baseline.lighthouse, 'Incompatible Lighthouse version for baseline comparison');
     assert.deepEqual(candidate.runner, baseline.runner, 'Incompatible runner for baseline comparison');
 }
 
-test('Lighthouse requires the configured audit environment and compares historical scores only on matching Chrome', () => {
+test('Lighthouse comparison rejects incompatible audit conditions', () => {
     assert.doesNotThrow(() => assertComparable(baseline));
-    assert.equal(matchesBaselineChrome(baseline), true);
-    assert.equal(matchesBaselineChrome({ ...baseline, chrome: 'Google Chrome 158.0.8127.88' }), false);
+    assert.throws(() => assertComparable({ ...baseline, chrome: 'different' }), /Incompatible Chrome/);
     assert.throws(() => assertComparable({ ...baseline, lighthouse: 'different' }), /Incompatible Lighthouse/);
     assert.throws(() => assertComparable({ ...baseline, runner: { ...baseline.runner, arch: 'arm64' } }),
         /Incompatible runner/);
@@ -148,12 +144,8 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
         runner: runnerEnvironment(), runnerImageVersion: process.env.ImageVersion, kernel: os.release(),
         baseline, minimumMedian, unavailablePublicRoutes: optionalPublic.filter(route => !publicRoutes.includes(route)),
         pages: [] };
-    results.baselineChromeMatches = matchesBaselineChrome(results);
     fs.writeFileSync(artifact, JSON.stringify(results, null, 2));
     assertComparable(results);
-    if (!results.baselineChromeMatches) {
-        console.log('Historical Lighthouse deltas omitted for Chrome', results.chrome);
-    }
     const regressions = [];
     for (const route of [...authenticatedRoutes, ...publicRoutes]) {
         const isPublic = publicRoutes.includes(route);
@@ -203,12 +195,10 @@ test('three Lighthouse passes per route and profile on the synthetic fixture', {
             }
             const median = Object.fromEntries(categories.map(c => [c, scores.map(s => s[c]).sort((a,b) => a-b)[1]]));
             const result = { route, profile, scores, median, auditFindings };
-            if (!isPublic && results.baselineChromeMatches) {
+            if (!isPublic) {
                 result.deltaPoints = Object.fromEntries(categories.map(category => [
                     category, Math.round((median[category] - baseline.median[category]) * 100),
                 ]));
-            }
-            if (!isPublic) {
                 for (const category of categories) {
                     if (Math.round(median[category] * 100) < Math.round(minimumMedian[category] * 100)) {
                         regressions.push(`${route} ${profile} ${category} median ${median[category]} fell below ${minimumMedian[category]}`);
