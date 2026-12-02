@@ -76,6 +76,7 @@ class MarketValuationsTest {
         assertEquals(fund, confirmed.instrument());
         assertEquals("1", confirmed.units());
         assertEquals("40", confirmed.value());
+        assertEquals("RUB", confirmed.currency());
         var ambiguous = positions.subList(1, 3);
         assertEquals(List.of("1", "-1"), ambiguous.stream().map(MarketValuations.Position::units).toList());
         assertTrue(ambiguous.stream().allMatch(row -> row.instrument().equals("DEMO") && row.value() == null));

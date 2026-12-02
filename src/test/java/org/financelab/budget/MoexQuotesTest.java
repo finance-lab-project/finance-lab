@@ -14,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,42 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.web.server.ResponseStatusException;
 
 class MoexQuotesTest {
+    @Test
+    void identifiesPositionsUsingTheExecutionDateForMoexDirectoryEvidence() throws IOException {
+        String ticker = "TEST";
+        String isin = "XX0000000017";
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/iss/securities.json", exchange -> reply(exchange, 200, """
+                {"securities":{"columns":["secid","isin"],"data":[["TEST","XX0000000017"]]}}
+                """));
+        server.start();
+        try {
+            var provider = new MoexQuotes(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/iss/"));
+            var valuations = new MarketValuations(false, new StandardEnvironment(), provider);
+            var today = LocalDate.now(ZoneId.of("Europe/Moscow"));
+            var trades = List.of(
+                    new InvestmentLedger.Entry(1, today.minusDays(1).toString(), InvestmentLedger.Type.SELL,
+                            ticker, "1", "40", "", "RUB", ""),
+                    new InvestmentLedger.Entry(2, today.toString(), InvestmentLedger.Type.BUY,
+                            ticker, "1", "40", "", "RUB", ""));
+            var positions = valuations.identifiedPositions(trades, today,
+                    dated -> valuations.stableInstrumentId(dated.ticker(), dated.date()),
+                    id -> new MarketValuations.Quote(id, today, "TQBR", "RUB", BigDecimal.valueOf(40), null, null));
+
+            assertEquals(2, positions.size());
+            var current = positions.getFirst();
+            assertEquals(isin, current.instrument());
+            assertEquals("1", current.units());
+            assertEquals("40", current.value());
+            var older = positions.get(1);
+            assertEquals(ticker, older.instrument());
+            assertEquals("-1", older.units());
+            assertNull(older.value());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void fetchesPublishedSessionsAgainOnRefreshAndKeepsThePriorTradeOnAHoliday() throws IOException {
         var calls = new AtomicInteger();
