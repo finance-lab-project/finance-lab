@@ -134,6 +134,7 @@ for (const mobile of [false, true]) {
             if (attempt) return page.reload({ waitUntil: 'domcontentloaded' });
             const [document] = await Promise.all([
                 page.waitForResponse(r => r.url() === documentUrl && r.request().isNavigationRequest()),
+                page.waitForURL(instructionsUrl, { waitUntil: 'commit' }),
                 mobile ? instructions.tap() : instructions.click(),
             ]);
             return document;
