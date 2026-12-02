@@ -246,18 +246,47 @@
 }
 
 .preview-language {
-    display: inline-grid; place-items: center; flex: 0 0 auto; box-sizing: border-box;
-    width: 48px; height: 44px; border: 1px solid var(--desk-border); border-radius: 7px;
-    background: #f5f7f4; color: #164840; font: 600 .875rem var(--desk-sans); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+    width: 120px; height: 48px; padding: 0; border: 0; border-radius: 24px;
+    background: transparent; color: var(--desk-muted); font: 500 13px var(--desk-sans); cursor: pointer;
 }
-.preview-language:hover { background: #deecdf; }
-.preview-language:focus-visible { outline: 3px solid #137d70; outline-offset: 2px; }</style></head>
+.preview-language:hover { background: #132c290a; }
+.preview-language:active { background: #132c2912; }
+.preview-language:focus-visible { outline: 3px solid #137d70; outline-offset: 2px; }
+.language-label { width: 24px; text-align: center; }
+.language-label.selected { color: var(--desk-ink); font-weight: 700; }
+.language-track {
+    position: relative; display: inline-block; width: 60px; height: 32px;
+    overflow: hidden; isolation: isolate; border-radius: 16px; background: white; flex: none;
+}
+.language-track::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 0 0 1px #17233140, inset 0 1px 2px #17233138;
+}
+.language-track svg { display: block; width: 60px; height: 32px; }
+.language-thumb {
+    position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%;
+    background: linear-gradient(155deg, white 28%, #f0f2f4); border: 1px solid #fff;
+    box-shadow: 0 1px 3px #17233170, 0 0 0 1px #17233124;
+}
+[aria-checked="true"] .language-thumb { left: 31px; }
+.sign-in-short { display: none; }
+@media (max-width: 30rem) {
+    .sign-in-long { display: none; }
+    .sign-in-short { display: inline; }
+    .desk-header .desk-tools { gap: 8px; }
+}
+@media (max-width: 21rem) {
+    .desk-header { padding-inline: 8px; }
+    .desk-header .desk-tools { gap: 4px; }
+    .desk-header .desk-brand { font-size: .94rem; gap: 4px; }
+}</style></head>
  <body class="desk-demo">
   <header class="desk-header">
    <a class="desk-brand" href="#budget"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzE2M2IzNyIvPgogIDxwYXRoIGQ9Ik04IDIzdi02bTggNlY5bTggMTRWMTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==" alt="" width="32" height="32">Finance Lab</a>
-   <div class="desk-tools"><button type="button" class="preview-language" lang="en" aria-label="Switch to English">EN</button>
+   <div class="desk-tools"><button type="button" class="preview-language" role="switch" aria-checked="true" aria-label="Русский язык" title="Переключить на английский"><span aria-hidden="true" lang="en" class="language-label">EN</span><span class="language-track" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="60" height="32" viewBox="0 0 60 32" aria-hidden="true"><rect width="60" height="32" fill="#fff"/><path fill="#0039A6" d="M0 10.667h60v10.667H0z"/><path fill="#D52B1E" d="M0 21.333h60V32H0z"/></svg><span class="language-thumb"></span></span><span aria-hidden="true" lang="ru" class="language-label selected">RU</span></button>
     
-    <a class="desk-login" href="http://127.0.0.1:18080/login">Вход для владельца</a>
+    <a class="desk-login" href="http://127.0.0.1:18080/login" aria-label="Вход для владельца"><span class="sign-in-long">Вход для владельца</span><span class="sign-in-short">Войти</span></a>
    </div>
   </header>
   <main class="desk-frame">
@@ -451,7 +480,7 @@
  <template id="alternate-locale"><header class="desk-header">
  <a class="desk-brand" href="#budget"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzE2M2IzNyIvPgogIDxwYXRoIGQ9Ik04IDIzdi02bTggNlY5bTggMTRWMTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==" alt="" width="32" height="32">Finance Lab</a>
  <div class="desk-tools">
-  <button type="button" class="preview-language" lang="ru" aria-label="Переключить на русский">RU</button>  <a class="desk-login" href="http://127.0.0.1:18080/login">Owner sign-in</a>
+  <button type="button" class="preview-language" role="switch" aria-checked="false" aria-label="Russian language" title="Switch to Russian"><span aria-hidden="true" lang="en" class="language-label selected">EN</span><span class="language-track" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="60" height="32" viewBox="0 0 60 32" aria-hidden="true"><rect width="60" height="32" fill="#012169"/><g transform="translate(8 0)"><path d="M-2 0l64 32m0-32L-2 32" stroke="#fff" stroke-width="6.4"/><path d="M-2 0l32 16h4.77L2.77 0zM62 0h-4.77l-32 16H30zM62 32L30 16h-4.77l32 16zM-2 32h4.77l32-16H30z" fill="#C8102E"/><path d="M30 0v32M-10 16h78" stroke="#fff" stroke-width="10.67"/><path d="M30 0v32M-10 16h78" stroke="#C8102E" stroke-width="6.4"/></g></svg><span class="language-thumb"></span></span><span aria-hidden="true" lang="ru" class="language-label">RU</span></button>  <a class="desk-login" href="http://127.0.0.1:18080/login" aria-label="Owner sign-in"><span class="sign-in-long">Owner sign-in</span><span class="sign-in-short">Sign in</span></a>
  </div>
 </header>
 <main class="desk-frame">
@@ -656,7 +685,7 @@ document.addEventListener('click',event=>{
     }
     const root=document.documentElement;root.lang=root.lang==='ru'?'en':'ru';
     document.title=root.lang==='ru'?'Демо · Finance Lab':'Demo · Finance Lab';
-    document.querySelector('.preview-language').focus();mark();
+    document.querySelector('.preview-language').focus({preventScroll:true});mark();
 });
 mark();
 </script></body>

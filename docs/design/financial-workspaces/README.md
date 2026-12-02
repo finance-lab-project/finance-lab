@@ -10,7 +10,7 @@
 
 ![Budget desktop design showing monthly spending, income allocation and spending by category](budget/desktop.svg)
 
-Try the [desktop prototype](https://www.figma.com/proto/ZHvLuktJB1zq8ywlETlnIt/?node-id=2-32&starting-point-node-id=2%3A32) or the [phone prototype](https://www.figma.com/proto/ZHvLuktJB1zq8ywlETlnIt/?node-id=2-120&starting-point-node-id=2%3A120). The header button shows the language it opens. Press **EN** for English or **RU** for Russian. Switching keeps the same workspace and device layout. Navigation between Budget, Investments and FIRE preserves the active language. The [offline HTML prototype](prototype.html) also supports switching with the keyboard.
+Try the [desktop prototype](https://www.figma.com/proto/ZHvLuktJB1zq8ywlETlnIt/?node-id=2-32&starting-point-node-id=2%3A32) or the [phone prototype](https://www.figma.com/proto/ZHvLuktJB1zq8ywlETlnIt/?node-id=2-120&starting-point-node-id=2%3A120). The header shows **EN** on the left and **RU** on the right. The flag, thumb position and bold label identify the current language. Click or tap once to switch. Switching keeps the same workspace and device layout. Navigation between Budget, Investments and FIRE preserves the active language. The [offline HTML prototype](prototype.html) also supports switching with the keyboard.
 
 ## Original Budget screen
 
@@ -22,7 +22,7 @@ The FIN-38 audit captured the application before the redesign at commit [86b5599
 
 Download the [native Figma file](source/finance-lab-workspaces.fig) and import it into Figma to reopen this exact revision with its editable layers and components.
 
-The native file is the editable source for this revision. Its **Components** page holds the main components for navigation, icons, headings, overview cards, charts, tables, metric rows, card surfaces, the header, period selector and [Language switch](https://www.figma.com/design/ZHvLuktJB1zq8ywlETlnIt/?node-id=13-11714). The original six Russian frames retain their links. Each has a matching English frame with localized text overrides and instances of the same components. Both header sizes use the same 48 × 44 language control. When wiring a new screen, set its switch instance to navigate to the matching frame in the other language.
+The native file is the editable source for this revision. Its **Components** page holds the main components for navigation, icons, headings, overview cards, charts, tables, metric rows, card surfaces, the header, period selector and [Language switch](https://www.figma.com/design/ZHvLuktJB1zq8ywlETlnIt/?node-id=13-11714). The original six Russian frames retain their links. Each has a matching English frame with localized text overrides and instances of the same components. Both header sizes use the same 120 × 48 language control with a 60 × 32 flag track. The phone header uses short sign-in text to keep both actions on one row. When wiring a new screen, set its switch instance to navigate to the matching frame in the other language.
 
 To change every white card, open [Card surface](https://www.figma.com/design/ZHvLuktJB1zq8ywlETlnIt/?node-id=9-10298) and edit its corner radius, fill or border. White cards in both languages inherit it. The separate Overview surface controls the dark cards. To change a single amount or label, select its instance and edit its text property. You can also insert components from the local Assets panel.
 

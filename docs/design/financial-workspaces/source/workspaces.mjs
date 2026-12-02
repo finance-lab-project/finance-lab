@@ -26,14 +26,16 @@ function logo(x,y,n) {
   return $fig.svg('<svg xmlns="http://www.w3.org/2000/svg" width="'+n+'" height="'+n+'" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#163b37"/><path d="M8 23v-6m8 6V9m8 14V13" stroke="white" stroke-width="4" stroke-linecap="round"/></svg>',{name:'Finance Lab mark',x,y});
 }
 function header(m) {
-  const w=m?390:1440,h=m?60:74,lh=m?26:32,p=m?14:44, bw=m?151:178;
+  const w=m?390:1440,h=m?60:74,lh=m?26:32,p=m?14:44, bw=m?74:178;
   return comp('Header / '+(m?'Phone':'Desktop'),w,h,[
     box('Header surface',0,0,w,h,palette.white),box('Divider',0,h-1,w,1,palette.line),
     logo(p,(h-lh)/2,lh),label('Finance Lab',p+lh+10,(h-(m?22:26))/2,m?107:180,m?17:21,palette.ink,{weight:'Semi Bold'}),
-    shell('Language switch',w-p-bw-(m?50:63),(h-44)/2,48,44,[
-      label('EN',0,13,48,14,palette.green,{weight:'Semi Bold',align:'CENTER'})
-    ],palette.paper,7,palette.line),
-    shell('Owner sign-in',w-p-bw,(h-42)/2,bw,42,[label('Вход для владельца',2,12,bw-4,m?13:14,palette.green,{weight:'Semi Bold',align:'CENTER'})],palette.white,7,palette.line)]);
+    shell('Language switch',w-p-bw-(m?8:16)-120,(h-48)/2,120,48,[
+      label('EN',0,16,24,13,palette.muted,{weight:'Medium',align:'CENTER'}),
+      $fig.svg("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"32\" viewBox=\"0 0 60 32\" aria-hidden=\"true\"><defs><clipPath id=\"locale-track\"><rect width=\"60\" height=\"32\" rx=\"16\"/></clipPath></defs><g clip-path=\"url(#locale-track)\"><rect width=\"60\" height=\"32\" fill=\"#fff\"/><path fill=\"#0039A6\" d=\"M0 10.667h60v10.667H0z\"/><path fill=\"#D52B1E\" d=\"M0 21.333h60V32H0z\"/></g><rect x=\".5\" y=\".5\" width=\"59\" height=\"31\" rx=\"15.5\" fill=\"none\" stroke=\"#172331\" stroke-opacity=\".25\"/><circle cx=\"44\" cy=\"17\" r=\"13\" fill=\"#172331\" opacity=\".26\"/><circle cx=\"44\" cy=\"16\" r=\"12.5\" fill=\"#f8fafb\" stroke=\"#fff\"/></svg>",{name:'Russian flag and thumb',x:30,y:8}),
+      label('RU',96,16,24,13,palette.ink,{weight:'Bold',align:'CENTER'})
+    ]),
+    shell('Owner sign-in',w-p-bw,(h-42)/2,bw,42,[label(m?'Войти':'Вход для владельца',2,12,bw-4,m?13:14,palette.green,{weight:'Semi Bold',align:'CENTER'})],palette.white,7,palette.line)]);
 }
 function period(m) {
   const w=m?103:122,h=m?31:36;
