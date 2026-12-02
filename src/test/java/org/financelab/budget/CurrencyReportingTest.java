@@ -417,7 +417,7 @@ class CurrencyReportingTest {
     }
 
     @Test
-    void legacyQuoteCannotSurviveAmbiguityOrBeOverwrittenByAPartialRefreshAfterARename() {
+    void refreshRetainsMissingRenamedQuoteButDropsAmbiguousLegacyPrice() {
         try (var app = start()) {
             var store = app.getBean(InvestmentStore.class);
             store.addAccount("owner-a", "Legacy price");
@@ -439,8 +439,8 @@ class CurrencyReportingTest {
             var key = new ExposureMappings.DatedTicker("ARCHIVED", date);
             var mappings = app.getBean(ExposureMappings.class);
             mappings.recordAlias("owner-a", key, "XX0000000041");
-            assertThatThrownBy(() -> stocks.refresh(id, entries,
-                    Clock.fixed(Instant.parse("2026-11-29T11:00:00Z"), ZoneOffset.UTC)))
+            var refreshClock = Clock.fixed(Instant.parse("2026-11-29T11:00:00Z"), ZoneOffset.UTC);
+            assertThatThrownBy(() -> stocks.refresh(id, entries, refreshClock))
                     .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
             assertThat(stocks.saved(id)).isEqualTo(new StockRefreshes.Saved(stamp, snapshot, true));
 
@@ -453,6 +453,22 @@ class CurrencyReportingTest {
             assertThat(rows).filteredOn(row -> row.instrument().equals("XX0000000017"))
                     .singleElement().satisfies(row -> assertThat(row.value()).isEqualTo("40"));
             assertThat(stocks.saved(id).positions()).isEqualTo(snapshot);
+
+            var refreshed = stocks.refresh(id, entries, refreshClock);
+            var saved = stocks.saved(id);
+            assertThat(saved).isEqualTo(refreshed);
+            assertThat(saved.succeededAt()).isEqualTo(refreshClock.instant().toString());
+            assertThat(saved.failed()).isFalse();
+            var savedRows = json.readValue(saved.positions(), MarketValuations.Position[].class);
+            assertThat(savedRows).filteredOn(row -> row.instrument().equals("ARCHIVED"))
+                    .singleElement().satisfies(row -> {
+                        assertThat(row.units()).isEqualTo("1");
+                        assertThat(row.tradeDate()).isNull();
+                        assertThat(row.price()).isNull();
+                        assertThat(row.value()).isNull();
+                    });
+            assertThat(savedRows).filteredOn(row -> row.instrument().equals("XX0000000017"))
+                    .singleElement().satisfies(row -> assertThat(row.value()).isEqualTo("120"));
         }
     }
 

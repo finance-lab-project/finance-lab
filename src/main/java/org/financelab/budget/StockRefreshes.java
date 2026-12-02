@@ -105,7 +105,12 @@ class StockRefreshes {
         fresh.stream().filter(p -> p.tradeDate() == null).forEach(p -> missing.add(p.instrument()));
         return entries.stream().filter(e -> e.type().trade() && !LocalDate.parse(e.date()).isAfter(date)
                         && rawPriced.contains(MoexQuotes.holdingKey(e.instrument())))
-                .anyMatch(e -> missing.contains(markets.holdingId(e, identify)));
+                .anyMatch(e -> {
+                    var ticker = new ExposureMappings.DatedTicker(
+                            MoexQuotes.holdingKey(e.instrument()), LocalDate.parse(e.date()));
+                    return !ExposureMappings.UNRESOLVED.equals(identify.apply(ticker))
+                            && missing.contains(markets.holdingId(e, identify));
+                });
     }
 
     @Transactional(noRollbackFor = ResponseStatusException.class)
@@ -123,19 +128,20 @@ class StockRefreshes {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
             var result = new Saved(clock.instant().toString(), json.writeValueAsString(positions), false);
-            // A never-quoted holding can coexist with dated quotes. Keep the whole last snapshot
-            // if an open holding that previously had a dated quote no longer has one.
+            // Keep the last snapshot if an open verified holding loses its dated quote.
+            // The legacy guard above handles ticker prices using dated trade identities.
+            var unpricedIsins = positions.stream().filter(p -> p.tradeDate() == null)
+                    .map(MarketValuations.Position::instrument).filter(MoexQuotes::isIsin).toList();
             int written = jdbc.sql("""
                     INSERT INTO investment_stock_refresh (account_id, succeeded_at, positions, failed) VALUES (?, ?, ?, 0)
                     ON CONFLICT (account_id) DO UPDATE SET succeeded_at = excluded.succeeded_at,
                         positions = excluded.positions, failed = 0
                     WHERE NOT EXISTS (
                         SELECT 1 FROM json_each(investment_stock_refresh.positions) prior
-                        JOIN json_each(excluded.positions) fresh
-                            ON (fresh.value ->> 'instrument') = (prior.value ->> 'instrument')
-                        WHERE prior.value ->> 'tradeDate' IS NOT NULL AND fresh.value ->> 'tradeDate' IS NULL
+                        JOIN json_each(?) unpriced ON unpriced.value = (prior.value ->> 'instrument')
+                        WHERE prior.value ->> 'tradeDate' IS NOT NULL
                     )
-                    """).params(account, result.succeededAt(), result.positions()).update();
+                    """).params(account, result.succeededAt(), result.positions(), json.writeValueAsString(unpricedIsins)).update();
             if (written == 0) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             jdbc.sql("""
                     INSERT INTO investment_identified_refresh(account_id, succeeded_at) VALUES (?, ?)
