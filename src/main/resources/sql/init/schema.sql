@@ -355,6 +355,12 @@ CREATE TABLE IF NOT EXISTS fire_dated_alias (
     PRIMARY KEY (owner, ticker, trade_date)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS investment_verified_quote (
+    account_id INTEGER NOT NULL REFERENCES investment_account(id) ON DELETE CASCADE,
+    instrument TEXT NOT NULL, trade_date TEXT NOT NULL, evidence TEXT NOT NULL,
+    PRIMARY KEY (account_id, instrument, trade_date)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS bond_coupon_schedule (
     account_id INTEGER NOT NULL REFERENCES investment_account(id) ON DELETE CASCADE,
     instrument TEXT NOT NULL,
