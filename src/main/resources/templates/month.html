@@ -68,11 +68,11 @@
             <p th:if="${allocation == null and month.categories().isEmpty()}" class="notice" th:text="#{month.plan-empty}">
                 План пока не задан. В разделе «Настройки» укажите доход и добавьте категории.
             </p>
+            <dl class="desk-focus">
+                <div><dt th:text="#{ui.monthly-remainder}">Остаток месяца</dt><dd th:text="${monthRemaining == null ? #messages.msg('fx.incomplete') : @rubles.display(monthRemaining)}"></dd></div>
+            </dl>
             <section aria-labelledby="summary-heading">
                 <h2 id="summary-heading" th:text="#{ui.saved-totals}">Сохранённые итоги</h2>
-                <dl class="desk-focus">
-                    <div><dt th:text="#{ui.monthly-remainder}">Остаток месяца</dt><dd th:text="${monthRemaining == null ? #messages.msg('fx.incomplete') : @rubles.display(monthRemaining)}"></dd></div>
-                </dl>
                 <dl class="summary monthly-figures">
                     <div><dt th:text="#{ui.actual-income}">Фактический доход</dt><dd id="actual-income" th:insert="~{currency-values :: budgetTotal(${currencyTotals.get('income')})}"></dd>
                         <dd th:if="${editing}" class="monthly-editor"><label th:replace="~{actual-field :: field('income', #{ui.monthly-income}, false)}"></label><th:block th:replace="~{currency-values :: budgetFields('income', #{ui.actual-income})}"></th:block></dd>
