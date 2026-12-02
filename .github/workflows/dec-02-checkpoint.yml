@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SOURCE_REVISION: a197de03051d4604dbe23dbb2945227c4732c191
+      SOURCE_REVISION: 5944172d35faf5d2ca0fcfdd9bb295d5a06f4d23
       BASELINE_SHA: e2c81f8072512ba1bed99a90d8bc04499eec566f86017f26e28591a7cde2115d
     steps:
       - uses: actions/checkout@v7
