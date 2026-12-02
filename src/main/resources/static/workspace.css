@@ -222,7 +222,9 @@
 @media (max-width: 60rem) {
     .desk-app .layout { grid-template-columns: minmax(0,1fr); align-content: start; }
     .desk-app aside { border-right: none; border-bottom: 1px solid var(--desk-border); padding: .5rem 1rem; }
-    .desk-app :is(.product-nav,.budget-nav) { display: flex; flex-wrap: wrap; }
+    .desk-app .product-nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .desk-app .product-nav a { justify-content: center; }
+    .desk-app .budget-nav { display: flex; flex-wrap: wrap; }
     .desk-app .budget-nav { margin-top: .3rem; padding-top: .3rem; }
 }
 @media (max-width: 43rem) {

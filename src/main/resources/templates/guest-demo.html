@@ -32,7 +32,7 @@
     </aside>
     <div class="desk-content">
         <section id="budget" class="desk-view" tabindex="-1" aria-labelledby="guest-budget-heading">
-            <header class="desk-title"><h2 id="guest-budget-heading" th:text="#{ui.budget}">Бюджет</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <header class="desk-title"><h2 id="guest-budget-heading" th:aria-label="#{guest.budget-period}" th:text="#{ui.budget}">Бюджет</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
             <div class="desk-hero">
                 <div class="desk-headline">
                     <p th:text="#{ui.monthly-spending}">Расходы за месяц</p>
@@ -75,7 +75,7 @@
             </div>
         </section>
         <section id="investments-demo" class="desk-view" tabindex="-1" aria-labelledby="guest-investments-heading">
-            <header class="desk-title"><h2 id="guest-investments-heading" th:text="#{ui.investments}">Инвестиции</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <header class="desk-title"><h2 id="guest-investments-heading" th:aria-label="#{guest.investment-period}" th:text="#{ui.investments}">Инвестиции</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
             <div class="desk-hero">
                 <div class="desk-headline"><p th:text="#{ui.portfolio-value}">Стоимость портфеля</p><strong th:text="${@rubles.display(capital)}"></strong></div>
                 <div class="desk-figure">
@@ -96,7 +96,7 @@
             </div>
         </section>
         <section id="fire" class="desk-view" tabindex="-1" aria-labelledby="guest-fire-heading">
-            <header class="desk-title"><h2 id="guest-fire-heading">FIRE</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
+            <header class="desk-title"><h2 id="guest-fire-heading" th:aria-label="#{guest.fire-target}">FIRE</h2><time datetime="2027-03" th:text="#{desk.period}">Март 2027</time></header>
             <div class="desk-hero">
                 <dl class="desk-headline"><dt th:text="#{ui.capital-progress}">Прогресс по капиталу</dt><dd th:text="|${progress}%|"></dd></dl>
                 <div class="desk-figure"><h3 th:text="#{ui.capital-target}">Цель по капиталу</h3>
