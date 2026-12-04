@@ -35,6 +35,12 @@ jobs:
             exit 0
           fi
           api="repos/$REPO"
+          # A claim remains active even if its ready label is withdrawn.
+          claims=$(gh api --paginate "$api/issues?labels=codex%3Aclaimed&state=all&per_page=100" --slurp)
+          if jq -e 'any(.[][]; has("pull_request") == false and all(.labels[]; .name != "copilot:reviewed"))' <<<"$claims" >/dev/null; then
+            echo "An existing Codex claim is waiting for completion or review."
+            exit 0
+          fi
           # Ready marks a verified issue handoff. Keep it until independent review
           # of its merge is recorded, then remove it or add copilot:reviewed.
           queue=$(gh api --paginate "$api/issues?labels=copilot%3Aready&state=all&per_page=100" --slurp | jq 'add | map(select(has("pull_request") | not))')
