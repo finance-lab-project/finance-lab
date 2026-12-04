@@ -1,0 +1,88 @@
+name: Sprint setup preflight
+on:
+  push:
+    branches: [evidence/237-hosted-preflight]
+    paths: [.github/workflows/sprint-setup-preflight.yml]
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: e06fc91da968bedb02d11a0ac1b9193c89998a7e
+          persist-credentials: false
+      - name: Check the staged handoff inputs
+        env:
+          BASE: e06fc91da968bedb02d11a0ac1b9193c89998a7e
+          DESIGN: 27c2cec8b35cb9fdef9e223e75791ab5cc57c45b
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          for path in AGENTS.md docs/repository-boundaries.md .github/agents/finance-implementer.agent.md .github/agents/finance-reviewer.agent.md; do
+            git cat-file -e "$BASE:$path"
+          done
+          git fetch --no-tags --depth=1 origin "$DESIGN"
+          fixture=docs/design/financial-workspaces/budget-monthly-r1/groceries-2027-03.json
+          git show "$DESIGN:$fixture" | jq -e '(.cases | length) == 2 and .cases[0].availableToSpend == null and .cases[1].availableToSpend == "1500.00"'
+          if git cat-file -e "$BASE:$fixture" 2>/dev/null; then
+            echo "The missing-input control unexpectedly resolved"
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install, build and capture a synthetic React page
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          mkdir -p "$RUNNER_TEMP/setup-evidence"
+          cat > package.json <<'JSON'
+          {"name":"finance-lab-preflight","version":"0.0.0","private":true,"type":"module","dependencies":{"react":"19.2.0","react-dom":"19.2.0"},"devDependencies":{"@types/react":"19.2.2","@types/react-dom":"19.2.2","typescript":"5.9.3","vite":"7.2.2","playwright-core":"1.56.1"}}
+          JSON
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          cat > main.tsx <<'TSX'
+          import * as React from 'react';
+          import {createRoot} from 'react-dom/client';
+          const root = document.getElementById('root');
+          if (!root) throw new Error('Missing root');
+          createRoot(root).render(<h1>Hosted setup verified</h1>);
+          TSX
+          echo '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script>' > index.html
+          ./node_modules/.bin/tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --jsx react main.tsx
+          ./node_modules/.bin/vite build
+          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ -o /dev/null
+          export CHROME_BIN="$(command -v google-chrome)"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium} from 'playwright-core';
+          const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
+          try {
+            for (const [width, height] of [[390,844],[1440,900]]) {
+              const page = await browser.newPage({viewport: {width, height}});
+              await page.goto('http://127.0.0.1:4173/');
+              await page.getByRole('heading', {name:'Hosted setup verified'}).waitFor();
+              assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+              await page.screenshot({path: process.env.RUNNER_TEMP + '/setup-evidence/' + width + '.png'});
+              await page.close();
+            }
+          } finally {
+            await browser.close();
+          }
+          JS
+          cp package.json package-lock.json "$RUNNER_TEMP/setup-evidence/"
+          { node --version; npm --version; "$CHROME_BIN" --version; sha256sum package-lock.json; } > "$RUNNER_TEMP/setup-evidence/versions.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-preflight
+          path: ${{ runner.temp }}/setup-evidence/
+          if-no-files-found: error
+          retention-days: 14
