@@ -1,0 +1,19 @@
+{
+  "period": "2027-03",
+  "category": "groceries",
+  "currency": "RUB",
+  "planned": "18000.00",
+  "spent": "16500.00",
+  "cases": [
+    {
+      "incomingCarryover": null,
+      "monthlyRemainder": "1500.00",
+      "availableToSpend": null
+    },
+    {
+      "incomingCarryover": "0.00",
+      "monthlyRemainder": "1500.00",
+      "availableToSpend": "1500.00"
+    }
+  ]
+}

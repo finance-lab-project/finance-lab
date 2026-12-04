@@ -1,0 +1,52 @@
+{
+  "sourceRevision": "571b0a35b52f583f7b22f139be24adfde7a9c5a2",
+  "sourcePath": "docs/design/financial-workspaces/budget-monthly-r1/budget.html",
+  "workflowRevision": "50a8145623024d306496bb14029089e36c17cab0",
+  "workflowPath": ".github/workflows/budget-proposal-preview.yml",
+  "runUrl": "https://github.com/finance-lab-project/finance-lab/actions/runs/46942672266",
+  "platform": "linux",
+  "browser": "158.0.8127.36",
+  "fixture": "Standalone FIN-78 r1, synthetic March 2027, ru-RU/RUB",
+  "offlinePreview": "budget.html",
+  "htmlSha256": "dcb72507e2866d24e46df041b4f7b33c5dc060c595acc1b6c45370ce1bd6924b",
+  "offline": true,
+  "startedAt": "2026-12-02T18:39:29.694Z",
+  "capturedAt": "2026-12-02T18:39:45.537Z",
+  "captures": [
+    {
+      "filename": "desktop.png",
+      "width": 1440,
+      "height": 900,
+      "cssPixels": true,
+      "zoomPercent": 100,
+      "sha256": "2ba53d074e5a76c1ccba375074d51926904a8a582efa54817c31da721dde396d",
+      "geometry": {
+        "innerWidth": 1440,
+        "innerHeight": 900,
+        "dpr": 1,
+        "visualScale": 1,
+        "cssZoom": "1",
+        "scrollWidth": 1440,
+        "scrollHeight": 1336
+      }
+    },
+    {
+      "filename": "phone.png",
+      "width": 390,
+      "height": 844,
+      "cssPixels": true,
+      "zoomPercent": 100,
+      "sha256": "bdd9a8fca29457750771b4635e145ab277b4aa4c0f2ac414865b42e96c9a0e2e",
+      "geometry": {
+        "innerWidth": 390,
+        "innerHeight": 844,
+        "dpr": 1,
+        "visualScale": 1,
+        "cssZoom": "1",
+        "scrollWidth": 390,
+        "scrollHeight": 1427
+      }
+    }
+  ],
+  "limitation": "Capture and fixture checks only. Designer/Reviewer owns clipping, overflow, focus and visual verdict. Actions conclusion is verified separately after upload."
+}
