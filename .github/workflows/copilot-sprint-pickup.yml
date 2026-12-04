@@ -2,6 +2,7 @@ name: Pick up a ready Copilot sprint issue
 
 on:
   schedule:
+    - cron: '0 3 5 12 *' # December 5, 06:00 Moscow
     - cron: '17 * 5-12 12 *'
   issues:
     types: [labeled, closed, unassigned]
@@ -28,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           now=$(date -u +%s)
-          if (( now < $(date -u -d '2026-12-05 05:00' +%s) || now >= $(date -u -d '2026-12-12 21:00' +%s) )); then
+          if (( now < $(date -u -d '2026-12-05 03:00' +%s) || now >= $(date -u -d '2026-12-12 21:00' +%s) )); then
             exit 0
           fi
           : "${GH_TOKEN:?Configure the repository-scoped Copilot assignment secret}"
