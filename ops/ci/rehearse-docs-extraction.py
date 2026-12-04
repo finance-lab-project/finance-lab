@@ -75,13 +75,18 @@ def rehearse(source, result):
         require(not missing_links(checkout), "Broken link in clean clone")
         expected = digest(doc)
         def resolve():
-            data = (checkout / DOC).read_bytes()
-            if digest(data) == expected:
+            try:
+                data = (checkout / DOC).read_bytes()
+            except FileNotFoundError:
+                data = None
+            if data is not None and digest(data) == expected:
                 return "candidate", data
             return "source", git(source, "show", SOURCE + ":" + DOC)
         require(resolve() == ("candidate", doc), "Valid candidate rejected")
         (checkout / DOC).write_bytes(doc + b"\nchanged\n")
         require(resolve() == ("source", before), "Pinned source fallback failed")
+        (checkout / DOC).unlink()
+        require(resolve() == ("source", before), "Missing candidate fallback failed")
         receipt = {"source_repository": REPO, "source_revision": SOURCE,
                    "source_blobs": BLOBS, "candidate_tree": git(checkout, "rev-parse",
                    "HEAD^{tree}").decode().strip(), "candidate_files": files,
@@ -89,6 +94,7 @@ def rehearse(source, result):
                    "relative_links_requiring_rewrite": broken,
                    "retained_target": retained_url,
                    "clean_clone": "passed", "altered_document": "rejected",
+                   "missing_document": "recovered",
                    "fallback": "original document at pinned source revision"}
         result.write_text(json.dumps(receipt, indent=2) + "\n")
         print(result.read_text())
