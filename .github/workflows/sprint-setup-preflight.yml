@@ -39,12 +39,15 @@ jobs:
       - name: Install, build and capture a synthetic React page
         run: |
           set -euo pipefail
-          cd "$(mktemp -d)"
+          git fetch --no-tags --depth=1 origin 3c89463e0e8acb3c440c0629685331a1b51ab66c
+          fixture_dir=$(mktemp -d)
+          git show 3c89463e0e8acb3c440c0629685331a1b51ab66c:ops/ci/setup-preflight/package-lock.json > "$fixture_dir/package-lock.json"
+          cd "$fixture_dir"
           mkdir -p "$RUNNER_TEMP/setup-evidence"
           cat > package.json <<'JSON'
           {"name":"finance-lab-preflight","version":"0.0.0","private":true,"type":"module","dependencies":{"react":"19.2.0","react-dom":"19.2.0"},"devDependencies":{"@types/react":"19.2.2","@types/react-dom":"19.2.2","typescript":"5.9.3","vite":"7.2.2","playwright-core":"1.56.1"}}
           JSON
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo '0b19e9618afa7828a1f2d0ba80801afd46403a0d0c2e3c6c63c5c4a0c70e6736  package-lock.json' | sha256sum --check
           npm ci --no-audit --no-fund
           cat > main.tsx <<'TSX'
           import * as React from 'react';
@@ -64,6 +67,11 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import {chromium} from 'playwright-core';
+          await assert.rejects(
+            chromium.launch({executablePath: process.cwd() + '/missing-browser'}),
+            /executable doesn't exist|no such file/i
+          );
+          console.log('Missing-browser test passed. Retrying with installed Chrome.');
           const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
           try {
             for (const [width, height] of [[390,844],[1440,900]]) {
