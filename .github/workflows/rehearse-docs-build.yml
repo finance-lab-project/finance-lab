@@ -25,12 +25,10 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/site/docs"
           cp -a ops/ci/docs-seed/. "$RUNNER_TEMP/site/"
-          cp LICENSE "$RUNNER_TEMP/site/LICENSE"
           cd "$RUNNER_TEMP/site"
           echo '6f873b8ec44c680b29b4edb18cd9b493e9986e4e27c220fd81942f4d6cc4f68f  docs/repository-boundaries.md' | sha256sum -c
           test "$(git hash-object LICENSE)" = 41f01ded5e8bee39a2b3d2ee3eb85fa6daf92790
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          tar -czf "$RUNNER_TEMP/receipt/docs-seed.tar.gz" .
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/receipt/docs-seed.tar.gz" .
       - name: Build from the packaged source
         run: |
           set -euo pipefail
@@ -56,7 +54,6 @@ jobs:
           cd "$RUNNER_TEMP/receipt"
           sha256sum docs-seed.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: docs-build-rehearsal
           path: ${{ runner.temp }}/receipt/
