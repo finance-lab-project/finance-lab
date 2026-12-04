@@ -14,7 +14,7 @@
 </header>
 <div class="layout">
     <aside><nav th:replace="~{product-navigation :: sections('', @{/months/{p}(p=${period})})}"></nav></aside>
-    <main>
+    <main id="exchange-rates">
         <h1 th:text="#{fx.rates}">Курсы валют</h1>
         <form th:action="@{/exchange-rates}" method="post">
             <input type="hidden" name="displayedDate" th:value="${date}">

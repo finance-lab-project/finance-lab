@@ -67,24 +67,6 @@
             <p th:if="${allocation == null and month.categories().isEmpty()}" class="notice" th:text="#{month.plan-empty}">
                 План пока не задан. В разделе «Настройки» укажите доход и добавьте категории.
             </p>
-            <section th:if="${allocation != null}" aria-labelledby="plan-heading">
-                <h2 id="plan-heading" th:text="#{ui.saved-plan}">Сохранённый план</h2>
-                <dl class="summary">
-                    <div><dt th:text="#{ui.planning-income}">Доход для плана</dt><dd id="plan-income" th:text="${@rubles.display(allocation.income())}"></dd></div>
-                    <div><dt th:text="#{ui.essential-expenses}">Необходимые расходы</dt><dd id="plan-needs" th:text="${@rubles.display(allocation.needs())}"></dd></div>
-                    <div><dt th:text="#{ui.discretionary-expenses}">Свободные расходы</dt><dd id="plan-pool" th:text="${@rubles.display(allocation.pool())}"></dd></div>
-                </dl>
-                <h2 class="subheading" id="investment-plan-heading" th:text="#{ui.investments}">Инвестиции</h2>
-                <dl class="summary" aria-labelledby="investment-plan-heading"
-                    th:attr="aria-describedby=${allocation.target() > allocation.investments() ? 'investment-shortfall' : null}">
-                    <div th:if="${allocation.target() > allocation.investments()}"><dt th:text="#{ui.target}">Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
-                    <div><dt th:text="#{ui.planned}">По плану</dt><dd id="plan-investments" th:text="${@rubles.display(allocation.investments())}"></dd></div>
-                </dl>
-                <p th:if="${allocation.target() > allocation.investments()}" class="notice" id="investment-shortfall"
-                   th:text="#{month.investment-shortfall(${@rubles.display(allocation.target() - allocation.investments())})}"></p>
-                <p th:if="${allocation.shortfall().signum() > 0}" class="notice error" id="plan-shortfall"
-                   th:text="#{plan.shortfall(${@rubles.display(allocation.shortfall())})}"></p>
-            </section>
             <section aria-labelledby="summary-heading">
                 <h2 id="summary-heading" th:text="#{ui.saved-totals}">Сохранённые итоги</h2>
                 <dl class="summary monthly-figures">
@@ -98,7 +80,7 @@
                 <dl class="summary">
                     <div><dt th:text="#{ui.spending-plan}">План расходов</dt><dd th:text="${@rubles.display(month.totalPlan())}"></dd></div>
                     <div><dt th:text="#{ui.monthly-spending}">Расходы за месяц</dt><dd id="spending" th:insert="~{currency-values :: budgetTotal(${currencyTotals.get('spending')})}"></dd></div>
-                    <div><dt th:text="#{ui.monthly-remainder}">Остаток месяца</dt><dd th:text="${monthRemaining == null ? #messages.msg('fx.incomplete') : @rubles.display(monthRemaining)}"></dd></div>
+                    <div><dt th:text="#{ui.monthly-remainder}">Остаток месяца</dt><dd class="balance-amount" th:text="${monthRemaining == null ? #messages.msg('fx.incomplete') : @rubles.display(monthRemaining)}"></dd></div>
                 </dl>
                 <a th:href="@{/exchange-rates(date=${valuationDate})}" th:text="#{fx.rates}">Курсы валют</a>
             </section>
@@ -149,6 +131,24 @@
                     </tr>
                     </tbody>
                 </table>
+            </section>
+            <section th:if="${allocation != null}" aria-labelledby="plan-heading">
+                <h2 id="plan-heading" th:text="#{ui.saved-plan}">Сохранённый план</h2>
+                <dl class="summary">
+                    <div><dt th:text="#{ui.planning-income}">Доход для плана</dt><dd id="plan-income" th:text="${@rubles.display(allocation.income())}"></dd></div>
+                    <div><dt th:text="#{ui.essential-expenses}">Необходимые расходы</dt><dd id="plan-needs" th:text="${@rubles.display(allocation.needs())}"></dd></div>
+                    <div><dt th:text="#{ui.discretionary-expenses}">Свободные расходы</dt><dd id="plan-pool" th:text="${@rubles.display(allocation.pool())}"></dd></div>
+                </dl>
+                <h2 class="subheading" id="investment-plan-heading" th:text="#{ui.investments}">Инвестиции</h2>
+                <dl class="summary" aria-labelledby="investment-plan-heading"
+                    th:attr="aria-describedby=${allocation.target() > allocation.investments() ? 'investment-shortfall' : null}">
+                    <div th:if="${allocation.target() > allocation.investments()}"><dt th:text="#{ui.target}">Цель</dt><dd id="plan-target" th:text="${@rubles.display(allocation.target())}"></dd></div>
+                    <div><dt th:text="#{ui.planned}">По плану</dt><dd id="plan-investments" th:text="${@rubles.display(allocation.investments())}"></dd></div>
+                </dl>
+                <p th:if="${allocation.target() > allocation.investments()}" class="notice" id="investment-shortfall"
+                   th:text="#{month.investment-shortfall(${@rubles.display(allocation.target() - allocation.investments())})}"></p>
+                <p th:if="${allocation.shortfall().signum() > 0}" class="notice error" id="plan-shortfall"
+                   th:text="#{plan.shortfall(${@rubles.display(allocation.shortfall())})}"></p>
             </section>
         </form>
         <section th:if="${!editing and (cash != null or reconciliationMax != null)}" aria-labelledby="cash-heading">

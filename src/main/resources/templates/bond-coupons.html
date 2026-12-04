@@ -10,8 +10,11 @@
 <header class="app-bar">
     <a class="brand" th:href="@{/}">Finance Lab</a>
     <form th:replace="~{language :: picker(${ledgerPath + '/coupons'})}"></form>
+    <div th:replace="~{account-actions :: controls(false)}"></div>
 </header>
-<main>
+<div class="layout">
+    <aside th:with="period=${month}"><nav th:replace="~{product-navigation :: sections('investments', @{/months/{p}(p=${month})})}"></nav></aside>
+<main id="coupons">
     <a th:href="@{${ledgerPath}}" th:text="${accountName}"></a>
     <h1 th:text="#{coupon.title}"></h1>
     <p th:text="|${accountName} · ${month}|"></p>
@@ -38,5 +41,7 @@
         <button type="submit" th:text="#{coupon.save}"></button>
     </form>
 </main>
+</div>
+<footer th:replace="~{footer :: site-footer}"></footer>
 </body>
 </html>
