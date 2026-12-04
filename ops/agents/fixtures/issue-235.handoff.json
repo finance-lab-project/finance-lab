@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "issue": "https://github.com/finance-lab-project/finance-lab/issues/235",
+  "handoff": "https://github.com/finance-lab-project/finance-lab/issues/235#issuecomment-7403664659",
+  "stage": "staged for GitHub Actions claim",
+  "implementer": "OpenAI Codex",
+  "reviewer": "GitHub Copilot code review",
+  "repository": "finance-lab-project/finance-lab",
+  "base_branch": "main",
+  "base_commit": "e06fc91da968bedb02d11a0ac1b9193c89998a7e",
+  "branch": "codex/sprint-issue-235",
+  "scope": "DTCG token foundations, LanguageSelector, MoneyAmount and one synthetic example under frontend/.",
+  "dependencies": [
+    {
+      "issue": 234,
+      "decision": "https://github.com/finance-lab-project/finance-lab/issues/234#issuecomment-7403473905"
+    }
+  ],
+  "inputs": [
+    {
+      "revision": "e06fc91da968bedb02d11a0ac1b9193c89998a7e",
+      "paths": [
+        "AGENTS.md",
+        ".github/agents/finance-implementer.agent.md",
+        ".github/agents/finance-reviewer.agent.md",
+        ".github/pull_request_template.md",
+        "docs/repository-boundaries.md",
+        ".github/workflows/verify.yml"
+      ]
+    },
+    {
+      "revision": "27c2cec8b35cb9fdef9e223e75791ab5cc57c45b",
+      "paths": [
+        "docs/design/financial-workspaces/budget-monthly-r1/groceries-2027-03.json",
+        "docs/design/financial-workspaces/budget-monthly-r1/desktop.png",
+        "docs/design/financial-workspaces/budget-monthly-r1/phone.png"
+      ]
+    }
+  ],
+  "design_decision": "https://github.com/finance-lab-project/finance-lab/issues/208",
+  "acceptance": [
+    "Render supplied missing, zero, negative and positive amounts. Verify both carryover cases in the pinned grocery fixture.",
+    "Switch RU/EN with one activation, keyboard support and visible focus. Capture 390×844 and 1440×900 in each locale."
+  ],
+  "verification": {
+    "working_directory": "frontend",
+    "command": "npm ci && npm test && npm run build",
+    "required_check": "Build and tests / verify"
+  },
+  "output": "One partial-delivery PR into main, exact tested head, test results and viewport evidence. Independent review precedes protected merge.",
+  "next": "https://github.com/finance-lab-project/finance-lab/issues/243",
+  "retry": "Resolve the live issue and claim before work. Reuse its handoff, branch and PR. Compare the pinned revisions before writing and refresh the handoff if stale."
+}
