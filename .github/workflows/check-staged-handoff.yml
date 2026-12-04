@@ -1,0 +1,36 @@
+name: Check staged handoff inputs
+on:
+  push:
+    branches: [evidence/236-handoff-inputs]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test replay and invalid inputs
+        run: python3 -m unittest discover -s ops/agents/preflight -v
+      - name: Read pinned inputs twice from GitHub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for output in receipt replay; do
+            python3 ops/agents/preflight/verify_handoff_inputs.py \
+              235 9b482e16f5e37e969813b44c8d5bcc2a237e8d39 > "$RUNNER_TEMP/$output.json"
+          done
+          cmp "$RUNNER_TEMP/receipt.json" "$RUNNER_TEMP/replay.json"
+          cd "$RUNNER_TEMP"
+          sha256sum receipt.json
+          cat receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handoff-input-receipt
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
