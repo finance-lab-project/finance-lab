@@ -20,6 +20,10 @@ class GuestDemoController {
             new Account("guest.deposit", 420_000, 4_100));
     private static final long CAPITAL_GOAL = 6_000_000;
 
+    static List<Category> demoCategories() {
+        return CATEGORIES;
+    }
+
     @GetMapping("/guide")
     String guide() {
         return "guide";

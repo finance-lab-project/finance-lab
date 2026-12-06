@@ -13,7 +13,7 @@
     <a class="button secondary" th:href="@{/login}" th:text="#{guest.owner-login}">Вход для владельца</a>
     <form th:replace="~{language :: picker(@{/demo})}"></form>
 </header>
-<main class="guest-page">
+<main class="guest-page demo-page">
     <h1 th:text="#{guest.demo-heading}">Демо Finance Lab</h1>
     <p class="notice" th:text="#{guest.read-only}">Вымышленные данные · только просмотр</p>
     <nav class="guest-links" aria-label="Разделы демо" th:attr="aria-label=#{guest.sections}">
@@ -58,6 +58,7 @@
     </section>
     <section id="fire" aria-labelledby="guest-fire-heading">
         <h2 id="guest-fire-heading" th:text="#{guest.fire-target}">FIRE · Цель по капиталу</h2>
+                <progress class="goal-meter" max="100" th:if="${progress != null}" th:value="${progress}" aria-hidden="true"></progress>
         <dl class="summary">
             <div><dt th:text="#{guest.capital}">Капитал</dt><dd th:text="${@rubles.display(capital)}"></dd></div>
             <div><dt th:text="#{ui.target}">Цель</dt><dd th:text="${@rubles.display(capitalGoal)}"></dd></div>

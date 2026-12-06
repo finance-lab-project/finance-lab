@@ -50,8 +50,16 @@ def render(observed, available, elapsed, history):
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta http-equiv="refresh" content="60"><title>Finance Lab status</title>
-<style>body{{max-width:42rem;margin:3rem auto;padding:0 1rem;font:1rem/1.6 system-ui}}
-dt{{font-weight:bold}}dd{{margin:0 0 1rem}}</style>
+<style>
+:root{{font:100%/1.5 system-ui;color:#182d28;background:#f8f7f2}}
+body{{margin:0}}header{{padding:1rem max(1rem,calc((100% - 52rem)/2));background:#173c33;color:#fffefa;font:1.5rem Georgia,serif}}
+main{{max-width:52rem;margin:2.5rem auto;padding:0 1rem}}h1,h2{{font-family:Georgia,serif;font-weight:500;line-height:1.15}}
+h1{{font-size:clamp(2.2rem,5vw,3.5rem);margin:0}}h2{{margin:2rem 0 .7rem}}
+#status{{padding:.75rem 1rem;background:#eaf0e7;border-left:4px solid #185a49}}
+dl{{padding:1.25rem;background:#fffefa;border:1px solid #ced6cc;border-radius:.65rem}}
+dt{{font-size:.9rem;color:#53665d}}dd{{margin:0 0 .85rem;font-size:1.2rem;font-variant-numeric:tabular-nums}}dd:last-child{{margin:0}}
+a{{color:#185a49;text-underline-offset:.2em}}a:focus-visible{{outline:3px solid #b65317}}
+</style><header>Finance Lab</header>
 <main><h1>Finance Lab status</h1>
 <p id="status">Freshness unknown</p>
 <dl><dt>Last observation (UTC)</dt><dd><time>{observed.isoformat()}</time></dd>

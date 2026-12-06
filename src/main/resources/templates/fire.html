@@ -27,6 +27,7 @@
         <div class="fire-progress">
             <section aria-labelledby="capital-progress">
                 <h2 id="capital-progress" th:text="#{ui.capital-progress}">Прогресс по капиталу</h2>
+                <progress class="goal-meter" max="100" th:if="${percentage != null}" th:value="${percentage}" aria-hidden="true"></progress>
                 <dl class="summary monthly-figures">
                     <div><dt th:text="#{ui.valuation-month}">Месяц оценки</dt>
                         <dd id="observation-month">
@@ -62,6 +63,7 @@
             </section>
             <section aria-labelledby="income-progress">
                 <h2 id="income-progress" th:text="#{ui.passive-income-progress}">Прогресс по пассивному доходу</h2>
+                <progress class="goal-meter" max="100" th:if="${incomePercentage != null}" th:value="${incomePercentage}" aria-hidden="true"></progress>
                 <p id="income-range" th:if="${incomeFirst != null}">
                     <time th:attr="datetime=${incomeFirst}" th:text="${incomeFirstTitle}"></time> —
                     <time th:attr="datetime=${incomeLast}" th:text="${incomeLastTitle}"></time>

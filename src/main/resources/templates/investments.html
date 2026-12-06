@@ -63,27 +63,8 @@
             </dl>
             <a th:href="@{/exchange-rates(date=${valuationDate})}" th:text="#{fx.rates}">Курсы валют</a>
         </section>
-        <section aria-label="Добавление счёта" th:aria-label="#{ui.adding-an-account}">
-            <p th:if="${accountAdded}" class="notice" role="status" th:text="#{ui.account-added}">Счёт добавлен.</p>
-            <form id="add-investment-account" th:action="@{/investments/{p}/accounts(p=${period})}" method="post">
-                <label class="setting-field"><span th:remove="tag" th:text="#{ui.account-type}">Тип счёта</span>
-                    <select name="kind">
-                        <option th:each="kind : ${accountKinds}" th:value="${kind.name()}" th:text="${kind.label()}"
-                                th:selected="${kind == selectedKind}"></option>
-                    </select>
-                </label>
-                <div class="investment-add">
-                    <label class="setting-field"><span th:remove="tag" th:text="#{ui.account-name}">Название счёта</span>
-                        <input name="name" type="text" autocomplete="off" required th:value="${accountName}"
-                               th:attr="aria-invalid=${nameError != null},aria-describedby=${nameError != null ? 'investment-name-error' : null}">
-                    </label>
-                    <button class="secondary" type="submit" th:text="#{ui.add-account}">Добавить счёт</button>
-                </div>
-                <p th:if="${nameError != null}" id="investment-name-error" class="error" role="alert"
-                   th:text="${nameError}"></p>
-            </form>
-        </section>
         <section id="investment-accounts" aria-label="Инвестиции и сбережения" th:aria-label="#{ui.investments-and-savings}">
+            <h2 th:text="#{ui.investments-and-savings}"></h2>
             <p th:unless="${accounts.isEmpty()}" id="investment-income-help" class="hint investment-guidance" th:text="#{investments.income-help}">
                 Сложите зачисленные за месяц проценты, купоны и дивиденды. Реинвестированный купон
                 включайте в доход один раз. Исключите личные переводы и изменение цен.
@@ -135,6 +116,26 @@
                 </fieldset>
             </form>
             <p th:if="${accounts.isEmpty()}" class="hint" th:text="#{ui.add-an-account-to-record}">Добавьте счёт, чтобы записать его стоимость и зачисленный доход.</p>
+        </section>
+        <section aria-label="Добавление счёта" th:aria-label="#{ui.adding-an-account}">
+            <p th:if="${accountAdded}" class="notice" role="status" th:text="#{ui.account-added}">Счёт добавлен.</p>
+            <form id="add-investment-account" th:action="@{/investments/{p}/accounts(p=${period})}" method="post">
+                <label class="setting-field"><span th:remove="tag" th:text="#{ui.account-type}">Тип счёта</span>
+                    <select name="kind">
+                        <option th:each="kind : ${accountKinds}" th:value="${kind.name()}" th:text="${kind.label()}"
+                                th:selected="${kind == selectedKind}"></option>
+                    </select>
+                </label>
+                <div class="investment-add">
+                    <label class="setting-field"><span th:remove="tag" th:text="#{ui.account-name}">Название счёта</span>
+                        <input name="name" type="text" autocomplete="off" required th:value="${accountName}"
+                               th:attr="aria-invalid=${nameError != null},aria-describedby=${nameError != null ? 'investment-name-error' : null}">
+                    </label>
+                    <button class="secondary" type="submit" th:text="#{ui.add-account}">Добавить счёт</button>
+                </div>
+                <p th:if="${nameError != null}" id="investment-name-error" class="error" role="alert"
+                   th:text="${nameError}"></p>
+            </form>
         </section>
         <section aria-labelledby="ledger-overview-title">
             <h2 id="ledger-overview-title" th:text="#{overview.portfolio-title}">Портфель по журналу операций</h2>

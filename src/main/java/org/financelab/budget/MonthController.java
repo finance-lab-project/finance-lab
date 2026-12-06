@@ -34,8 +34,12 @@ class MonthController {
     }
 
     @GetMapping("/")
-    String home(Principal owner) {
-        return owner == null ? "landing" : "redirect:/months/" + period.current();
+    String home(Principal owner, Model model) {
+        if (owner != null) {
+            return "redirect:/months/" + period.current();
+        }
+        model.addAttribute("categories", GuestDemoController.demoCategories());
+        return "landing";
     }
 
     @GetMapping("/privacy")
