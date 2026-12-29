@@ -1,14 +1,16 @@
-[![Build and tests](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml/badge.svg?branch=main&event=push)](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml?query=branch%3Amain+event%3Apush) [![Latest release](https://img.shields.io/github/v/release/finance-lab-project/finance-lab?label=latest%20release)](https://github.com/finance-lab-project/finance-lab/releases/latest)
-
 # Finance Lab
 
-Plan a month in rubles, review spending for the year, track investment balances and income, and measure progress toward financial independence. Finance Lab runs on desktop and phone with a Russian-language interface. It uses Java 25, Spring Boot, Thymeleaf and SQLite.
+> [!NOTE]
+> Development has moved to [finance-lab-project/product](https://github.com/finance-lab-project/product).
+> See the [current documentation](https://finance-lab-project.github.io/docs/), [latest release](https://github.com/finance-lab-project/product/releases/latest) and [issue tracker](https://github.com/finance-lab-project/product/issues).
 
-[Try the demo](#run-the-local-fixture) · [Latest published release](https://github.com/finance-lab-project/finance-lab/releases/latest) · [Architecture decision](docs/implementation-approach.md)
+This repository preserves the original Finance Lab application and its early releases. The app lets you plan a monthly budget in rubles, review annual spending, track investments and measure progress toward financial independence. Its Russian-language interface works on desktop and mobile. The application uses Java 25, Spring Boot, Thymeleaf and SQLite.
+
+[Try the v0.4.0 demo](#run-the-local-fixture) · [Early releases](#releases) · [Architecture decision](docs/implementation-approach.md)
 
 ![Finance Lab’s monthly Budget screen in Russian, showing the March 2027 demo budget and category spending.](docs/images/march-budget.png)
 
-[Finance Lab v0.4.0](https://github.com/finance-lab-project/finance-lab/releases/tag/v0.4.0) is live in the single-owner pilot. Budget carries category balances into the next month and handles the January rollover. Investments tracks month-end balances and credited income alongside Budget contributions. FIRE shows progress toward separate capital and monthly passive-income goals.
+In [v0.4.0](https://github.com/finance-lab-project/finance-lab/releases/tag/v0.4.0), Budget carries category balances into the next month and handles the January rollover. Investments tracks month-end balances and credited income alongside Budget contributions. FIRE shows progress toward separate capital and monthly passive-income goals.
 
 ## Run the local fixture
 
@@ -31,9 +33,9 @@ Open [the local budget](http://127.0.0.1:8080/) and sign in as `owner-a` with th
 
 ## Contributing
 
-Fork and clone the repository, then create a branch from `main`. Follow the [source build and local run instructions](docs/budget-pilot-guide.md#run-the-local-fixture) with JDK 25 and Maven 3.9 or newer. Use the synthetic demo to reproduce the behavior and check your change.
+Start with the [contributor guide](https://finance-lab-project.github.io/docs/contribute/). Use the [repository map](https://finance-lab-project.github.io/docs/engineering/#repository-ownership) to find where to submit your pull request.
 
-Open a pull request against `main`. Link the issue if there is one, describe what changed, and list the checks you ran and their results. Include a regression test for behavior changes and use synthetic data in examples and screenshots.
+To reproduce the original application, follow the [source build and local run instructions](docs/budget-pilot-guide.md#run-the-local-fixture) with JDK 25 and Maven 3.9 or newer.
 
 Finance Lab source and documentation are licensed under the [MIT License](LICENSE) (SPDX `MIT`). Retain applicable copyright, license and attribution notices for third-party components, including those carried in dependency JARs. If your change adds third-party code, assets or data, document the source and applicable terms and include any required notices. See the existing [Moscow Exchange](docs/moex-instrument-source.md) and [Sber](docs/sber-retail-savings-source.md) source assessments.
 
@@ -41,11 +43,11 @@ Report suspected vulnerabilities privately using the instructions in [SECURITY.m
 
 ### Hosted acceptance checks
 
-The [Build and tests workflow](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml) runs on pull requests targeting `main`. Its required `verify` job runs Maven verification with the versions in the POM. It checks the packaged runtime dependencies against the original Maven JARs and records their notice files. It starts the built JAR with the `fixture` profile and a fresh temporary database, signs in with both disposable accounts, and checks their empty budgets. The job also runs the Node tests in `src/test/js` and starts the seeded demo separately for `src/test/browser` and, when present, `src/test/lighthouse`. Browser tests can reuse `demoPage` and `signIn` from `src/test/browser/fixture.cjs`. If Maven Central, loopback sockets or Chromium are unavailable locally, use the workflow results for the tested revision.
+The [Build and tests workflow](https://github.com/finance-lab-project/finance-lab/actions/workflows/verify.yml) documents how this repository was tested. Its `verify` job runs Maven verification with the versions in the POM. It checks the packaged runtime dependencies against the original Maven JARs and records their notice files. It starts the built JAR with the `fixture` profile and a fresh temporary database, signs in with both disposable accounts, and checks their empty budgets. The job also runs the Node tests in `src/test/js` and starts the seeded demo separately for `src/test/browser` and, when present, `src/test/lighthouse`. Browser tests can reuse `demoPage` and `signIn` from `src/test/browser/fixture.cjs`. If Maven Central, loopback sockets or Chromium are unavailable locally, use the workflow results for the tested revision.
 
 ## Documentation
 
-[Wiki home](https://github.com/finance-lab-project/finance-lab/wiki) is a short guide to the demo, architecture and release process.
+The [wiki](https://github.com/finance-lab-project/finance-lab/wiki) and the guides below describe the original application.
 
 - [Budget scope](docs/product-scope.md) and [monthly workflow with examples](docs/budget-v1-user-journey.md)
 - [Workbook acceptance map](docs/workbook-acceptance-map.md)
@@ -54,11 +56,13 @@ The [Build and tests workflow](https://github.com/finance-lab-project/finance-la
 
 ## Releases
 
-[Published releases](https://github.com/finance-lab-project/finance-lab/releases) include the deployed revision, user-visible changes, JAR and checksum. The [weekly release procedure](docs/budget-pilot-guide.md#releases) covers the Saturday backup, deployment verification and recovery. The [v0.4.0 delivery baseline](https://github.com/finance-lab-project/finance-lab/issues/63) records how long the six shipped features took to reach production.
+This repository hosts [v0.1.0 and v0.4.0](https://github.com/finance-lab-project/finance-lab/releases). Find [v0.5.0 in backend](https://github.com/finance-lab-project/backend/releases/tag/v0.5.0) and [subsequent releases in product](https://github.com/finance-lab-project/product/releases).
+
+The [original weekly release procedure](docs/budget-pilot-guide.md#releases) covers the Saturday backup, deployment verification and recovery. The [v0.4.0 delivery baseline](https://github.com/finance-lab-project/finance-lab/issues/63) records how long the six shipped features took to reach production.
 
 ## Run the private pilot
 
-The [private pilot runbook](docs/private-pilot.md) covers owner sign-in, the persistent database and the systemd service. The [backup procedure](docs/sqlite-backup.md) covers the weekly SQLite backup.
+The [original private pilot runbook](docs/private-pilot.md) covers owner sign-in, the persistent database and the systemd service. The [backup procedure](docs/sqlite-backup.md) covers the weekly SQLite backup.
 
 <a id="issue-9-verification--14-november-2026"></a>
 
@@ -66,4 +70,4 @@ The [private pilot runbook](docs/private-pilot.md) covers owner sign-in, the per
 
 ## Development layout
 
-The [repository decision](docs/repository-boundaries.md) describes where the first React and Budget API changes belong and how they will move into dedicated repositories.
+The [repository decision](docs/repository-boundaries.md) records the plan to move the React frontend and Budget API into separate repositories.
